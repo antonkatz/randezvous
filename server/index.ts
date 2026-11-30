@@ -448,8 +448,25 @@ async function serveStatic(pathname: string, response: ServerResponse): Promise<
   }
 }
 
+/** A malformed request target or Host header must not take down the seed. */
+function parseRequestUrl(request: IncomingMessage): URL | null {
+  try {
+    return new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+  } catch {
+    return null;
+  }
+}
+
 const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-  const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+  const url = parseRequestUrl(request);
+  if (!url) {
+    response.writeHead(400, {
+      'content-type': 'text/plain; charset=utf-8',
+      connection: 'close',
+    });
+    response.end('Bad Request');
+    return;
+  }
   if (url.pathname === '/health') {
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(
@@ -471,8 +488,8 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
 });
 
 server.on('upgrade', (request, socket, head) => {
-  const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
-  if (url.pathname !== '/signal') {
+  const url = parseRequestUrl(request);
+  if (!url || url.pathname !== '/signal') {
     socket.destroy();
     return;
   }

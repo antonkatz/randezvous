@@ -59,13 +59,15 @@ With `scheduledAt` far in the future (see M1), this is permanent until site data
 
 **Resolution:** `isCanonicalId` validates the 15-character/11-byte canonical form at the `verifyEnvelope` boundary for GOING rendezvous IDs and SIGNAL target/channel IDs. `isValidGoing` also checks it so poisoned IndexedDB rows are purged on startup. Display helpers (`uniqueWordDisplay`, `uniqueEmojiDisplay`, `filterChannels`, channel header, dock) now tolerate invalid IDs instead of throwing. Regressions in `tests/e2e/hostile.spec.ts` fail against the pre-fix build and pass against this branch.
 
-### H2. Single unauthenticated request crashes the seed server — CONFIRMED
+### H2. Single unauthenticated request crashes the seed server — **FIXED**
 
 `server/index.ts:450` and `server/index.ts:472`: `new URL(request.url, 'http://' + request.headers.host)` is unguarded. A malformed `Host` header throws `ERR_INVALID_URL` inside the request handler → uncaught exception → process exit.
 
 **Probe result:** `GET / HTTP/1.1` + `Host: bad host` → server dead, exit code 1. One curl takes the seed down for everyone; same vector on the WebSocket upgrade path.
 
 **Fix:** wrap URL parsing in try/catch in both handlers, respond 400 and destroy the socket.
+
+**Resolution:** `parseRequestUrl` wraps URL construction in both handlers. A malformed request target or `Host` header now returns `400 Bad Request` and closes the HTTP connection; the upgrade handler destroys the socket. The process stays up and `/health` keeps answering. Regressions in `tests/unit/seed-http.test.ts` fail against the pre-fix build (the seed exits) and pass against the fix; `npm test` is 102/102 and `npm run build` is clean.
 
 ---
 
@@ -143,13 +145,13 @@ Unlimited WS sessions, one werift `RTCPeerConnection` per `bootstrap-offer` with
 
 - **Orphaned servers:** `webServer.command: npm start` leaves the node child alive after Playwright teardown (three orphans had to be killed between runs; one run failed with `EADDRINUSE`). Use `node dist-server/index.js` directly in `playwright.config.ts:27`.
 - **Browser sensitivity:** with system Chromium 156 (`PLAYWRIGHT_CHROMIUM_PATH=/usr/bin/chromium`), 4 tests fail (CSS computed-style and timing assertions); all pass with the bundled browser. Pin the browser in CI.
-- **Coverage gaps worth adding:** malformed-ID envelopes (H1), far-future `GOING` (M1), `__proto__` payloads (M3), connection-drop notices (M2), and seed input-validation tests. The existing suite covers happy paths and many failure paths well, but none of the adversarial-input cases above.
+- **Coverage added during fixes:** malformed-ID envelopes (H1), far-future `GOING` (M1), `__proto__` payloads (M3), connection-drop notices (M2), and malformed seed requests (H2). The existing suite covers happy paths and many failure paths well.
 
 ---
 
 ## Bottom line
 
-The cryptographic and consent architecture is sound, but the system currently trusts *structurally* valid-looking input too much. **H1 and H2 are both trivially exploitable by anonymous outsiders and should be fixed before any public deployment** — each is a few lines of validation. M1–M3 are the next tier.
+The cryptographic and consent architecture is sound, but the system currently trusts *structurally* valid-looking input too much. **H1 and H2 were both trivially exploitable by anonymous outsiders and are now fixed** — each was a few lines of validation. M1–M3 are also fixed; M4/M5 remain the next tier.
 
 ### Suggested fix order
 
