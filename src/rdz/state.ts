@@ -129,13 +129,18 @@ export function buildChannels(
   });
 }
 
-export function filterBeings(beings: readonly Being[], query: string): Being[] {
+export function filterBeings(
+  beings: readonly Being[],
+  query: string,
+  nicknames?: ReadonlyMap<string, string>,
+): Being[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return [...beings];
   return beings.filter((being) => {
     const words = formatWords(idToWords(being.id)).toLowerCase();
     const emoji = formatEmoji(idToEmoji(being.id));
-    return words.includes(normalized) || emoji.includes(query.trim());
+    const nickname = nicknames?.get(being.id)?.toLowerCase() ?? '';
+    return words.includes(normalized) || emoji.includes(query.trim()) || nickname.includes(normalized);
   });
 }
 

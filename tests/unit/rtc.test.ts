@@ -98,7 +98,9 @@ function sentBinaryBytes(channel: FakeDataChannel): number {
   );
 }
 
-async function imageManager() {
+async function imageManager(
+  canAcceptChannel: (humanId: string, channelId: string, direct: boolean) => boolean = () => true,
+) {
   const identity = await createIdentity();
   const peer = await createIdentity();
   const signals: CapturedSignal[] = [];
@@ -111,7 +113,7 @@ async function imageManager() {
       signals.push({ target, channelId, signal, transferId, ...(data === undefined ? {} : { data }) });
     },
     isVerified: () => true,
-    canAcceptChannel: () => true,
+    canAcceptChannel,
     onImageOffer: (offer) => offers.push(offer),
     onImageProgress: (entry) => progress.push(entry),
     onImageComplete: (transferId) => completed.push(transferId),
@@ -150,12 +152,19 @@ async function audioManager(
     channelId: string;
     signal: SignalKind;
     transferId: string;
+    data?: unknown;
   }> = [];
   const states: Array<AudioSession | null> = [];
   const notices: string[] = [];
   const rtc = new RtcManager(identity, {
-    sendSignal: (target, channelId, signal, transferId) => {
-      signals.push({ target, channelId, signal, transferId });
+    sendSignal: (target, channelId, signal, transferId, data) => {
+      signals.push({
+        target,
+        channelId,
+        signal,
+        transferId,
+        ...(data === undefined ? {} : { data }),
+      });
     },
     isVerified: () => true,
     canAcceptChannel: () => true,
@@ -181,6 +190,23 @@ async function signalEnvelope(
     kind: 'SIGNAL',
     target,
     channelId: 'channel',
+    signal,
+    transferId,
+    ...(data === undefined ? {} : { data }),
+  });
+}
+
+async function directSignalEnvelope(
+  peer: Awaited<ReturnType<typeof createIdentity>>,
+  target: string,
+  signal: SignalKind,
+  transferId: string,
+  data?: unknown,
+) {
+  return createEnvelope(peer, {
+    kind: 'SIGNAL',
+    target,
+    channelId: '',
     signal,
     transferId,
     ...(data === undefined ? {} : { data }),
@@ -224,6 +250,45 @@ describe('image connection mechanics', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('accepts a direct image offer without a channel context', async () => {
+    const canAccept = vi.fn(
+      (_humanId: string, _channelId: string, direct: boolean) => direct,
+    );
+    const { rtc, identity, peer, offers } = await imageManager(canAccept);
+    await rtc.handleSignal(
+      await directSignalEnvelope(peer, identity.humanId, 'image-offer', 'direct-offer', {
+        sizeMb: 0.1,
+        direct: true,
+      }),
+    );
+
+    expect(canAccept).toHaveBeenCalledWith(peer.humanId, '', true);
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({ direct: true, channelId: '' });
+
+    await rtc.handleSignal(
+      await signalEnvelope(peer, identity.humanId, 'image-offer', 'channel-offer', {
+        sizeMb: 0.1,
+      }),
+    );
+    expect(offers).toHaveLength(1);
+    rtc.stop();
+  });
+
+  it('marks outgoing direct image offers with no channel and a direct origin', async () => {
+    const { rtc, peer, signals } = await imageManager();
+    rtc.sendImage(
+      peer.humanId,
+      '',
+      new File([new Uint8Array([1, 2, 3])], 'direct.png', { type: 'image/png' }),
+      true,
+    );
+    const offer = signals.find((entry) => entry.signal === 'image-offer');
+    expect(offer?.channelId).toBe('');
+    expect(offer?.data).toMatchObject({ direct: true });
+    rtc.stop();
   });
 
   it('applies image ICE candidates that arrive before the offer', async () => {
@@ -704,6 +769,16 @@ describe('audio permission timing', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('marks direct voice requests with no channel and a direct origin', async () => {
+    const { rtc, peer, signals, states } = await audioManager();
+    await rtc.requestAudio(peer.humanId, '', true);
+    const request = signals.find((entry) => entry.signal === 'audio-request');
+    expect(request?.channelId).toBe('');
+    expect(request?.data).toMatchObject({ direct: true });
+    expect(states.at(-1)?.phase).toBe('requesting');
+    rtc.stop();
   });
 
   it('keeps the voice panel while either microphone prompt is open', async () => {

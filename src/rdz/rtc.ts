@@ -59,7 +59,11 @@ interface RtcDeps {
     data?: unknown,
   ) => void;
   isVerified: (humanId: BeingId) => boolean;
-  canAcceptChannel: (humanId: BeingId, channelId: RendezvousId) => boolean;
+  canAcceptChannel: (
+    humanId: BeingId,
+    channelId: RendezvousId,
+    direct: boolean,
+  ) => boolean;
   onImageOffer: (offer: IncomingImageOffer) => void;
   onImageProgress: (progress: ImageTransferProgress) => void;
   onImageComplete: (transferId: string, blob: Blob, mime: string) => void;
@@ -140,6 +144,16 @@ interface IncomingAudio extends NegotiatedPeer {
   startedAt: number | null;
   muted: boolean;
   remoteStream: MediaStream | null;
+}
+
+function isDirectRequestSignal(payload: SignalPayload): boolean {
+  if (payload.channelId !== '') return false;
+  const data = payload.data;
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    (data as { direct?: unknown }).direct === true
+  );
 }
 
 export class RtcManager {
@@ -276,7 +290,7 @@ export class RtcManager {
     this.dropIncomingImage(transferId);
   }
 
-  sendImage(target: BeingId, channelId: RendezvousId, file: File): void {
+  sendImage(target: BeingId, channelId: RendezvousId, file: File, direct = false): void {
     if (this.outgoingImage) throw new Error('Only one image can be sent at a time.');
     if (!ALLOWED_IMAGE_TYPES.has(file.type)) throw new Error('Only PNG, JPEG, WebP, GIF, or AVIF images are allowed.');
     if (file.size <= 0) throw new Error('That image is empty.');
@@ -285,7 +299,7 @@ export class RtcManager {
     const transfer: OutgoingImage = {
       transferId,
       target,
-      channelId,
+      channelId: direct ? '' : channelId,
       file,
       readPromise: readBlobArrayBuffer(file),
       pc: null,
@@ -306,8 +320,9 @@ export class RtcManager {
         );
       }
     });
-    this.deps.sendSignal(target, channelId, 'image-offer', transferId, {
+    this.deps.sendSignal(target, transfer.channelId, 'image-offer', transferId, {
       sizeMb: file.size / (1024 * 1024),
+      ...(direct ? { direct: true } : {}),
     });
     this.deps.onImageProgress({
       transferId,
@@ -325,13 +340,14 @@ export class RtcManager {
     return this.outgoingImage !== null;
   }
 
-  async requestAudio(target: BeingId, channelId: RendezvousId): Promise<void> {
+  async requestAudio(target: BeingId, channelId: RendezvousId, direct = false): Promise<void> {
     if (this.outgoingAudio) return;
     const transferId = randomTransferId();
+    const signalChannelId = direct ? '' : channelId;
     this.outgoingAudio = {
       transferId,
       target,
-      channelId,
+      channelId: signalChannelId,
       pc: null,
       remoteReady: false,
       pendingIce: [],
@@ -357,12 +373,18 @@ export class RtcManager {
     // microphone permission prompt.
     this.outgoingAudio.timer = window.setTimeout(() => {
       if (this.outgoingAudio?.transferId === transferId && !this.outgoingAudio.startedAt) {
-        this.deps.sendSignal(target, channelId, 'audio-decline', transferId);
+        this.deps.sendSignal(target, signalChannelId, 'audio-decline', transferId);
         this.deps.onAudioNotice('No answer to the voice request.');
         this.closeAudio(false);
       }
     }, AUDIO_RESPONSE_TIMEOUT_MS);
-    this.deps.sendSignal(target, channelId, 'audio-request', transferId);
+    this.deps.sendSignal(
+      target,
+      signalChannelId,
+      'audio-request',
+      transferId,
+      direct ? { direct: true } : undefined,
+    );
   }
 
   async acceptAudio(transferId: string): Promise<void> {
@@ -458,9 +480,10 @@ export class RtcManager {
     const payload = envelope.payload;
     if (payload.target !== this.identity.humanId) return;
     if (!this.deps.isVerified(envelope.author)) return;
+    const direct = isDirectRequestSignal(payload);
     if (
       (payload.signal === 'image-offer' || payload.signal === 'audio-request') &&
-      !this.deps.canAcceptChannel(envelope.author, payload.channelId)
+      !this.deps.canAcceptChannel(envelope.author, payload.channelId, direct)
     ) {
       return;
     }
@@ -484,6 +507,7 @@ export class RtcManager {
         senderWords: [],
         senderEmoji: [],
         verified: true,
+        direct,
         sizeMb: data.sizeMb,
         receivedAt: Date.now(),
       };
@@ -565,6 +589,7 @@ export class RtcManager {
         senderWords: [],
         senderEmoji: [],
         verified: true,
+        direct,
         receivedAt: Date.now(),
       };
       this.incomingAudio.set(transferId, {

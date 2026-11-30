@@ -28,6 +28,7 @@ import { readBlobArrayBuffer } from './blob';
 import { Chime } from './chime';
 import { ConnectionBudget } from './connection-budget';
 import { MeshManager, resolveBootstrapUrl, type MeshStatus } from './mesh';
+import { NICKNAME_MAX_LENGTH, normalizeNickname } from './nickname';
 import { RtcManager } from './rtc';
 import {
   activeAnnouncements,
@@ -62,6 +63,7 @@ import {
   savePeerRegistryEntry,
   savePin,
   setActiveMask,
+  setNickname,
   setVerification,
 } from './store';
 import type {
@@ -84,14 +86,36 @@ const ORBIT_DURATION_MS = 26_000;
 // Bound the temporary canvas used to display a received photo. A phone photo
 // can be far larger than its on-screen size, especially on a Retina display.
 const MAX_DECODE_PIXELS = 4_000_000;
+// Browser-local so the first-load introduction survives reloads but returns
+// when site data is cleared with the masks.
+const MASK_INTRO_KEY = 'rdz.mask-intro.dismissed';
 
 type Modal =
   | { type: 'set-time'; channelId: string | null }
   | { type: 'pin'; channelId: string }
   | { type: 'being'; humanId: string }
   | { type: 'identity' }
-  | { type: 'send-photo'; humanId: string; channelId: string }
+  | { type: 'requests' }
+  | { type: 'send-photo'; humanId: string; channelId: string; direct: boolean }
   | null;
+
+interface PendingRequest {
+  transferId: string;
+  kind: 'photo' | 'voice';
+  sender: string;
+  direct: boolean;
+  channelId: string;
+  receivedAt: number;
+  sizeMb?: number;
+}
+
+interface RequestToast {
+  sender: string;
+  kind: 'photo' | 'voice';
+  direct: boolean;
+  channelId: string;
+  waitingForVisible: boolean;
+}
 
 interface ImageViewer {
   transferId: string;
@@ -100,6 +124,8 @@ interface ImageViewer {
   label: string;
   size: number;
   filename: string;
+  /** The full image starts behind a heavy CSS blur until the receiver removes it. */
+  revealed: boolean;
   bitmap: ImageBitmap | null;
   intrinsicWidth: number;
   intrinsicHeight: number;
@@ -134,6 +160,7 @@ export class RdzApp {
   private query = '';
   private landingTab: 'beings' | 'rendezvous' = 'beings';
   private activeChannelId: string | null = null;
+  private channelInfo: 'time' | 'pin' | null = null;
   private readonly traffic = new TrafficLog();
   private trafficOpen = false;
   private trafficFilter: TrafficFilter = 'all';
@@ -155,9 +182,12 @@ export class RdzApp {
   private lastRenderedClock = '';
   private toast = '';
   private toastTimer = 0;
+  private requestToast: RequestToast | null = null;
+  private requestToastTimer = 0;
   private lastImage: File | null = null;
-  private pendingSend: { humanId: string; channelId: string } | null = null;
+  private pendingSend: { humanId: string; channelId: string; direct: boolean } | null = null;
   private signalExplainerOpen = false;
+  private maskIntroOpen = readMaskIntroFlag();
   private fileInput!: HTMLInputElement;
   private readonly orbitStartedAt = Date.now();
   private readonly imageViewerMedia = window.matchMedia('(pointer: fine)');
@@ -194,6 +224,11 @@ export class RdzApp {
       if (document.visibilityState === 'visible') {
         this.sendPing();
         this.tick();
+        if (this.requestToast?.waitingForVisible) {
+          this.requestToast = { ...this.requestToast, waitingForVisible: false };
+          this.armRequestToastTimer();
+          this.scheduleRender();
+        }
       }
     });
     this.imageViewerMedia.addEventListener('change', () => this.syncImageViewer());
@@ -213,7 +248,8 @@ export class RdzApp {
           if (current()) this.sendSignal(target, channelId, signal, transferId, data);
         },
         isVerified: (humanId) => this.isVerified(humanId),
-        canAcceptChannel: (humanId, channelId) => this.canAcceptChannel(humanId, channelId),
+        canAcceptChannel: (humanId, channelId, direct) =>
+          this.canAcceptChannel(humanId, channelId, direct),
         onImageOffer: (offer) => {
           if (current()) this.handleImageOffer(offer);
         },
@@ -300,10 +336,19 @@ export class RdzApp {
       }
       const target = event.target as HTMLElement;
       const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
+      if (this.channelInfo && action !== 'toggle-channel-info') {
+        this.channelInfo = null;
+        this.scheduleRender();
+      }
       if (!action) return;
       const id = target.closest<HTMLElement>('[data-id]')?.dataset.id ?? '';
       const transferId = target.closest<HTMLElement>('[data-transfer]')?.dataset.transfer ?? '';
       void this.onAction(action, id, transferId);
+    });
+    root.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !this.channelInfo) return;
+      this.channelInfo = null;
+      this.render();
     });
     root.addEventListener('input', (event) => {
       const target = event.target as HTMLInputElement;
@@ -465,8 +510,51 @@ export class RdzApp {
     return Boolean(record?.verifiedAt && being?.publicKey === record.publicKey);
   }
 
-  private canAcceptChannel(humanId: string, channelId: string): boolean {
+  private nicknameFor(humanId: string): string | null {
+    if (humanId === this.identity.humanId) return null;
+    const record = this.verifications.get(humanId);
+    if (!record?.verifiedAt) return null;
+    const being = this.beings.get(humanId);
+    if (!being || being.publicKey !== record.publicKey) return null;
+    return normalizeNickname(record.nickname);
+  }
+
+  private nicknameMap(): Map<string, string> {
+    const nicknames = new Map<string, string>();
+    for (const being of this.beings.values()) {
+      const nickname = this.nicknameFor(being.id);
+      if (nickname) nicknames.set(being.id, nickname);
+    }
+    return nicknames;
+  }
+
+  private async saveBeingNickname(humanId: string, value: string): Promise<void> {
+    const being = this.beings.get(humanId);
+    if (!being || !this.isVerified(humanId)) {
+      this.showToast('Verify this being before adding a nickname.');
+      return;
+    }
+    const nickname = normalizeNickname(value);
+    if (nickname && nickname.length > NICKNAME_MAX_LENGTH) {
+      this.showToast(`Nicknames are limited to ${NICKNAME_MAX_LENGTH} characters.`);
+      return;
+    }
+    try {
+      await setNickname(this.identity.id, humanId, being.publicKey, value);
+    } catch {
+      this.showToast('Could not save the nickname. Verify this being and try again.');
+      return;
+    }
+    this.verifications = await loadVerifications(this.identity.id);
+    this.showToast(nickname ? 'Nickname saved.' : 'Nickname cleared.');
+    document
+      .querySelector<HTMLInputElement>('form[data-form="nickname"] input[name="nickname"]')
+      ?.focus({ preventScroll: true });
+  }
+
+  private canAcceptChannel(humanId: string, channelId: string, direct = false): boolean {
     if (!this.isVerified(humanId)) return false;
+    if (direct) return channelId === '';
     if (this.activeChannelId === channelId) return true;
     const now = Date.now();
     return [...this.announcements.values()].some(
@@ -516,6 +604,7 @@ export class RdzApp {
       verified: this.isVerified(offer.sender),
     });
     this.chime.play('request');
+    this.notifyIncomingRequest('photo', offer.sender, offer.direct, offer.channelId);
     this.scheduleRender();
   }
 
@@ -552,6 +641,7 @@ export class RdzApp {
       label: 'image',
       size: blob.size,
       filename: safeImageFilename(mime),
+      revealed: false,
       bitmap: null,
       intrinsicWidth: 0,
       intrinsicHeight: 0,
@@ -586,6 +676,7 @@ export class RdzApp {
       verified: this.isVerified(request.sender),
     });
     this.chime.play('request');
+    this.notifyIncomingRequest('voice', request.sender, request.direct, request.channelId);
     this.scheduleRender();
   }
 
@@ -634,6 +725,13 @@ export class RdzApp {
   }
 
   private async handleAction(action: string, id: string, transferId: string): Promise<void> {
+    if (action === 'toggle-channel-info') {
+      const kind = id === 'time' || id === 'pin' ? id : null;
+      if (!kind) return;
+      this.channelInfo = this.channelInfo === kind ? null : kind;
+      this.render();
+      return;
+    }
     if (action === 'open-traffic') {
       this.trafficOpen = true;
       this.modal = null;
@@ -733,6 +831,17 @@ export class RdzApp {
       this.render();
       return;
     }
+    if (action === 'dismiss-mask-intro') {
+      this.maskIntroOpen = false;
+      try {
+        window.localStorage.setItem(MASK_INTRO_KEY, '1');
+      } catch {
+        // The card still closes for this visit when storage is unavailable.
+      }
+      this.render();
+      document.querySelector<HTMLInputElement>('#filter')?.focus({ preventScroll: true });
+      return;
+    }
     if (action === 'toggle-signal-policy') {
       await this.toggleVerifiedOnlySignalling();
       return;
@@ -759,6 +868,12 @@ export class RdzApp {
       this.render();
       return;
     }
+    if (action === 'open-requests') {
+      this.modal = this.modal?.type === 'requests' ? null : { type: 'requests' };
+      this.render();
+      document.querySelector<HTMLElement>('[data-action="open-requests"]')?.focus({ preventScroll: true });
+      return;
+    }
     if (action === 'verify-being') {
       const being = this.beings.get(id);
       if (!being) return;
@@ -781,22 +896,54 @@ export class RdzApp {
       this.render();
       return;
     }
+    if (action === 'clear-nickname') {
+      await this.saveBeingNickname(id, '');
+      return;
+    }
+    if (action === 'cancel-nickname') {
+      const input = document.querySelector<HTMLInputElement>(
+        'form[data-form="nickname"] input[name="nickname"]',
+      );
+      if (input) {
+        input.value = this.nicknameFor(id) ?? '';
+        input.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (action === 'send-photo') {
       const being = this.beings.get(id);
       if (!being || !this.isVerified(id)) {
         this.showToast('Verify this being before sending.');
         return;
       }
+      if (!isOnline(being, this.now)) {
+        this.showToast('This being is offline. Try again when they are here.');
+        return;
+      }
       if (this.rtc.isSendingImage) {
         this.showToast('Wait for the current image to finish.');
         return;
       }
-      this.modal = { type: 'send-photo', humanId: id, channelId: this.activeChannelId ?? '' };
+      const direct = this.activeChannelId === null;
+      this.modal = {
+        type: 'send-photo',
+        humanId: id,
+        channelId: direct ? '' : this.activeChannelId ?? '',
+        direct,
+      };
       this.render();
       return;
     }
     if (action === 'choose-photo') {
-      this.pendingSend = { humanId: id, channelId: this.activeChannelId ?? '' };
+      const direct =
+        this.modal?.type === 'send-photo'
+          ? this.modal.direct
+          : this.activeChannelId === null;
+      this.pendingSend = {
+        humanId: id,
+        channelId: direct ? '' : this.activeChannelId ?? '',
+        direct,
+      };
       this.modal = null;
       this.fileInput.value = '';
       this.fileInput.click();
@@ -805,21 +952,32 @@ export class RdzApp {
     }
     if (action === 'reuse-photo') {
       if (!this.lastImage) return;
+      const direct =
+        this.modal?.type === 'send-photo'
+          ? this.modal.direct
+          : this.activeChannelId === null;
       this.modal = null;
-      this.startSend(id, this.activeChannelId ?? '', this.lastImage);
+      this.startSend(id, direct ? '' : this.activeChannelId ?? '', this.lastImage, direct);
       this.render();
       return;
     }
     if (action === 'open-voice') {
-      if (!this.isVerified(id)) {
+      const being = this.beings.get(id);
+      if (!being || !this.isVerified(id)) {
         this.showToast('Verify this being before opening voice.');
+        return;
+      }
+      if (!isOnline(being, this.now)) {
+        this.showToast('This being is offline. Try again when they are here.');
         return;
       }
       if (this.audioSession) {
         this.showToast('An audio conversation is already active.');
         return;
       }
-      await this.rtc.requestAudio(id, this.activeChannelId ?? '');
+      const direct = this.activeChannelId === null;
+      this.modal = null;
+      await this.rtc.requestAudio(id, direct ? '' : this.activeChannelId ?? '', direct);
       this.render();
       return;
     }
@@ -834,12 +992,14 @@ export class RdzApp {
       }
       await this.rtc.acceptImage(transferId);
       this.incomingImages.delete(transferId);
+      if (this.modal?.type === 'requests') this.modal = null;
       this.render();
       return;
     }
     if (action === 'decline-image') {
       this.rtc.declineImage(transferId);
       this.incomingImages.delete(transferId);
+      this.closeRequestsIfResolved();
       this.render();
       return;
     }
@@ -856,6 +1016,7 @@ export class RdzApp {
       // The request becomes a connecting voice panel immediately; the browser
       // permission prompt is part of that panel, not a second listing.
       this.incomingAudio.delete(transferId);
+      if (this.modal?.type === 'requests') this.modal = null;
       this.render();
       await this.rtc.acceptAudio(transferId);
       return;
@@ -863,6 +1024,7 @@ export class RdzApp {
     if (action === 'decline-audio') {
       this.rtc.declineAudio(transferId);
       this.incomingAudio.delete(transferId);
+      this.closeRequestsIfResolved();
       this.render();
       return;
     }
@@ -874,6 +1036,16 @@ export class RdzApp {
     if (action === 'mute-audio') {
       this.rtc.toggleMute();
       this.render();
+      return;
+    }
+    if (action === 'reveal-image') {
+      const viewer = this.imageViewer;
+      if (!viewer || viewer.revealed) return;
+      viewer.revealed = true;
+      this.render();
+      document
+        .querySelector<HTMLElement>('.image-viewer [data-action="dismiss-image"]')
+        ?.focus({ preventScroll: true });
       return;
     }
     if (action === 'dismiss-image') {
@@ -910,6 +1082,10 @@ export class RdzApp {
       this.pins = await loadPins();
       this.modal = null;
       this.render();
+    }
+    if (form.dataset.form === 'nickname') {
+      const input = form.querySelector<HTMLInputElement>('input[name="nickname"]');
+      await this.saveBeingNickname(form.dataset.id ?? '', input?.value ?? '');
     }
   }
 
@@ -1014,6 +1190,10 @@ export class RdzApp {
     this.closeImageViewer();
     this.lastImage = null;
     this.pendingSend = null;
+    this.channelInfo = null;
+    this.requestToast = null;
+    window.clearTimeout(this.requestToastTimer);
+    this.requestToastTimer = 0;
     if (this.remoteAudio) {
       this.remoteAudio.pause();
       this.remoteAudio.srcObject = null;
@@ -1065,14 +1245,14 @@ export class RdzApp {
   private onFileChosen(): void {
     const file = this.fileInput.files?.[0];
     if (!file || !this.pendingSend) return;
-    const { humanId, channelId } = this.pendingSend;
+    const { humanId, channelId, direct } = this.pendingSend;
     this.pendingSend = null;
-    this.startSend(humanId, channelId, file);
+    this.startSend(humanId, channelId, file, direct);
   }
 
-  private startSend(humanId: string, channelId: string, file: File): void {
+  private startSend(humanId: string, channelId: string, file: File, direct: boolean): void {
     try {
-      this.rtc.sendImage(humanId, channelId, file);
+      this.rtc.sendImage(humanId, channelId, file, direct);
       this.lastImage = file;
       this.render();
     } catch (error) {
@@ -1087,6 +1267,74 @@ export class RdzApp {
         entry.direction === 'incoming' &&
         (entry.phase === 'connecting' || entry.phase === 'transferring'),
     );
+  }
+
+  private pendingRequests(): PendingRequest[] {
+    const requests: PendingRequest[] = [];
+    for (const offer of this.incomingImages.values()) {
+      requests.push({
+        transferId: offer.transferId,
+        kind: 'photo',
+        sender: offer.sender,
+        direct: offer.direct,
+        channelId: offer.channelId,
+        receivedAt: offer.receivedAt,
+        sizeMb: offer.sizeMb,
+      });
+    }
+    for (const request of this.incomingAudio.values()) {
+      requests.push({
+        transferId: request.transferId,
+        kind: 'voice',
+        sender: request.sender,
+        direct: request.direct,
+        channelId: request.channelId,
+        receivedAt: request.receivedAt,
+      });
+    }
+    return requests.sort((left, right) => left.receivedAt - right.receivedAt);
+  }
+
+  private requestOrigin(direct: boolean, channelId: string): string {
+    if (direct || !channelId) return 'direct';
+    const words = formatWords(shortWords(idToSafeWords(channelId)));
+    const emoji = formatEmoji(shortEmoji(idToSafeEmoji(channelId)));
+    const pin = this.pins.find((entry) => entry.channelId === channelId);
+    return pin ? `${pin.label} · ${emoji} ${words}` : `${emoji} ${words}`;
+  }
+
+  private notifyIncomingRequest(
+    kind: 'photo' | 'voice',
+    sender: string,
+    direct: boolean,
+    channelId: string,
+  ): void {
+    this.requestToast = {
+      sender,
+      kind,
+      direct,
+      channelId,
+      waitingForVisible: document.hidden,
+    };
+    window.clearTimeout(this.requestToastTimer);
+    this.requestToastTimer = 0;
+    if (!document.hidden) this.armRequestToastTimer();
+    this.render();
+  }
+
+  private armRequestToastTimer(): void {
+    window.clearTimeout(this.requestToastTimer);
+    this.requestToastTimer = window.setTimeout(() => {
+      this.requestToast = null;
+      this.requestToastTimer = 0;
+      this.render();
+    }, 5000);
+  }
+
+  private closeRequestsIfResolved(): void {
+    if (this.modal?.type === 'requests' && this.pendingRequests().length === 0) {
+      this.modal = null;
+    }
   }
 
   private showToast(message: string): void {
@@ -1128,6 +1376,8 @@ export class RdzApp {
     }
 
     this.patchRegion('topbar', this.renderTopbar());
+    this.patchRegion('live-media', this.renderGlobalMedia());
+    this.patchRegion('request-toast', this.renderRequestToast());
     if (this.trafficOpen) {
       this.patchRegion('traffic-summary', this.renderTrafficSummary());
       this.patchRegion('traffic-filters', this.renderTrafficFilters());
@@ -1136,6 +1386,7 @@ export class RdzApp {
       const regions = this.renderChannel(this.activeChannelId);
       for (const [name, html] of Object.entries(regions)) this.patchRegion(name, html);
     } else {
+      this.patchRegion('mask-intro', this.renderMaskIntro());
       this.patchRegion('filter', this.renderFilterRow());
       this.patchRegion('landing-tabs', this.renderLandingTabs());
       this.patchRegion('channels-panel', this.renderChannelsPanel());
@@ -1191,6 +1442,7 @@ export class RdzApp {
         </p>
         <span class="version-stamp">v${escapeHtml(version)}</span>
         <header class="topbar" data-region="topbar"></header>
+        <div class="region global-media" data-region="live-media"></div>
         <div class="region" data-region="screen">
           ${
             this.trafficOpen
@@ -1200,10 +1452,17 @@ export class RdzApp {
                 : this.renderLandingShell()
           }
         </div>
+        <footer class="site-footer">
+          <a class="site-footer-link" href="https://hfxaiguy.com" target="_blank" rel="noopener noreferrer">
+            <span>Designed by HFX ai guy</span>
+            <img class="site-footer-avatar" src="/anton-avatar.webp" alt="Anton Kats" width="28" height="28" loading="lazy" decoding="async" />
+          </a>
+        </footer>
       </div>
       <div class="region" data-region="dock"></div>
       <div class="region" data-region="modal"></div>
       <div class="region" data-region="image"></div>
+      <div class="region" data-region="request-toast"></div>
       <div class="region" data-region="toast"></div>
     `;
   }
@@ -1214,8 +1473,17 @@ export class RdzApp {
     const statusClass = this.meshStatus === 'online' ? 'is-live' : '';
     const ownShortWords = formatWords(shortWords(idToWords(this.identity.humanId)));
     const ownShortEmoji = formatEmoji(shortEmoji(idToEmoji(this.identity.humanId)));
+    const pendingCount = this.pendingRequests().length;
     return `
       <div class="top-actions">
+        ${
+          pendingCount
+            ? `<button class="pending-requests" data-action="open-requests" type="button" aria-label="${pendingCount} pending ${pendingCount === 1 ? 'request' : 'requests'}">
+                <span class="pending-count" aria-hidden="true">${pendingCount}</span>
+                <span class="pending-label" aria-hidden="true">pending</span>
+              </button>`
+            : ''
+        }
         <span class="live ${statusClass}" title="WebRTC mesh"><span class="dot"></span>${statusLabel}</span>
         <button class="identity-chip" data-action="identity" type="button">
           <span class="identity-emoji">${escapeHtml(ownShortEmoji)}</span>
@@ -1284,6 +1552,7 @@ export class RdzApp {
             <button class="primary" data-action="new-rendezvous" type="button">Set a rendezvous</button>
           </div>
         </section>
+        <div class="region" data-region="mask-intro"></div>
         <div class="filter-row" data-region="filter"></div>
         <div class="landing-tabs" data-region="landing-tabs" role="group" aria-label="Landing view"></div>
         <div class="columns" data-tab="${this.landingTab}">
@@ -1297,15 +1566,48 @@ export class RdzApp {
   private renderChannelShell(): string {
     return `
       <main class="channel">
+        <nav class="channel-nav" aria-label="Rendezvous navigation" data-region="channel-nav"></nav>
         <div class="channel-head" data-region="channel-head"></div>
-        <div class="region" data-region="audio-panel"></div>
         <div class="region" data-region="audio-requests"></div>
         <div class="region" data-region="image-offers"></div>
-        <div class="region" data-region="progress"></div>
         <div class="region" data-region="own-announcements"></div>
         <section class="time-groups" data-region="time-groups"></section>
         <div class="region" data-region="channel-note"></div>
       </main>
+    `;
+  }
+
+  private renderMaskIntro(): string {
+    if (!this.maskIntroOpen) return '';
+    const words = formatWords(idToWords(this.identity.humanId));
+    const emoji = formatEmoji(idToEmoji(this.identity.humanId));
+    return `
+      <section class="mask-intro" aria-labelledby="mask-intro-title">
+        <div class="mask-intro-head">
+          <p class="eyebrow">first visit</p>
+          <button class="inline-link mask-intro-dismiss" data-action="dismiss-mask-intro" type="button">got it</button>
+        </div>
+        <div class="mask-intro-identity">
+          <h2 class="mask-intro-title" id="mask-intro-title">
+            <span>Your mask</span>
+            <svg class="mask-intro-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M2 9c1.6-2.8 4.4-4.2 7-3.9 1.6.2 2.5 1.2 3 2.3.5-1.1 1.4-2.1 3-2.3 2.6-.3 5.4 1.1 7 3.9-.6 2.2-2.4 4.6-5 5.6-1.8.7-3.8.6-5-.4-1.2 1-3.2 1.1-5 .4-2.6-1-4.4-3.4-5-5.6Z"></path>
+              <path d="M7 10.5c1.2-1 2.6-.8 3.5.3M13.5 10.8c.9-1.1 2.3-1.3 3.5-.3"></path>
+            </svg>
+            <span>is:</span>
+          </h2>
+          <p class="mask-intro-emoji">${escapeHtml(emoji)}</p>
+          <p class="mask-intro-words mono">${escapeHtml(words)}</p>
+        </div>
+        <div class="mask-intro-tutorial">
+          <p class="eyebrow">mini-tutorial</p>
+          <ol>
+            <li><strong>This is your identity.</strong> It lives in this browser. There is no account and no recovery; the mask chip at the top shows these words again.</li>
+            <li><strong>Verify out loud.</strong> Compare a being's eight words through another app or in person, then mark them verified here.</li>
+            <li><strong>Set a rendezvous.</strong> Offer a photo or one minute of live voice; the other being must accept before anything is shared.</li>
+          </ol>
+        </div>
+      </section>
     `;
   }
 
@@ -1506,7 +1808,13 @@ export class RdzApp {
     const channels = filterChannels(allChannels, this.query);
     const channelIds = allChannels.map((channel) => channel.id);
     return `
-      <div class="panel-head"><h2>Rendezvous</h2><span>${channels.length}</span></div>
+      <div class="panel-head">
+        <div class="panel-title">
+          <h2>Rendezvous</h2>
+          <p class="panel-sub">places and times for meeting</p>
+        </div>
+        <span>${channels.length}</span>
+      </div>
       <div class="list">
         ${
           channels.length
@@ -1525,10 +1833,16 @@ export class RdzApp {
       ),
       this.now,
     );
-    const visibleBeings = filterBeings(beings, this.query);
+    const visibleBeings = filterBeings(beings, this.query, this.nicknameMap());
     const beingIds = visibleBeings.map((being) => being.id);
     return `
-      <div class="panel-head"><h2>Beings</h2><span>${visibleBeings.length}</span></div>
+      <div class="panel-head">
+        <div class="panel-title">
+          <h2>Beings</h2>
+          <p class="panel-sub">humans or other entities on the internet</p>
+        </div>
+        <span>${visibleBeings.length}</span>
+      </div>
       <div class="list beings">
         ${
           visibleBeings.length
@@ -1565,12 +1879,14 @@ export class RdzApp {
     const emoji = formatEmoji(ids ? uniqueEmojiDisplay(ids, being.id) : shortEmoji(being.emoji));
     const isSelf = being.id === this.identity.humanId;
     const online = isSelf || isOnline(being, this.now);
+    const nickname = this.nicknameFor(being.id);
     return `
       <div class="being-row ${being.verified ? 'is-verified' : ''} ${isSelf ? 'is-self' : ''}">
         <button class="being-main" data-action="${isSelf ? 'identity' : 'open-being'}" data-id="${escapeAttr(being.id)}" type="button">
           <span class="being-emoji">${escapeHtml(emoji)}</span>
           <span class="being-copy">
-            <strong>${escapeHtml(words)}</strong>
+            <strong class="${nickname ? 'being-nickname' : ''}">${escapeHtml(nickname ?? words)}</strong>
+            ${nickname ? `<span class="being-words">${escapeHtml(words)}</span>` : ''}
             <span>${isSelf ? 'me · active mask' : verifiedLabel(being.verified)}</span>
           </span>
           <span class="presence ${online ? 'online' : ''}">${online ? 'here now' : 'away'}</span>
@@ -1628,16 +1944,15 @@ export class RdzApp {
     const emoji = formatEmoji(shortEmoji(channelEmoji));
     const channelPins = this.pins.find((pin) => pin.channelId === channelId);
     const incoming = [...this.incomingImages.values()]
-      .filter((offer) => offer.channelId === channelId)
+      .filter((offer) => !offer.direct && offer.channelId === channelId)
       .sort((left, right) => Number(right.verified) - Number(left.verified) || left.receivedAt - right.receivedAt);
     const audioRequests = [...this.incomingAudio.values()]
-      .filter((request) => request.channelId === channelId)
+      .filter((request) => !request.direct && request.channelId === channelId)
       .sort((left, right) => Number(right.verified) - Number(left.verified) || left.receivedAt - right.receivedAt);
-    const progress = [...this.imageProgress.values()].filter(
-      (entry) => entry.phase === 'waiting' || entry.phase === 'connecting' || entry.phase === 'transferring',
-    );
+    const timeInfoOpen = this.channelInfo === 'time';
+    const pinInfoOpen = this.channelInfo === 'pin';
+    const channelNav = '<button class="back" data-action="back" type="button">← back to landing</button>';
     const channelHead = `
-      <button class="back" data-action="back" type="button">← landing</button>
       <div class="channel-title">
         <span class="channel-emoji">${escapeHtml(emoji)}</span>
         <div>
@@ -1647,13 +1962,46 @@ export class RdzApp {
         </div>
       </div>
       <div class="channel-actions">
-        <button class="inline-link channel-add-time" data-action="set-time" type="button">add a time</button>
         ${
-          channelPins
-            ? `<button class="small ghost" data-action="unpin" data-id="${escapeAttr(channelId)}" type="button">unpin</button>`
-            : `<button class="small ghost" data-action="pin" type="button">pin circle</button>`
+          ownEntries.length
+            ? ''
+            : '<button class="inline-link channel-join" data-action="join-now" type="button">join now</button>'
         }
+        <span class="channel-action-group">
+          <button class="inline-link channel-add-time" data-action="set-time" type="button">set rendezvous</button>
+          <button
+            class="channel-info-trigger"
+            data-action="toggle-channel-info"
+            data-id="time"
+            type="button"
+            aria-label="About set rendezvous"
+            aria-expanded="${timeInfoOpen}"
+            aria-controls="channel-info-time"
+          ><span aria-hidden="true">i</span></button>
+        </span>
+        <span class="channel-action-group">
+          ${
+            channelPins
+              ? `<button class="small ghost channel-pin-toggle" data-action="unpin" data-id="${escapeAttr(channelId)}" type="button">unpin</button>`
+              : `<button class="small ghost channel-pin-toggle" data-action="pin" type="button">pin to gathering circle</button>`
+          }
+          <button
+            class="channel-info-trigger"
+            data-action="toggle-channel-info"
+            data-id="pin"
+            type="button"
+            aria-label="About pin to gathering circle"
+            aria-expanded="${pinInfoOpen}"
+            aria-controls="channel-info-pin"
+          ><span aria-hidden="true">i</span></button>
+        </span>
       </div>
+      <p class="channel-info${timeInfoOpen ? ' is-open' : ''}" id="channel-info-time" data-info="time" role="note">
+        Choose a time to meet in this channel. Your announcement stays on the board until three minutes after that time. You can set more than one.
+      </p>
+      <p class="channel-info${pinInfoOpen ? ' is-open' : ''}" id="channel-info-pin" data-info="pin" role="note">
+        A gathering circle is a channel you keep close. Pinning adds it to your dock and keeps it on the board even without a live time. Its label stays in this browser.
+      </p>
     `;
     const groupsHtml = groups.size
       ? [...groups.entries()]
@@ -1672,16 +2020,12 @@ export class RdzApp {
             `,
           )
           .join('')
-      : `<button class="empty empty-action channel-empty" data-action="join-now" type="button">
-          <span class="channel-empty-copy">No one else has announced a time here yet.</span>
-          <span class="empty-link">join now</span>
-        </button>`;
+      : '<p class="empty">No one else has announced a time here yet.</p>';
     return {
+      'channel-nav': channelNav,
       'channel-head': channelHead,
-      'audio-panel': this.renderAudioPanel(),
       'audio-requests': audioRequests.length ? this.renderAudioRequests(audioRequests) : '',
       'image-offers': incoming.length ? this.renderImageOffers(incoming) : '',
-      progress: progress.length ? this.renderProgress(progress) : '',
       'own-announcements': ownEntries.length ? this.renderOwnAnnouncements(ownEntries) : '',
       'time-groups': groupsHtml,
       'channel-note': channel
@@ -1713,13 +2057,16 @@ export class RdzApp {
       <section class="offers panel">
         <div class="panel-head"><h2>Image offers</h2><span>${offers.length}</span></div>
         ${offers
-          .map(
-            (offer) => `
+          .map((offer) => {
+            const nickname = this.nicknameFor(offer.sender);
+            const words = formatWords(shortWords(offer.senderWords));
+            return `
               <div class="offer ${offer.verified ? 'is-verified' : ''}">
                 <div>
                   <span class="offer-emoji">${escapeHtml(formatEmoji(offer.senderEmoji))}</span>
                   <span class="offer-being">
-                    <strong>${escapeHtml(formatWords(shortWords(offer.senderWords)))}</strong>
+                    <strong>${escapeHtml(nickname ?? words)}</strong>
+                    ${nickname ? `<span class="offer-words">${escapeHtml(words)}</span>` : ''}
                     ${offer.verified ? `<span class="offer-verification">${verifiedLabel(true)}</span>` : ''}
                   </span>
                   <span class="offer-size">${formatMb(offer.sizeMb)}</span>
@@ -1729,8 +2076,8 @@ export class RdzApp {
                   <button class="small ghost" data-action="decline-image" data-transfer="${escapeAttr(offer.transferId)}" type="button">decline</button>
                 </div>
               </div>
-            `,
-          )
+            `;
+          })
           .join('')}
       </section>
     `;
@@ -1741,13 +2088,16 @@ export class RdzApp {
       <section class="offers panel">
         <div class="panel-head"><h2>Voice requests</h2><span>${requests.length}</span></div>
         ${requests
-          .map(
-            (request) => `
+          .map((request) => {
+            const nickname = this.nicknameFor(request.sender);
+            const words = formatWords(shortWords(request.senderWords));
+            return `
               <div class="offer ${request.verified ? 'is-verified' : ''}">
                 <div>
                   <span class="offer-emoji">${escapeHtml(formatEmoji(request.senderEmoji))}</span>
                   <span class="offer-being">
-                    <strong>${escapeHtml(formatWords(shortWords(request.senderWords)))}</strong>
+                    <strong>${escapeHtml(nickname ?? words)}</strong>
+                    ${nickname ? `<span class="offer-words">${escapeHtml(words)}</span>` : ''}
                     <span class="offer-verification${request.verified ? '' : ' is-unverified'}">${verifiedLabel(request.verified)}</span>
                   </span>
                   <span class="offer-duration">one minute</span>
@@ -1757,10 +2107,53 @@ export class RdzApp {
                   <button class="small ghost" data-action="decline-audio" data-transfer="${escapeAttr(request.transferId)}" type="button">decline</button>
                 </div>
               </div>
-            `,
-          )
+            `;
+          })
           .join('')}
       </section>
+    `;
+  }
+
+  private renderPendingRequestList(): string {
+    const requests = this.pendingRequests();
+    if (requests.length === 0) {
+      return '<p class="empty">No pending requests.</p>';
+    }
+    return `
+      <div class="requests-list">
+        ${requests
+          .map((request) => {
+            const being = this.beings.get(request.sender);
+            const nickname = this.nicknameFor(request.sender);
+            const words = formatWords(shortWords(being?.words ?? idToSafeWords(request.sender)));
+            const emoji = formatEmoji(shortEmoji(being?.emoji ?? idToSafeEmoji(request.sender)));
+            const kind =
+              request.kind === 'photo'
+                ? `photo · ${formatMb(request.sizeMb ?? 0)}`
+                : 'voice · one minute';
+            return `
+              <div class="request-row">
+                <div class="request-identity">
+                  <span class="offer-emoji">${escapeHtml(emoji)}</span>
+                  <span class="offer-being">
+                    <strong>${escapeHtml(nickname ?? words)}</strong>
+                    ${nickname ? `<span class="offer-words">${escapeHtml(words)}</span>` : ''}
+                  </span>
+                </div>
+                <div class="request-meta">
+                  <span>${escapeHtml(kind)}</span>
+                  <span class="request-origin">${escapeHtml(this.requestOrigin(request.direct, request.channelId))}</span>
+                  <span>${escapeHtml(formatTime(request.receivedAt))}</span>
+                </div>
+                <div class="row-actions">
+                  <button class="small" data-action="${request.kind === 'photo' ? 'accept-image' : 'accept-audio'}" data-transfer="${escapeAttr(request.transferId)}" type="button">accept</button>
+                  <button class="small ghost" data-action="${request.kind === 'photo' ? 'decline-image' : 'decline-audio'}" data-transfer="${escapeAttr(request.transferId)}" type="button">decline</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
     `;
   }
 
@@ -1793,12 +2186,14 @@ export class RdzApp {
     const remaining = audioRemaining(session.startedAt, this.now);
     const words = formatWords(shortWords(idToWords(session.peer)));
     const emoji = formatEmoji(shortEmoji(idToEmoji(session.peer)));
+    const nickname = this.nicknameFor(session.peer);
     return `
       <section class="audio-panel panel">
         <div class="panel-head"><h2>voice · one minute</h2><span>${session.phase}</span></div>
         <div class="audio-being">
           <span class="being-emoji">${escapeHtml(emoji)}</span>
-          <strong>${escapeHtml(words)}</strong>
+          <strong>${escapeHtml(nickname ?? words)}</strong>
+          ${nickname ? `<span class="audio-being-words">${escapeHtml(words)}</span>` : ''}
         </div>
         <div class="pink-bar"><span style="width:${(remaining / 60_000) * 100}%"></span></div>
         <div class="row-actions">
@@ -1806,6 +2201,36 @@ export class RdzApp {
           <button class="small" data-action="end-audio" type="button">end</button>
         </div>
       </section>
+    `;
+  }
+
+  private renderGlobalMedia(): string {
+    const progress = [...this.imageProgress.values()].filter(
+      (entry) => entry.phase === 'waiting' || entry.phase === 'connecting' || entry.phase === 'transferring',
+    );
+    return `${this.renderAudioPanel()}${progress.length ? this.renderProgress(progress) : ''}`;
+  }
+
+  private renderRequestToast(): string {
+    const toast = this.requestToast;
+    const count = this.pendingRequests().length;
+    if (!toast || count === 0) return '';
+    const being = this.beings.get(toast.sender);
+    const nickname = this.nicknameFor(toast.sender);
+    const words = formatWords(shortWords(being?.words ?? idToSafeWords(toast.sender)));
+    const emoji = formatEmoji(shortEmoji(being?.emoji ?? idToSafeEmoji(toast.sender)));
+    const kind = toast.kind === 'photo' ? 'photo request' : 'voice request';
+    const origin = this.requestOrigin(toast.direct, toast.channelId);
+    return `
+      <div class="request-toast" role="status">
+        <div class="request-toast-copy">
+          <p class="eyebrow">${escapeHtml(kind)} · ${escapeHtml(origin)}</p>
+          <p class="request-toast-being">
+            ${nickname ? `<strong>${escapeHtml(nickname)}</strong><span>${escapeHtml(emoji)} ${escapeHtml(words)}</span>` : `<strong>${escapeHtml(emoji)} ${escapeHtml(words)}</strong>`}
+          </p>
+        </div>
+        <span class="request-toast-count">${count} pending</span>
+      </div>
     `;
   }
 
@@ -1858,13 +2283,36 @@ export class RdzApp {
     if (this.modal.type === 'being') {
       const being = this.beings.get(this.modal.humanId);
       if (!being) return '';
+      const nickname = this.nicknameFor(being.id);
       return this.modalShell(
         being.verified ? '✓ Verified being' : 'Verify this being',
         `
+          ${nickname ? `<p class="modal-nickname">${escapeHtml(nickname)}</p>` : ''}
           <div class="identity-words full">${escapeHtml(formatEmoji(being.emoji))}</div>
           <div class="identity-words full mono">${escapeHtml(formatWords(being.words))}</div>
           <p class="modal-copy">Compare these eight words out loud or through another app. Do not compare them over the same channel that delivered the introduction.</p>
           <p class="presence ${isOnline(being, this.now) ? 'online' : ''}">${isOnline(being, this.now) ? 'here now' : 'away'}</p>
+          ${
+            being.verified && isOnline(being, this.now)
+              ? `<div class="modal-actions direct-media-actions">
+                  <button class="small" data-action="send-photo" data-id="${escapeAttr(being.id)}" type="button">send photo</button>
+                  <button class="small" data-action="open-voice" data-id="${escapeAttr(being.id)}" type="button">open voice</button>
+                </div>`
+              : ''
+          }
+          ${
+            being.verified
+              ? `<form class="nickname-form" data-form="nickname" data-id="${escapeAttr(being.id)}">
+                  <label class="field">local nickname<input name="nickname" type="text" maxlength="${NICKNAME_MAX_LENGTH}" value="${escapeAttr(nickname ?? '')}" placeholder="optional" /></label>
+                  <p class="modal-copy">Only this mask sees the nickname. It is never sent to anyone.</p>
+                  <div class="modal-actions">
+                    <button class="small" type="submit">save nickname</button>
+                    ${nickname ? `<button class="small ghost" data-action="clear-nickname" data-id="${escapeAttr(being.id)}" type="button">clear nickname</button>` : ''}
+                    <button class="small ghost" data-action="cancel-nickname" data-id="${escapeAttr(being.id)}" type="button">cancel</button>
+                  </div>
+                </form>`
+              : ''
+          }
           <div class="modal-actions">
             ${
               being.verified
@@ -1921,11 +2369,14 @@ export class RdzApp {
         `,
       );
     }
+    if (this.modal.type === 'requests') {
+      return this.modalShell('Pending requests', this.renderPendingRequestList());
+    }
     if (this.modal.type === 'send-photo') {
       return this.modalShell(
         'Send an image',
         `
-          <p class="modal-copy">One image at a time. Both beings must have verified each other. The recipient must accept before any bytes move.</p>
+          <p class="modal-copy">${this.modal.direct ? 'A direct photo request. No rendezvous is involved. ' : ''}One image at a time. Both beings must have verified each other. The recipient must accept before any bytes move.</p>
           <div class="modal-actions">
             <button class="primary" data-action="choose-photo" data-id="${escapeAttr(this.modal.humanId)}" type="button">choose image</button>
             ${this.lastImage ? `<button class="small" data-action="reuse-photo" data-id="${escapeAttr(this.modal.humanId)}" type="button">reuse last image</button>` : ''}
@@ -1940,19 +2391,30 @@ export class RdzApp {
   private renderImage(): string {
     const viewer = this.imageViewer;
     if (!viewer) return '';
-    const imageUrl = viewer.url;
+    const revealed = viewer.revealed;
+    const title = revealed ? viewer.label : 'photo preview';
+    const copy = revealed
+      ? `${formatBytes(viewer.size)} · save it now; dismissing removes the in-app copy.`
+      : `${formatBytes(viewer.size)} · blurred preview. Remove the blur to view it in full detail.`;
+    const imageClass = revealed ? 'received-image' : 'received-image is-blurred';
+    const actions = revealed
+      ? `
+          <a class="primary" href="${escapeAttr(viewer.url)}" download="${escapeAttr(viewer.filename)}">save to device</a>
+          <button class="small ghost" data-action="dismiss-image" type="button">dismiss</button>
+        `
+      : `
+          <button class="primary" data-action="reveal-image" type="button">remove blur</button>
+          <button class="small ghost" data-action="dismiss-image" type="button">dismiss</button>
+        `;
     return `
       <div class="image-viewer-backdrop${this.desktopImageViewer() ? ' desktop' : ''}">
-        <div class="modal image-viewer" role="dialog" aria-modal="true" aria-label="${escapeAttr(viewer.label)}">
-          <div class="modal-head"><h2>${escapeHtml(viewer.label)}</h2><button class="icon-button" data-action="dismiss-image" type="button" aria-label="close">×</button></div>
+        <div class="modal image-viewer" role="dialog" aria-modal="true" aria-label="${escapeAttr(title)}">
+          <div class="modal-head"><h2>${escapeHtml(title)}</h2><button class="icon-button" data-action="dismiss-image" type="button" aria-label="close">×</button></div>
           <div class="received-image-viewport" data-region="received-image">
-            <img class="received-image" src="${escapeAttr(imageUrl)}" alt="received image" draggable="false" />
+            <img class="${imageClass}" src="${escapeAttr(viewer.url)}" alt="${revealed ? 'received image' : 'blurred received image'}" draggable="false" />
           </div>
-          <p class="modal-copy">${formatBytes(viewer.size)} · save it now; dismissing removes the in-app copy.</p>
-          <div class="modal-actions">
-            <a class="primary" href="${escapeAttr(viewer.url)}" download="${escapeAttr(viewer.filename)}">save to device</a>
-            <button class="small ghost" data-action="dismiss-image" type="button">dismiss</button>
-          </div>
+          <p class="modal-copy">${copy}</p>
+          <div class="modal-actions">${actions}</div>
         </div>
       </div>
     `;
@@ -2283,6 +2745,14 @@ function envelopeExpiry(envelope: Envelope): number {
 
 function formatMb(sizeMb: number): string {
   return `${Math.max(0.1, sizeMb).toFixed(1)} MB`;
+}
+
+function readMaskIntroFlag(): boolean {
+  try {
+    return window.localStorage.getItem(MASK_INTRO_KEY) !== '1';
+  } catch {
+    return true;
+  }
 }
 
 function verifiedLabel(verified: boolean): string {

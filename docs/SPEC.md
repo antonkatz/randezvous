@@ -61,9 +61,10 @@ As anyone on the board, I want to see every being currently online, so that I kn
 - Presence is best effort and limited to the connected peer graph.
 - Verified beings are shown before unverified beings.
 - Verified beings remain visible when they are offline, marked as offline.
-- The landing page list is informational. `send photo` and `open voice` are not available there.
-- Those actions are available only inside a specific rendezvous channel screen.
-- An unverified being cannot open a channel connection to me. Unverified beings remain visible for discovery and verification.
+- Selecting a being I have verified and who is online opens their being panel, which offers `send photo` and `open voice` directly.
+- A direct action does not require a rendezvous announcement, channel screen, or scheduled time. The same actions remain available inside a rendezvous channel.
+- A being I have not verified, a being who is offline, and my own entry do not offer a direct media action. Unverified beings remain visible for discovery and verification.
+- An unverified being cannot open a direct or channel connection to me.
 - No account is required.
 
 ### US-5 — I can find and verify a being
@@ -76,7 +77,7 @@ As anyone, I want to search beings who are online, select one, verify their iden
 - Selecting a being opens an optional verification step.
 - After verifying, I can save that being as verified locally.
 - Verified state persists in this browser with my identity.
-- Verification is optional and does not gate presence, rendezvous, or media.
+- Verification is optional and does not gate presence or rendezvous. A photo or voice request requires local verification in both directions.
 - The verification mechanism is listed under Open Questions.
 
 ### US-6 — I can verify a participant in a rendezvous
@@ -88,7 +89,7 @@ As a rendezvous participant, I want to check whether another participant is who 
 - Inside a rendezvous, I can open an optional verification check for any participant.
 - The result is shown as verified or not verified.
 - Verification is local to my browser and persists for that being.
-- Verification is never required to join, attend, or exchange media.
+- Verification is never required to join or attend. A photo or voice request requires both beings to have verified each other locally.
 
 ### US-7 — I choose who receives my photograph
 
@@ -132,6 +133,7 @@ As a participant, I want to choose an image and offer it to a specific being, so
 **Acceptance criteria**
 
 - The send action is available only for a being I have verified.
+- I can start a send from that being's panel on the landing page, or from their row during an active rendezvous; neither path requires the other. A direct send does not require a rendezvous announcement, channel screen, or scheduled time.
 - During an active rendezvous, the participants are listed individually with a send action.
 - Pressing send for one being lets me choose an image from my device or reuse the last image I sent.
 - Each press sends one image to that being only.
@@ -143,7 +145,7 @@ As a participant, I want to choose an image and offer it to a specific being, so
 - I can cancel my outgoing transfer while it is waiting, connecting, or transferring; the recipient is told why it stopped.
 - I may send again to the same being or to a different being; each send has its own image choice and its own consent.
 - Each transfer completes and is acknowledged independently.
-- An accepted image is displayed in the browser.
+- An accepted image is displayed blurred in the browser; the recipient removes the blur to view it in full detail.
 
 ### US-11 — I must agree before receiving an image
 
@@ -153,24 +155,28 @@ As a recipient, I want to accept or decline an incoming image before any bytes a
 
 - An incoming offer shows the sender and a numeric size in megabytes before any image bytes are sent.
 - The offer carries no filename, path, MIME type, preview, or other sender-supplied metadata.
-- No preview is shown. Accepting is at the user's own risk.
+- The offer itself shows no preview. Accepting is at the user's own risk.
 - Multiple incoming offers can be pending at once. All are listed.
 - Offers from verified beings are listed before offers from unverified beings.
 - Each offer can be accepted or declined independently.
 - Accepting starts the transfer. Declining sends no image bytes.
 - After accepting, I can cancel the incoming transfer while it is connecting or transferring; the sender is told why it stopped.
-- An accepted image is displayed in the live rendezvous surface.
-- I can save it while it is displayed.
-- Dismissing the image removes the in-app copy.
+- After transfer, the accepted image is displayed in the live media surface for that request, whether it arrived through a channel or directly, with a heavy blur.
+- An accepted direct request remains usable after I navigate between the landing page and a channel.
+- I remove the blur only by an explicit **remove blur** action. The interface does not show the full-detail image before I take that action.
+- After removing the blur, I can save the image while it is displayed.
+- Dismissing the blurred preview or the full image removes the in-app copy.
 
 ### US-12 — I can request a one-minute audio channel
 
-As a participant, I want to request a live audio channel with another participant, so that we can speak briefly during the rendezvous.
+As someone with a verified contact, I want to request a live audio channel with another being, so that we can speak briefly during a rendezvous or directly.
 
 **Acceptance criteria**
 
-- An initiator can request an audio channel from one other participant. Audio is pairwise only.
+- An initiator can request an audio channel from one other being. Audio is pairwise only.
 - The request is available only for a being I have verified.
+- I can start the request from that being's panel on the landing page or from their row inside a rendezvous channel. A direct request does not require a rendezvous announcement, channel screen, or scheduled time.
+- An accepted direct conversation remains usable after I navigate between the landing page and a channel.
 - The receiver must explicitly accept and grant microphone permission before any audio flows.
 - Each conversation lasts one minute.
 - The request shows the sender's being ID and verification status together, with the one-minute duration on a separate line.
@@ -263,6 +269,93 @@ As a being with a private mesh policy, I want a clear enable/disable switch that
 - Disabling the preference restores direct mesh signalling with unverified beings.
 - The seed remains available as headless bootstrap infrastructure. Public `PING` and `GOING` discovery stays open, so unverified beings remain visible and can still be verified.
 - Channel and media connections continue to require mutual verification regardless of the switch.
+
+### US-18 — I am introduced to my mask on first load
+
+As anyone arriving for the first time, I want to see which mask this browser is using and a short explanation of what to do next, so that I understand my identity before I interact.
+
+**Acceptance criteria**
+
+- On the first load in a browser, a card appears between the hero and the filter input.
+- The card shows the active mask's full 8-word and 11-emoji sequence under **Your mask is:**.
+- The card includes a short tutorial covering local identity, out-of-band verification, and meeting in a channel or directly with a verified being.
+- The card is dismissible and stays dismissed across reloads in that browser.
+- The card does not cover the board, trap focus, or appear on the traffic or channel screens.
+- Clearing site data restores the introduction along with the rest of the browser-local state.
+
+### US-19 — I can nickname a verified being
+
+As someone who has verified a being, I want to add or change a local nickname for them, so that I can recognize them at a glance without reading their full identifier.
+
+**Acceptance criteria**
+
+- A being I have verified offers an action to add a nickname; once named, it offers actions to change or clear the nickname.
+- I can add or edit the nickname from the being's verification panel, and a verified being's row exposes the same action.
+- The nickname appears beside the being's emoji and word identifier wherever that being is shown, including the landing online list, rendezvous participant rows, verification panel, incoming request toast, pending-request list, and incoming photo or voice request.
+- The nickname never replaces the canonical emoji or word identifier or the full 8-word verification sequence. Those remain visible and remain the basis for verification.
+- The nickname is trimmed of surrounding whitespace, must not be empty when saved, and is limited to 40 characters.
+- Duplicate nicknames are allowed. Two beings with the same nickname remain distinguishable by their canonical identifier.
+- The nickname belongs to the active mask and persists across reloads in that browser.
+- The nickname is never signed, sent, or shared with any peer.
+- Changing or clearing a nickname does not change the being's ID, verification state, or verification sequence.
+- Only a verified being can be named or shown with a nickname. A nickname stored for a being who is later unverified is hidden and returns if the being is verified again.
+- Saving an empty nickname clears it and restores the normal identifier display.
+- Being search and the landing filter match nicknames in addition to the word and emoji representations.
+
+### US-20 — I can start a photo or voice request directly with a verified being
+
+As someone who has verified another being, I want to start a photo handoff or a one-minute voice conversation from that being's entry, so that I do not have to set or enter a rendezvous first.
+
+**Acceptance criteria**
+
+- Selecting a being I have verified and who is online opens their being panel. The panel offers `send photo` and `open voice` for that being.
+- The same two actions remain available for verified online beings inside a rendezvous channel. The direct path is an addition, not a replacement.
+- A direct request does not require a `GOING` announcement, an existing rendezvous, an active channel screen, or a scheduled time.
+- I can start a direct request only with a being I have locally verified. The request is delivered only when that being has also verified me locally; otherwise it is ignored as an unverified `SIGNAL` and never becomes pending.
+- Direct actions are not offered for an offline being, a being I have not verified, or my own entry.
+- A direct photo request follows the same image consent, size limit, one-outgoing-transfer rule, cancellation, timeout, and failure rules as a channel photo request.
+- A direct voice request follows the same microphone consent, one-minute duration, mute/end controls, cancellation, timeout, and failure rules as a channel voice request.
+- The receiver can accept or decline a direct request from any screen without opening a rendezvous channel.
+- An accepted direct photo or voice session remains usable while I move between the landing page and a channel.
+- A direct request creates no rendezvous, channel card, participant entry, or `GOING` announcement.
+
+### US-21 — I am notified when a verified contact tries to connect
+
+As a receiver, I want a toast at the top of the viewport whenever a verified contact requests a photo or voice connection, so that I notice the request wherever I am in the app.
+
+**Acceptance criteria**
+
+- A new incoming photo offer or voice request from a being the active mask has verified shows a request toast at the top of the viewport.
+- The toast appears on the landing page, inside any rendezvous channel, on the network traffic page, and above a displayed photograph.
+- The toast identifies the sender by their local nickname when one is set, together with the canonical emoji and short word identifier, the request type, and its origin.
+- The toast never replaces the canonical identifier or the full 8-word verification sequence. Those remain available in the request list and verification panel.
+- The toast does not steal keyboard focus, does not trap input, and does not require dismissal before the page can be used.
+- The toast is announced to assistive technology with a status role and stays visible long enough to read, at least four seconds.
+- Several requests arriving close together may share one toast, provided it states how many requests are pending and identifies the newest sender.
+- If the document is hidden when the request arrives, the request toast appears when the document becomes visible. The existing incoming-request cue still plays at arrival.
+- The request toast does not accept, decline, or otherwise answer the request. The request remains pending until I act on it.
+- No toast is shown for a request I initiated, for my own entry, or for an inbound `SIGNAL` from an unverified being that is ignored.
+- A request toast is visually distinct from a failure notice. Failure notices remain at the bottom of the viewport.
+
+### US-22 — I can see and open my pending connection requests
+
+As a receiver, I want a small count at the top of the page showing how many incoming requests are still waiting for my answer, and a list that shows where each request came from, so that I can answer them without hunting through channels.
+
+**Acceptance criteria**
+
+- A small count at the top of the page shows the number of incoming photo and voice requests that are pending an answer. It includes both direct requests and requests received in a rendezvous channel.
+- A pending request is an unanswered request, not a request from a being whose identity is unverified. Requests from unverified beings are ignored and are never counted or listed.
+- The count is visible on the landing page, inside a rendezvous channel, and on the network traffic page, and it is hidden when no requests are pending.
+- The count has an accessible name that includes the number, and its meaning does not rely on colour alone.
+- Selecting the count opens a pending-request list. Selecting it again, or closing the list, returns to the previous screen.
+- Each list entry shows the sender's local nickname when one is set, the canonical emoji and short word identifier, the request type and its size or one-minute duration, and when it arrived.
+- Each entry shows where the request came from. A direct request is labelled `direct`. A channel request shows the channel's emoji and word identifier and, when that channel is pinned, its local gathering-circle label.
+- An entry remains answerable from the list without opening its source channel. The list offers accept and decline for each request under the same consent and cancellation rules as the channel surface.
+- Answering, declining, cancelling, expiring, or failing a request removes it from the list and decrements the count immediately.
+- A request appears at most once in the list even when its source channel is also open.
+- If a source channel expires or is unpinned while its request is pending, the request remains listed and its origin falls back to the channel's canonical identifier.
+- Pending requests, the count, and the list are session-only interface state. They are never persisted, uploaded, or shared with another being.
+- A nickname shown in the toast or list remains local display metadata. It is never sent as part of the request or its response.
 
 ## Functional Requirements
 
@@ -431,7 +524,7 @@ GOING [rendezvous id] [scheduled time] [created-at] [signature]
 - Verification compares that being's full 8-word sequence out of band.
 - There is no pairwise comparison code.
 - A verified being is marked locally and the mark persists with the browser identity.
-- Verification does not gate presence, attendance, or media transfer.
+- Verification does not gate presence or attendance. A photo or voice request requires local verification in both directions; an unverified being's request is ignored.
 
 ### FR-14 — No universal reachability
 
@@ -439,8 +532,9 @@ The specification does not promise that every peer can reach every other peer. N
 
 ### FR-15 — Photo persistence
 
-- A received image is available for saving through the browser's download mechanism while it is displayed.
-- Dismissing the image removes the in-app copy.
+- A received image is available for saving through the browser's download mechanism while it is displayed after the receiver removes the blur.
+- The save action is not offered while the image is still blurred.
+- Dismissing the blurred preview or the full image removes the in-app copy.
 - The app keeps no photo wall, gallery, or persistent in-app collection.
 - A file already saved to the device remains outside the app.
 
@@ -448,8 +542,10 @@ The specification does not promise that every peer can reach every other peer. N
 
 - Image transfer is pairwise and consensual.
 - A sender can offer an image only to a being they have verified.
+- A send can be started from a verified online being's panel without a rendezvous, or from that being's row inside a rendezvous channel.
 - Each send action targets one recipient and one image.
-- Pressing send for a participant opens image selection or reuses the last image sent.
+- Pressing send for a being opens image selection or reuses the last image sent.
+- A direct image request creates no rendezvous, channel card, participant entry, or `GOING` announcement.
 - A sender has at most one outgoing image transfer in flight at a time.
 - The next send is enabled only after the current transfer is acknowledged as received, or the offer is declined, cancelled, or fails.
 - Either side can cancel a transfer before completion. The cancelling side closes its direct connection and releases the connection-budget slot; the other side receives a signed `image-decline` reason and a visible notice. A local cancellation is not reported as a local failure.
@@ -467,14 +563,18 @@ The specification does not promise that every peer can reach every other peer. N
 - An accepted transfer uses the authenticated WebRTC connection and is acknowledged per direction.
 - Image bytes use bounded chunks and receiver-controlled backpressure so a slow mobile uplink cannot overflow the direct connection.
 - A pending offer, an accepted connection, and an active transfer are all bounded. When one fails or times out, both beings are told what happened instead of seeing a permanently stuck transfer.
-- An accepted image is displayed in the live rendezvous surface.
-- An accepted image can be saved through the browser while it is displayed. Dismissing it removes the in-app copy.
+- An accepted image is displayed in the live media surface for that request, whether it arrived through a channel or directly.
+- The received image starts behind a heavy blur. The receiver removes it only with an explicit **remove blur** action; the interface does not reveal the full-detail image before that action.
+- The blur is a presentation-layer safety measure. It is not an access-control boundary: the browser has already received and decoded the image, and a modified client or developer tools can bypass the veil.
+- An accepted image can be saved through the browser only after the blur is removed. Dismissing the blurred preview or the full image removes the in-app copy.
 - No wall or persistent in-app gallery is created.
 
 ### FR-17 — One-minute audio channel
 
 - Audio is pairwise only.
 - An initiator can request a live audio channel only from a being they have verified.
+- A request can be started from a verified online being's panel without a rendezvous, or from that being's row inside a rendezvous channel.
+- A direct voice request creates no rendezvous, channel card, participant entry, or `GOING` announcement.
 - No audio flows until the receiver accepts and grants microphone permission.
 - Each conversation lasts one minute.
 - The pair may start another conversation afterwards, with no limit on reconnections.
@@ -498,10 +598,11 @@ The specification does not promise that every peer can reach every other peer. N
 - `SIGNAL` travels only inside WebRTC data channels. It is never sent over the seed WebSocket.
 - Every `SIGNAL` envelope is addressed to a target being ID.
 - Every `SIGNAL` envelope is signed by its creator.
-- A client accepts a channel `SIGNAL` only when its creator is a being that client has verified locally.
-- A verified `SIGNAL` is accepted only when it names a channel the recipient is currently viewing or has an active `GOING` announcement in.
-- A channel connection completes only when both beings have verified each other locally.
-- A `SIGNAL` from an unverified being is ignored.
+- A client accepts a channel or media `SIGNAL` only when its creator is a being that client has verified locally.
+- A verified channel or media `SIGNAL` is accepted when it names a channel the recipient is currently viewing or has an active `GOING` announcement in, or when it is a direct photo or voice request from a locally verified being.
+- Follow-up offer, answer, and ICE signals are bound to the transfer identifier opened by that request. They do not need a separate channel authorization.
+- A media connection completes only when both beings have verified each other locally. This applies to channel and direct requests alike.
+- A channel or media `SIGNAL` from an unverified being is ignored and never appears as a pending request. Mesh signalling remains governed by FR-22.
 - Connected peers forward `SIGNAL` for other peers over WebRTC data channels. This is peer-assisted signalling.
 - Bootstrap SDP/ICE exchanges used to create the first WebRTC data channel are separate bootstrap messages, not `SIGNAL`, and may be carried by the seed over WebSocket or HTTPS.
 - The seed is a headless WebRTC peer. It may forward `SIGNAL` over WebRTC data channels like any other peer, but it never forwards `SIGNAL` over WebSocket and never accepts media.
@@ -561,6 +662,50 @@ The specification does not promise that every peer can reach every other peer. N
 - `PING` and `GOING` remain permissionless and visible. The policy restricts direct signalling, not presence, discovery, attendance, or verification.
 - The policy is enforced locally and is not a global allowlist, account requirement, or protocol change.
 
+### FR-23 — Local being nicknames
+
+- A nickname is optional local display metadata attached to a being's verification record.
+- Only a being verified by the active mask can be named or displayed with a nickname.
+- A nickname is stored with that mask's verification records and persists across reloads.
+- Adding, editing, or clearing a nickname does not change the being ID, public key, emoji, words, verification sequence, verification status, or any signed message.
+- A nickname is never included in `PING`, `GOING`, `SIGNAL`, bootstrap messages, or any other network payload. It is never shared with another being or with the seed.
+- Nicknames are trimmed of leading and trailing whitespace, MUST be non-empty when saved, and MUST NOT exceed 40 characters.
+- An empty saved nickname clears the nickname.
+- Duplicate nicknames are allowed. A nickname is not an identifier and is never used for verification.
+- A nickname stored for a being who becomes unverified is hidden and is restored if that being is verified again.
+- Nicknames are matched by the landing filter and being search alongside the word and emoji representations.
+- Nicknames are rendered as plain text and are never interpreted as markup.
+- Removing a mask removes its nicknames with the rest of that mask's verification state.
+- Switching masks shows the nicknames stored for the newly active mask.
+
+### FR-24 — Direct photo and voice requests
+
+- A being I have locally verified and who is online offers direct `send photo` and `open voice` actions from their being panel, without a rendezvous announcement or channel screen.
+- A direct request is allowed when both beings have verified each other locally, exactly as a channel request is. If the receiver has not verified the initiator, the request is ignored as an unverified `SIGNAL` and never becomes pending.
+- A direct request is associated with the two beings and a transfer identifier, not with a rendezvous. It MUST NOT create or publish a `GOING`, appear as a channel or participant, or be described as a rendezvous.
+- The request records whether it is direct or came from a channel so the receiver can show its origin. A request's origin does not affect its consent rules.
+- Direct photo and voice requests use the same size limits, consent, cancellation, timeout, one-session limits, notification cues, and no-silent-failure rules as channel requests.
+- A direct request cannot be started with myself, with an offline being, or with a being I have not verified.
+- An accepted direct session remains available while I move between the landing page, a channel, and the traffic page. Leaving a channel or opening another channel does not end it.
+- A direct session ends with the same explicit end, one-minute voice cap, disconnect, or failure rules as a channel session. Switching masks ends it like any other media session.
+- Pending direct requests are held in memory only and expire under the same bounds as channel requests. They are not written to IndexedDB or relayed.
+
+### FR-25 — Incoming request notification and pending list
+
+- An incoming photo or voice request is pending from receipt until I accept or decline it, it is cancelled, it expires, it fails, or the sender withdraws it.
+- Only a request whose creator the active mask has locally verified can become pending. An unverified creator is dropped silently and is never counted, toasted, or listed.
+- Every newly pending request produces a request toast at the top of the viewport on every screen. A request toast MAY aggregate requests that arrive close together, provided it identifies the newest sender and the total pending count.
+- A persistent pending-request count at the top of the page shows how many requests await an answer. It is present on the landing page, in a channel, and on the traffic page, and it is hidden at zero.
+- The count includes direct and channel requests. It is a count of unanswered requests, not of beings whose identity is unverified.
+- Selecting the count opens a list of pending requests. The list shows each sender's local nickname when set and canonical identifier, request type, size or duration, arrival time, and origin.
+- A channel origin shows the source channel's canonical emoji and word identifier and its local gathering-circle label when the channel is pinned. A direct origin is labelled `direct`. If the channel expires or is unpinned while the request is pending, the origin falls back to the canonical channel identifier.
+- Each request can be accepted or declined from the list without opening its source channel. Actions follow the same consent, cancellation, timeout, and failure rules as the channel surface.
+- A request appears at most once in the list, even when its source channel is also open. Answering or resolving it removes it immediately and updates the count.
+- Pending requests, the count, and the list are session-only interface state. They are never persisted, uploaded, or shared with another being.
+- A nickname in a request toast or list is local display metadata and is never included in the request or its response.
+- A request toast does not steal focus, block interaction, or answer the request. It is announced to assistive technology and stays visible for at least four seconds. If the document is hidden on arrival, it appears when the document becomes visible.
+- A request toast is distinct from the bottom failure notice defined by VS-14. A failure or timeout of a request still produces the existing visible notice.
+
 ## Visual User Stories
 
 ### VS-1 — The landing page
@@ -569,11 +714,11 @@ As anyone landing on RDZ, I see the full list of beings currently online and the
 
 ### VS-2 — Rendezvous times
 
-For a rendezvous channel, I see the beings grouped by the `HH:mm` time they announced, in ascending time order, with subtle separators between groups. My own announcement is confirmed above the groups in a dedicated "your rendezvous" line and is not counted as another participant. A being appears once for each time they announced. Each row shows whether that being is online. Online rows offer `send photo` and `open voice`. An announcement leaves this channel board at its scheduled time plus 3 minutes, while the being remains on the landing page's online list. An underlined **add a time** action is always present and opens the time picker for additional times. When no other being has announced a time, the empty-state message is a button with **join now** underneath it; **join now** immediately announces the current minute without opening the picker.
+For a rendezvous channel, I see the beings grouped by the `HH:mm` time they announced, in ascending time order, with subtle separators between groups. My own announcement is confirmed above the groups in a dedicated "your rendezvous" line and is not counted as another participant. A being appears once for each time they announced. Each row shows whether that being is online. Online rows offer `send photo` and `open voice`. An announcement leaves this channel board at its scheduled time plus 3 minutes, while the being remains on the landing page's online list. An underlined **set rendezvous** action is always present and opens the time picker; a small **i** control beside it explains that the announcement stays on the board until three minutes after the chosen time and that more than one can be set. When I have no active announcement in this channel, an underlined **join now** action also appears at the top of the channel header, before **set rendezvous**; **join now** immediately announces the current minute without opening the picker. The empty-state message is informational and does not repeat the join action.
 
 ### VS-3 — Online beings
 
-When I see all beings online, verified beings are shown first. Verified beings who are offline remain visible with an offline state. Every being row shows a distinguishing emoji prefix of at least 6 emoji, extended to 11 if needed, never collapsed to a single ellipsized emoji.
+When I see all beings online, verified beings are shown first. Verified beings who are offline remain visible with an offline state. Every being row shows a distinguishing emoji prefix of at least 6 emoji, extended to 11 if needed, never collapsed to a single ellipsized emoji. Selecting a verified being who is online opens their panel with **send photo** and **open voice**; selecting an unverified being opens verification.
 
 ### VS-4 — Emoji IDs
 
@@ -581,7 +726,7 @@ Being and rendezvous IDs are rendered as emoji strings. When two visible IDs col
 
 ### VS-5 — Circles
 
-A circle is displayed as a pinned rendezvous ID with an optional local label. Selecting it opens that rendezvous ID. The label is local only and never shared. There is no separate circle membership or event surface.
+A circle is displayed as a pinned rendezvous ID with an optional local label. Selecting it opens that rendezvous ID. The label is local only and never shared. There is no separate circle membership or event surface. In a channel, the action reads **pin to gathering circle** and carries a small **i** control that explains a gathering circle is a channel kept in this browser's dock even without a live announcement, with a label that is never shared. On a desktop with a fine pointer, hovering the action itself reveals the same explanation.
 
 ### VS-6 — Time format
 
@@ -632,10 +777,45 @@ As someone receiving a photograph on a desktop or other wide pointer screen, I w
 - This layout applies only when a received photograph is displayed and the viewport is wider than the existing narrow-screen breakpoint and has a fine pointer. A wide touchscreen keeps the narrow-screen behavior.
 - The backdrop fills the viewport. The dialog fits inside the space below the app masthead and above a bottom safe margin, with no document scrollbar and no scrollbar inside the viewer.
 - The dialog uses the available width and height for the photograph. The image scales to fit both dimensions at once, preserves its intrinsic aspect ratio, is never cropped, and never exceeds the available bounds.
-- The title, size/save reminder, **save to device**, and **dismiss** actions remain visible without scrolling at every desktop viewport size, including short windows.
+- The title, size/save reminder, and current actions remain visible without scrolling at every desktop viewport size, including short windows.
+- The photograph starts heavily blurred with **remove blur** and **dismiss** actions. **save to device** appears only after the blur is removed.
 - While the photograph is open, document scrolling stays locked; leaving the photograph restores the previous scroll position.
 - Dismissing, leaving the channel, or switching masks closes the viewer, releases its object URL and decoded image bitmap, and restores scrolling.
 - Resizing the viewport or completing image decoding recomputes the fit, so the photograph and actions remain in view without user intervention.
+
+### VS-17 — Channel navigation
+
+As anyone inside a rendezvous channel, I want navigation to be distinct from the channel title and actions, so I always know where I am and how to return to the landing page.
+
+**Acceptance criteria**
+
+- The back-to-landing control sits in its own navigation row above the rendezvous title on desktop and mobile.
+- The navigation row does not share a line with the channel title or channel actions.
+- On mobile, the back control starts at the left edge of the channel content, has a comfortable touch target, uses clear text contrast, and shows a visible keyboard focus indicator.
+
+### VS-18 — First-load mask card
+
+A new browser shows a quiet paper card between the hero and the filter input. The card labels the full active mask with **Your mask [mask symbol] is:**, followed by its 11 emoji and 8 words. A **mini-tutorial** beside or beneath the identity explains that the mask lives only in this browser, that verification means comparing the eight words out loud, and that a photo or one minute of live voice can be offered, with the other being accepting before anything is shared. A small **got it** action dismisses the card. The card never overlays the board or traps focus, and it is absent from the network traffic and rendezvous channel screens.
+
+### VS-19 — Being nicknames
+
+A verified being with a nickname shows it as a quiet, emphasized label directly beside their emoji and word identifier. The nickname is visually distinct from the canonical identifier and never replaces it; the identifier and full 8-word verification sequence remain available in the verification panel. Adding or editing uses a small inline form with **save** and **cancel**, and saving an empty field removes the nickname. Unverified beings show no nickname. Long nicknames wrap rather than truncating the canonical identifier with an ellipsis.
+
+### VS-20 — Direct photo and voice actions
+
+A verified being's panel shows **send photo** and **open voice** as two quiet actions beside the canonical emoji and word identifier when that being is online. The panel still shows the full 8-word verification sequence, the local nickname when set, and the **unverify** action. An offline verified being keeps the panel and its identity details but does not offer either media action. Opening a direct request uses the existing image-size or one-minute-voice copy and makes clear that no rendezvous is involved; a direct request is labelled **direct** wherever its origin is shown.
+
+### VS-21 — Incoming request toast
+
+A new request from a verified contact appears as a small paper toast at the top of the viewport, above the current screen and any channel or traffic view. It shows the sender's nickname when set, the canonical short emoji and words, whether the request is a photo or voice, and whether it came from a channel or directly. The toast uses the same quiet paper and ink as the rest of the board, never the failure-notice treatment at the bottom. It does not cover the top-bar controls, does not take focus, and updates to a pending count when several requests arrive together.
+
+### VS-22 — Pending request count and list
+
+A small count sits at the top of the page, beside the live status and identity chip, and is visible on the landing page, in a channel, and on the traffic page. It reads as a compact badge with the number of pending requests and an accessible label such as **2 pending requests**. Selecting it opens a quiet list or sheet. Each row shows the sender's nickname when set above the canonical short emoji and words, the request kind and size or duration, and the origin: a pinned gathering circle's local label with its channel identifier, another channel's identifier, or **direct**. Each row keeps **accept** and **decline** together. When no requests are pending, the count is absent, not shown as zero. The list never becomes a photo gallery or a persistent inbox.
+
+### VS-23 — Blurred received photo
+
+A received photograph opens in the received-photo viewer under the heading **photo preview**, with the image heavily blurred and the numeric size shown beneath it. The only actions in this state are **remove blur** and **dismiss**; no save action is offered. **Remove blur** reveals the full-detail image, changes the heading to **image**, and reveals **save to device** alongside **dismiss**. The blur is a visual veil, not an access-control boundary. Dismissing in either state removes the in-app copy.
 
 ---
 

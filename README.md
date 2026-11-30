@@ -77,9 +77,10 @@ peer-assisted signalling; connected peers relay `SIGNAL` for other peers.
 6. `GOING` announces a rendezvous channel and a time. The same channel can have many beings and many times.
 7. The landing page shows the full online being list and live channels. Channel cards show a distinguishing emoji prefix of 3–11 emoji. A channel screen groups beings by `HH:mm`.
 8. `T + 3` removes the announcement from the channel. The being remains online and reachable.
-9. Images and voice are requested only inside a channel and only between beings who have verified each other.
-10. An image offer shows the sender and a numeric size in MB only. The recipient must accept before any bytes move.
+9. Images and voice can be requested directly from a verified being or inside a channel, and only between beings who have verified each other.
+10. An image offer shows the sender and a numeric size in MB only. The recipient must accept before any bytes move. Accepted images open heavily blurred until the recipient chooses **remove blur**.
 11. Audio is pairwise, lasts one minute, can be restarted, and never records or uploads.
+12. A new request from a verified contact shows a toast at the top of the viewport and updates a pending-request count. The count opens a list with the sender, request type, and whether it came from a channel or directly.
 
 ## Network traffic
 
@@ -91,7 +92,15 @@ The full page is a session-only, 250-event log with direction filters. Collapsed
 
 Each being has eight words derived from their public key. Compare those words out loud or through another app, then mark the being verified. There is no pairwise code. Verification is local and persists in IndexedDB.
 
-Only verified beings can open a channel connection. Unverified beings remain visible for discovery and verification. Media requests only appear when both beings have verified each other.
+A verified being can also be given a local nickname. The nickname is per mask, never sent to anyone, and never replaces the eight-word and eleven-emoji verification identity. Saving an empty nickname clears it.
+
+Only verified beings can open a connection, directly or in a channel. Unverified beings remain visible for discovery and verification. Media requests only appear when both beings have verified each other.
+
+## Incoming requests
+
+A request from a verified contact shows a toast at the top of the screen, whichever page is open. A pending-request count in the top bar opens a list showing each sender's local nickname when set, the canonical identifier, the request type and size or duration, and the origin: **direct**, a channel, or a pinned gathering circle's local label plus its channel identifier.
+
+Each request can be accepted or declined from the list without opening its source channel. Requests from unverified beings remain ignored and are never counted or listed. Pending requests are session-only and are never uploaded or shared.
 
 ## Signalling privacy
 
@@ -106,8 +115,9 @@ The preference is off by default and persists separately for each mask. The head
 - Choose an image per send, or reuse the last one.
 - The recipient explicitly accepts or declines.
 - Either side can cancel from the transfer progress row before completion; the other side receives the cancellation reason.
-- Accepted images are displayed in the channel and can be saved while displayed.
-- Dismissing removes the in-app copy. There is no wall or gallery.
+- Accepted images open in the live media surface for their request, whether channel or direct, behind a heavy blur. The recipient chooses **remove blur** to see full detail; save is offered only after that.
+- The blur is a visual veil, not an access-control boundary. The image bytes are already on the device after acceptance.
+- Dismissing the blurred preview or the full image removes the in-app copy. There is no wall or gallery.
 
 ## Voice
 

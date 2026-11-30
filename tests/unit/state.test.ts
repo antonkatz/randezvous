@@ -146,6 +146,15 @@ describe('search and time input', () => {
     expect(filterBeings([entry], 'zzzz-not-here')).toHaveLength(0);
   });
 
+  it('filters beings by a local nickname', () => {
+    const entry = being(true);
+    const nicknames = new Map([[entry.id, 'Sunny']]);
+    expect(filterBeings([entry], 'sunny', nicknames)).toHaveLength(1);
+    expect(filterBeings([entry], 'SUN', nicknames)).toHaveLength(1);
+    expect(filterBeings([entry], 'moon', nicknames)).toHaveLength(0);
+    expect(filterBeings([entry], 'sunny')).toHaveLength(0);
+  });
+
   it('filters channels by pinned label', () => {
     const channels = buildChannels([], [{ channelId: randomRendezvousId(), label: 'Full moon', createdAt: Date.now() }]);
     expect(filterChannels(channels, 'moon')).toHaveLength(1);

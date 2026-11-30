@@ -151,3 +151,44 @@ Decisions made where `docs/SPEC.md` is silent or incomplete. Append new entries;
 
 96. **Eager photo snapshot and layered readers.** The sender starts reading a selected photo immediately after local validation, while the Android file-picker grant is still fresh, and retains the resulting bytes while waiting for consent. No bytes are sent before consent. If `Blob.arrayBuffer()` and `FileReader.readAsArrayBuffer()` both reject a provider-backed File, the shared reader tries `Blob.stream()` and then a temporary Blob URL fetched locally; every object URL is revoked. An unreadable selection withdraws the offer immediately instead of waiting for the desktop recipient to accept. Unit and Android-emulation regressions cover the eager read, stream fallback, Blob-URL cleanup, and complete read failure.
 
+## 2026-11-28 — Header join state
+
+97. **Join now follows the active mask's channel announcements.** The channel header always keeps **add a time** available for scheduling. When the active mask has no active `GOING` in that channel, **join now** appears before it, regardless of whether other beings have announced times. Joining publishes the current minute immediately and removes the header's **join now** action; after those announcements expire, it returns. The no-other-participants message is plain text rather than a duplicate join control.
+
+## 2026-11-29 — Channel navigation hierarchy
+
+98. **Dedicated channel navigation row.** The **back to landing** control lives in a labelled navigation landmark above the rendezvous title instead of occupying the title grid's first column. It uses stronger ink contrast than secondary metadata, a visible focus outline, and a 44 px minimum touch height on narrow screens. With no horizontal padding or mobile indentation, it stays flush with the left edge of the channel content.
+
+## 2026-11-29 — Channel action labels and info
+
+99. **Channel actions say what they do.** In a channel, **add a time** is now **set rendezvous**, and **pin circle** is now **pin to gathering circle**; an existing pin still offers **unpin**. Each action carries a separate 20 px **i** button, so activating the info control never starts the action. The control toggles a plain-language note beneath the channel header: the rendezvous note says the announcement stays on the board until three minutes after the chosen time and that more than one can be set; the circle note defines a gathering circle as a channel kept in this browser's dock and says its label is never shared. Clicking elsewhere or pressing Escape closes the note. On a fine-pointer desktop, hovering the action itself reveals the same note. Labels and the info surface changed; the underlying `set-time`, `pin`, and `unpin` actions did not.
+
+## 2026-11-29 — First-load mask introduction
+
+100. **First-load mask card.** A browser without the dismissal flag sees a quiet card between the hero and the landing filter. It shows the active mask's full 11-emoji and 8-word sequence under **Your mask [mask symbol] is:** and a three-step mini-tutorial: the mask is browser-local with no account or recovery, verification compares the eight words out of band, and a photo or one minute of live voice can be offered, with the other being accepting before anything is shared. **got it** dismisses the card, focuses the filter, and writes `rdz.mask-intro.dismissed` to `localStorage`; the card stays dismissed across reloads and returns when site data is cleared. It is informational only: it does not overlay the board, trap focus, or appear on the traffic and channel screens.
+
+## 2026-11-29 — Direct requests and pending-request surface
+
+101. **Direct media is not a channel.** A direct photo or voice request is identified by the pair of beings and its transfer identifier, not by a rendezvous ID. It creates no `GOING`, channel card, or participant entry. The request records `direct` as its origin so the receiver can label it correctly. Direct requests use the same mutual-verification gate, consent, size/duration, cancellation, timeout, and session-teardown rules as channel requests. An accepted direct session is owned by the live media surface, not by the current channel, so navigating between landing and channels does not end it.
+
+102. **“Unverified requests” means unanswered requests.** The pending-request count is a count of incoming photo and voice requests that have not yet been accepted or declined, not a count of senders whose identity is unverified. Requests from unverified beings remain silently ignored under FR-18 and never enter the toast, count, or list. This reading keeps the feature consistent with the mutual-verification rule and with the requirement that pending rows can show local nicknames, which exist only for verified beings.
+
+103. **Request toast and failure notice are separate surfaces.** A request toast is anchored at the top of the viewport and is informational only; it never accepts or declines a request and never steals focus. Failure notices keep their existing bottom-center treatment. Aggregating several arrivals into one toast is allowed, but the toast must state the total pending count and identify the newest sender. Pending request state is session-only in memory, like the existing offer maps, and is not persisted or shared.
+
+## 2026-11-29 — Blurred received photo
+
+104. **CSS-only received-photo veil.** After the receiver accepts and the transfer completes, the received-photo viewer opens under **photo preview** with the full image behind a heavy CSS blur (`blur(56px)` with reduced saturation and brightness). The only actions in this state are **remove blur** and **dismiss**; **save to device** appears only after the receiver removes the blur. The blob URL is live and the browser decodes the image to paint the veil; no thumbnail, BlurHash, hash commitment, or extra preview bytes are produced. This is the minimal visual veil chosen over a local low-resolution preview. It is a surprise-visual barrier, not an access-control boundary: browser image commands, developer tools, or a modified client can bypass the filter. The receiver still explicitly accepts the transfer before any image bytes move.
+
+## 2026-11-29 — Local being nicknames
+
+104. **Local being nicknames.** A nickname is an optional `nickname` field on the active mask's `maskVerification` record, so it needs no IndexedDB schema bump and is deleted with that mask's verification records. `setVerification` preserves it when the public key matches, so unverifying hides it without erasing it and re-verifying restores it. Only a currently verified being can be named. Input is trimmed, whitespace-only saves clear the nickname, and the limit is 40 characters. The verification panel is the edit surface; **clear nickname** is a shortcut for saving an empty value and **cancel** restores the saved value without closing the panel. Rows and media panels show the nickname as the primary label with the short word identifier beside or beneath it, while the full identity and verification sequence remain in the verification panel. Nicknames are included in being search and rendering, but never in signed envelopes, relay traffic, or another being's view.
+
+## 2026-11-29 — Landing panel subtitle
+
+105. **Rendezvous panel subtitle.** The landing Rendezvous panel mirrors the Beings heading structure with the italic subtitle **places and times for meeting**. It explains the noun in the same quiet, descriptive voice as **humans or other entities on the internet** and does not add a second call to action.
+
+## 2026-11-29 — Direct request transport and pending surface
+
+106. **Direct request wire shape.** A direct media request keeps the existing `SIGNAL` envelope and uses an empty `channelId`, which the validator already permits for mesh mechanics. `image-offer` and `audio-request` carry `data.direct: true`; only that combination bypasses the channel-viewing/`GOING` check in `canAcceptChannel`. Every follow-up signal stays on the same empty channel and transfer ID, and the existing mutual-verification gate remains ahead of all media handling. An empty channel without the direct flag never passes the gate.
+
+107. **One global pending surface.** Incoming photo and voice requests keep their existing maps, so the top-bar count, the request toast, and the pending list read the same session-only state. The count and list cover channel and direct requests; channel rows still appear in their source channel. Accepting from the list closes the list so the global live-media region can show progress or the voice panel. The request toast is a separate top-of-viewport status from the bottom failure notice, aggregates multiple arrivals through the live pending count, and waits for the document to become visible if it arrived hidden.

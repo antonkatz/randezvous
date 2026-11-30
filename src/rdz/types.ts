@@ -86,6 +86,8 @@ export interface VerificationRecord {
   humanId: BeingId;
   publicKey: string;
   verifiedAt: number | null;
+  /** Local, per-mask display nickname. Hidden while unverified; never shared. */
+  nickname?: string;
 }
 
 export interface MeshPeerInfo {
@@ -128,6 +130,8 @@ export interface IncomingImageOffer {
   senderWords: string[];
   senderEmoji: string[];
   verified: boolean;
+  /** Opened from the sender's being panel rather than a rendezvous channel. */
+  direct: boolean;
   sizeMb: number;
   receivedAt: number;
 }
@@ -139,6 +143,8 @@ export interface IncomingAudioRequest {
   senderWords: string[];
   senderEmoji: string[];
   verified: boolean;
+  /** Opened from the sender's being panel rather than a rendezvous channel. */
+  direct: boolean;
   receivedAt: number;
 }
 

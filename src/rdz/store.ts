@@ -1,5 +1,6 @@
 import { createIdentity } from './crypto';
 import { randomTransferId } from './ids';
+import { NICKNAME_MAX_LENGTH, normalizeNickname } from './nickname';
 import type {
   Envelope,
   MaskRecord,
@@ -245,10 +246,15 @@ export async function setVerification(
   publicKey: string,
   verified: boolean,
 ): Promise<VerificationRecord> {
+  const existing = await readMaskVerification(maskId, humanId);
+  // A nickname belongs to the being's local verification record. Preserve it
+  // when verification is toggled so an accidental unverify does not erase it.
+  const nickname = existing?.publicKey === publicKey ? existing.nickname : undefined;
   const record: VerificationRecord = {
     humanId,
     publicKey,
     verifiedAt: verified ? Date.now() : null,
+    ...(nickname ? { nickname } : {}),
   };
   const db = await openDb();
   const tx = db.transaction(MASK_VERIFICATION_STORE, 'readwrite');
@@ -259,6 +265,50 @@ export async function setVerification(
   } satisfies MaskVerificationRecord);
   await transactionDone(tx);
   return record;
+}
+
+export async function setNickname(
+  maskId: string,
+  humanId: string,
+  publicKey: string,
+  value: string,
+): Promise<VerificationRecord> {
+  const existing = await readMaskVerification(maskId, humanId);
+  if (!existing?.verifiedAt || existing.publicKey !== publicKey) {
+    throw new Error('Verify this being before adding a nickname.');
+  }
+  const nickname = normalizeNickname(value);
+  if (nickname && nickname.length > NICKNAME_MAX_LENGTH) {
+    throw new Error(`Nicknames are limited to ${NICKNAME_MAX_LENGTH} characters.`);
+  }
+  const record: VerificationRecord = {
+    humanId,
+    publicKey,
+    verifiedAt: existing.verifiedAt,
+    ...(nickname ? { nickname } : {}),
+  };
+  const db = await openDb();
+  const tx = db.transaction(MASK_VERIFICATION_STORE, 'readwrite');
+  tx.objectStore(MASK_VERIFICATION_STORE).put({
+    ...record,
+    id: `${maskId}:${humanId}`,
+    maskId,
+  } satisfies MaskVerificationRecord);
+  await transactionDone(tx);
+  return record;
+}
+
+async function readMaskVerification(
+  maskId: string,
+  humanId: string,
+): Promise<MaskVerificationRecord | undefined> {
+  const db = await openDb();
+  return (await request(
+    db
+      .transaction(MASK_VERIFICATION_STORE, 'readonly')
+      .objectStore(MASK_VERIFICATION_STORE)
+      .get(`${maskId}:${humanId}`),
+  )) as MaskVerificationRecord | undefined;
 }
 
 export async function loadPins(): Promise<PinRecord[]> {

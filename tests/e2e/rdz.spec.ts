@@ -69,7 +69,7 @@ async function openChannel(page: Page, fullWords: string): Promise<void> {
 }
 
 async function announce(page: Page, time: string): Promise<void> {
-  await page.getByRole('button', { name: 'add a time', exact: true }).click();
+  await page.getByRole('button', { name: 'set rendezvous', exact: true }).click();
   await page.locator('input[name=time]').fill(time);
   await page.getByRole('button', { name: 'announce time' }).click();
   await expect(page.locator('.time-group').first()).toBeVisible();
@@ -113,6 +113,17 @@ async function verify(page: Page, shortWords: string): Promise<void> {
   await expect(page.locator('.modal')).toHaveCount(0);
 }
 
+async function saveNickname(page: Page, shortWords: string, nickname: string): Promise<void> {
+  await beingRow(page, shortWords).locator('.being-main').click();
+  const form = page.locator('form[data-form="nickname"]');
+  await form.locator('input[name="nickname"]').fill(nickname);
+  await form.getByRole('button', { name: 'save nickname' }).click();
+}
+
+async function closeModal(page: Page): Promise<void> {
+  await page.locator('.modal-actions [data-action="close-modal"]').click();
+}
+
 async function setupPair(browser: Browser, phoneFirst = false): Promise<{
   a: Awaited<ReturnType<typeof openPage>>;
   b: Awaited<ReturnType<typeof openPage>>;
@@ -135,6 +146,25 @@ async function setupPair(browser: Browser, phoneFirst = false): Promise<{
   await verify(b.page, aWords);
   await expect(beingRow(a.page, bWords).getByRole('button', { name: 'send photo' })).toBeVisible();
   return { a, b, aWords, bWords, channel };
+}
+
+async function setupDirectPair(browser: Browser): Promise<{
+  a: Awaited<ReturnType<typeof openPage>>;
+  b: Awaited<ReturnType<typeof openPage>>;
+  aWords: string;
+  bWords: string;
+}> {
+  const a = await openPage(browser);
+  const b = await openPage(browser);
+  await expectLive(a.page);
+  await expectLive(b.page);
+  const aWords = await identityWords(a.page);
+  const bWords = await identityWords(b.page);
+  await expect(beingRow(a.page, bWords)).toBeVisible();
+  await expect(beingRow(b.page, aWords)).toBeVisible();
+  await verify(a.page, bWords);
+  await verify(b.page, aWords);
+  return { a, b, aWords, bWords };
 }
 
 test('the landing traffic stream opens the full network page', async ({ browser }) => {
@@ -212,6 +242,85 @@ test('the version stamp is faded in the top right corner', async ({ browser }) =
   await a.context.close();
 });
 
+test('first load introduces the active mask between the hero and the filter', async ({ browser }) => {
+  const a = await openPage(browser, '?seed=off');
+  const intro = a.page.locator('.mask-intro');
+
+  await expect(intro).toBeVisible();
+  await expect(intro.locator('.mask-intro-title')).toContainText('Your mask');
+  await expect(intro.locator('.mask-intro-title')).toContainText('is:');
+  await expect(intro.locator('.mask-intro-title .mask-intro-icon')).toBeVisible();
+  await expect(intro).toContainText('mini-tutorial');
+  await expect(intro).toContainText('This is your identity.');
+  await expect(intro).toContainText('Verify out loud.');
+  await expect(intro).toContainText('Set a rendezvous.');
+  await expect(intro).toContainText('one minute of live voice');
+  await expect(intro).toContainText('must accept before anything is shared');
+
+  const fullWords = (await intro.locator('.mask-intro-words').innerText()).trim();
+  expect(fullWords.split(/\s+/)).toHaveLength(8);
+  expect(fullWords.startsWith(await identityWords(a.page))).toBe(true);
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  expect([
+    ...segmenter.segment((await intro.locator('.mask-intro-emoji').innerText()).trim()),
+  ]).toHaveLength(11);
+
+  const layout = await a.page.evaluate(() => {
+    const hero = document.querySelector<HTMLElement>('.hero')!.getBoundingClientRect();
+    const card = document.querySelector<HTMLElement>('.mask-intro')!.getBoundingClientRect();
+    const filter = document.querySelector<HTMLElement>('.filter-row')!.getBoundingClientRect();
+    return {
+      heroBottom: hero.bottom,
+      cardTop: card.top,
+      cardBottom: card.bottom,
+      filterTop: filter.top,
+    };
+  });
+  expect(layout.cardTop).toBeGreaterThanOrEqual(layout.heroBottom - 1);
+  expect(layout.cardBottom).toBeLessThanOrEqual(layout.filterTop + 1);
+
+  await a.page.locator('.traffic-stream').click();
+  await expect(a.page.locator('.mask-intro')).toHaveCount(0);
+  await a.page.getByRole('button', { name: /back/i }).click();
+  await expect(intro).toBeVisible();
+
+  await intro.getByRole('button', { name: 'got it' }).click();
+  await expect(intro).toHaveCount(0);
+  await expect(a.page.locator('#filter')).toBeFocused();
+
+  await a.page.reload();
+  await expect(a.page.locator('.live')).toHaveText(/live|off/);
+  await expect(a.page.locator('.mask-intro')).toHaveCount(0);
+  expect(a.errors).toEqual([]);
+  await a.context.close();
+});
+
+test('the footer credits HFX ai guy with a linked avatar', async ({ browser }) => {
+  const a = await openPage(browser);
+  const footer = a.page.locator('.site-footer');
+  const link = footer.getByRole('link', { name: /Designed by HFX ai guy/ });
+  const avatar = footer.locator('img.site-footer-avatar');
+
+  await expect(footer).toBeVisible();
+  await expect(footer).toHaveCSS('position', 'static');
+  await expect(link).toHaveAttribute('href', 'https://hfxaiguy.com');
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toContainText('Designed by HFX ai guy');
+  await expect(avatar).toBeVisible();
+  await expect
+    .poll(() => avatar.evaluate((element: HTMLImageElement) => element.naturalWidth))
+    .toBe(128);
+  await expect(avatar).toHaveCSS('border-radius', '50%');
+
+  // The footer is part of the shell, so it also appears on the traffic page.
+  await a.page.locator('.traffic-stream').click();
+  await expect(a.page.locator('.traffic-page h1')).toHaveText('Network traffic');
+  await expect(footer).toBeVisible();
+
+  expect(a.errors).toEqual([]);
+  await a.context.close();
+});
+
 test('verified-only signalling is styled, keyboard accessible, persistent, and mask-local', async ({ browser }) => {
   const a = await openPage(browser, '?seed=off');
   const first = await identityWords(a.page);
@@ -258,7 +367,7 @@ test('verified-only signalling is styled, keyboard accessible, persistent, and m
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await expect(toggle).toHaveClass(/is-on/);
   await expect(track).toHaveCSS('background-color', 'rgb(111, 104, 92)');
-  await expect(a.page.getByRole('status')).toContainText('Verified-only signalling on.');
+  await expect(a.page.locator('.toast')).toContainText('Verified-only signalling on.');
   const onTransform = await thumb.evaluate((node) => getComputedStyle(node).transform);
   expect(onTransform).not.toBe(offTransform);
 
@@ -273,6 +382,7 @@ test('verified-only signalling is styled, keyboard accessible, persistent, and m
   await a.page.reload();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
+  await expect(a.page.locator('.toast')).toContainText('Verified-only signalling on.');
   await a.page.reload();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
 
@@ -307,9 +417,11 @@ test('presence, channel, verification, and the unverified gate', async ({ browse
   const channel = await createChannel(a.page, time);
   await openChannel(b.page, channel);
   await expect(beingRow(b.page, aWords)).toBeVisible();
-  await expect(b.page.locator('.channel-empty')).toHaveCount(0);
-  await expect(b.page.getByRole('button', { name: 'add a time', exact: true })).toBeVisible();
+  const headerActions = b.page.locator('.channel-actions');
+  await expect(headerActions.getByRole('button', { name: 'join now', exact: true })).toBeVisible();
+  await expect(headerActions.getByRole('button', { name: 'set rendezvous', exact: true })).toBeVisible();
   await announce(b.page, time);
+  await expect(headerActions.getByRole('button', { name: 'join now', exact: true })).toHaveCount(0);
 
   await expect(beingRow(a.page, bWords)).toBeVisible();
   await expect(beingRow(a.page, bWords).getByRole('button', { name: 'send photo' })).toHaveCount(0);
@@ -332,35 +444,131 @@ test('presence, channel, verification, and the unverified gate', async ({ browse
   await b.context.close();
 });
 
-test('join now announces the current minute and add a time remains available', async ({ browser }) => {
-  const { page, context } = await openPage(browser, '?seed=off');
-  await createChannel(page, futureTime());
-  const join = page.locator('.channel-empty');
-  const addTime = page.getByRole('button', { name: 'add a time', exact: true });
+test('join now appears at the top until the active mask announces a time', async ({ browser }) => {
+  const a = await openPage(browser);
+  const b = await openPage(browser);
+  await expectLive(a.page);
+  await expectLive(b.page);
+  const channel = await createChannel(a.page, futureTime());
+  await openChannel(b.page, channel);
+  const headerActions = b.page.locator('.channel-actions');
+  const join = headerActions.getByRole('button', { name: 'join now', exact: true });
+  const setRendezvous = headerActions.getByRole('button', { name: 'set rendezvous', exact: true });
   await expect(join).toBeVisible();
-  await expect(join.locator('.empty-link')).toHaveText('join now');
-  await expect(join.locator('.empty-link')).toHaveCSS('text-decoration-line', 'underline');
-  await expect(addTime).toBeVisible();
-  const emptyLayout = await join.evaluate((button) => {
-    const message = button.querySelector<HTMLElement>('.channel-empty-copy')!.getBoundingClientRect();
-    const action = button.querySelector<HTMLElement>('.empty-link')!.getBoundingClientRect();
-    return { messageBottom: message.bottom, actionTop: action.top };
-  });
-  expect(emptyLayout.actionTop).toBeGreaterThanOrEqual(emptyLayout.messageBottom);
+  await expect(join).toHaveCSS('text-decoration-line', 'underline');
+  await expect(setRendezvous).toBeVisible();
 
-  const currentTime = await page.evaluate(() => {
+  const currentTime = await b.page.evaluate(() => {
     const date = new Date();
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
   });
   await join.click();
-  await expect(page.locator('.modal')).toHaveCount(0);
-  await expect(page.locator('.own-announcements')).toContainText(currentTime);
-  await expect(addTime).toBeVisible();
+  await expect(b.page.locator('.modal')).toHaveCount(0);
+  await expect(b.page.locator('.own-announcements')).toContainText(currentTime);
+  await expect(join).toHaveCount(0);
+  await expect(setRendezvous).toBeVisible();
 
-  await addTime.click();
-  await expect(page.getByRole('heading', { name: 'Set a time here' })).toBeVisible();
-  await page.getByRole('button', { name: 'cancel' }).click();
-  await context.close();
+  await setRendezvous.click();
+  await expect(b.page.getByRole('heading', { name: 'Set a time here' })).toBeVisible();
+  await b.page.getByRole('button', { name: 'cancel' }).click();
+  await a.context.close();
+  await b.context.close();
+});
+
+test('channel actions explain setting a rendezvous and pinning a gathering circle', async ({ browser }) => {
+  const a = await openPage(browser);
+  await createChannel(a.page, futureTime());
+  const headerActions = a.page.locator('.channel-actions');
+  const setRendezvous = headerActions.getByRole('button', { name: 'set rendezvous', exact: true });
+  const timeInfo = headerActions.getByRole('button', { name: 'About set rendezvous' });
+  const timeNote = a.page.locator('#channel-info-time');
+  const pin = headerActions.getByRole('button', { name: 'pin to gathering circle', exact: true });
+  const pinInfo = headerActions.getByRole('button', { name: 'About pin to gathering circle' });
+  const pinNote = a.page.locator('#channel-info-pin');
+
+  await expect(setRendezvous).toHaveCSS('text-decoration-line', 'underline');
+  await expect(timeInfo).toHaveAttribute('aria-expanded', 'false');
+  await expect(timeNote).toBeHidden();
+  await expect(pin).toBeVisible();
+  await expect(pinInfo).toHaveAttribute('aria-expanded', 'false');
+  await expect(pinNote).toBeHidden();
+
+  await setRendezvous.hover();
+  await expect(timeNote).toBeVisible();
+  await expect(timeNote).toContainText('three minutes after that time');
+  await a.page.mouse.move(0, 0);
+  await expect(timeNote).toBeHidden();
+
+  await timeInfo.click();
+  await expect(timeInfo).toHaveAttribute('aria-expanded', 'true');
+  await expect(timeNote).toBeVisible();
+  await expect(timeNote).toContainText('You can set more than one.');
+  await expect(a.page.locator('.modal')).toHaveCount(0);
+  await timeInfo.click();
+  await expect(timeInfo).toHaveAttribute('aria-expanded', 'false');
+  await expect(timeNote).toBeHidden();
+
+  await pin.hover();
+  await expect(pinNote).toBeVisible();
+  await expect(timeNote).toBeHidden();
+  await a.page.mouse.move(0, 0);
+  await expect(pinNote).toBeHidden();
+
+  await pinInfo.click();
+  await expect(pinInfo).toHaveAttribute('aria-expanded', 'true');
+  await expect(pinNote).toBeVisible();
+  await expect(pinNote).toContainText('A gathering circle is a channel you keep close.');
+  await expect(pinNote).toContainText('Its label stays in this browser.');
+  await expect(timeNote).toBeHidden();
+  await expect(a.page.locator('.modal')).toHaveCount(0);
+
+  await a.page.locator('.channel-title h1').click();
+  await expect(pinNote).toBeHidden();
+  await expect(pinInfo).toHaveAttribute('aria-expanded', 'false');
+
+  expect(a.errors).toEqual([]);
+  await a.context.close();
+});
+
+test('channel navigation is a separate, clear row aligned to the content edge', async ({ browser }) => {
+  const a = await openPage(browser, '?seed=off');
+  await createChannel(a.page, futureTime());
+
+  const nav = a.page.getByRole('navigation', { name: 'Rendezvous navigation' });
+  const back = nav.getByRole('button', { name: 'back to landing' });
+  await expect(nav).toBeVisible();
+  await expect(back).toBeVisible();
+  await expect(a.page.locator('.channel-head .back')).toHaveCount(0);
+  await expect(a.page.locator('.channel-head .channel-actions')).toBeVisible();
+
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+    await a.page.setViewportSize(viewport);
+    await expect(back).toHaveCSS('color', 'rgb(75, 70, 61)');
+
+    const layout = await a.page.evaluate(() => {
+      const channel = document.querySelector('.channel')!.getBoundingClientRect();
+      const nav = document.querySelector('.channel-nav')!.getBoundingClientRect();
+      const head = document.querySelector('.channel-head')!.getBoundingClientRect();
+      const back = document.querySelector('.channel-nav .back')!;
+      const backBox = back.getBoundingClientRect();
+      return {
+        contentLeft: channel.left,
+        backLeft: backBox.left,
+        navBottom: nav.bottom,
+        headTop: head.top,
+        backHeight: backBox.height,
+      };
+    });
+
+    expect(layout.navBottom).toBeLessThanOrEqual(layout.headTop);
+    expect(Math.abs(layout.backLeft - layout.contentLeft)).toBeLessThanOrEqual(1);
+    expect(layout.backHeight).toBeGreaterThanOrEqual(viewport.width <= 820 ? 44 : 36);
+  }
+
+  await back.click();
+  await expect(a.page.locator('.landing')).toBeVisible();
+
+  await a.context.close();
 });
 
 test('image consent, direct transfer, save, dismiss, reuse, and decline', async ({ browser }, testInfo) => {
@@ -402,9 +610,18 @@ test('image consent, direct transfer, save, dismiss, reuse, and decline', async 
   });
   await expect(b.page.locator('.offer img')).toHaveCount(0);
   await b.page.getByRole('button', { name: 'accept', exact: true }).click();
-  await expect(b.page.locator('img.received-image')).toBeVisible();
+  const receivedImage = b.page.locator('img.received-image');
+  await expect(receivedImage).toBeVisible();
+  await expect(b.page.getByRole('heading', { name: 'photo preview' })).toBeVisible();
+  await expect(receivedImage).toHaveClass(/is-blurred/);
+  await expect(receivedImage).toHaveCSS('filter', /blur\(/);
+  await expect(b.page.locator('a[download]')).toHaveCount(0);
+  await b.page.getByRole('button', { name: 'remove blur' }).click();
+  await expect(receivedImage).not.toHaveClass(/is-blurred/);
+  await expect(receivedImage).toHaveCSS('filter', 'none');
+  await expect(b.page.getByRole('heading', { name: 'image', exact: true })).toBeVisible();
   await expect(b.page.locator('a[download]')).toBeVisible();
-  await b.page.getByRole('button', { name: 'dismiss' }).click();
+  await b.page.getByRole('button', { name: 'dismiss', exact: true }).click();
   await expect(b.page.locator('img.received-image')).toHaveCount(0);
 
   await beingRow(a.page, bWords).getByRole('button', { name: 'send photo' }).click();
@@ -413,6 +630,86 @@ test('image consent, direct transfer, save, dismiss, reuse, and decline', async 
   await expect(b.page.getByRole('button', { name: 'decline', exact: true })).toBeVisible();
   await b.page.getByRole('button', { name: 'decline', exact: true }).click();
   await expect(a.page.getByText('The image was declined.')).toBeVisible();
+
+  await a.context.close();
+  await b.context.close();
+});
+
+test('direct photo and voice work from a verified being without a channel', async ({ browser }, testInfo) => {
+  const { a, b, aWords, bWords } = await setupDirectPair(browser);
+  const file = testInfo.outputPath('direct.png');
+  writeFileSync(file, PNG);
+  const aEmoji = (await beingRow(b.page, aWords).locator('.being-emoji').innerText()).trim();
+
+  await beingRow(a.page, bWords).locator('.being-main').click();
+  await expect(a.page.locator('.modal')).toContainText('✓ Verified being');
+  await a.page.getByRole('button', { name: 'send photo' }).click();
+  await expect(a.page.getByText('A direct photo request. No rendezvous is involved.')).toBeVisible();
+  await a.page.getByRole('button', { name: 'choose image' }).click();
+  await a.page.locator('input[type=file]').setInputFiles(file);
+
+  await expect(b.page.locator('.request-toast')).toContainText('photo request');
+  await expect(b.page.locator('.request-toast')).toContainText('direct');
+  await expect(b.page.locator('.request-toast')).toContainText(aEmoji);
+  await expect(b.page.locator('.pending-requests')).toHaveAttribute(
+    'aria-label',
+    '1 pending request',
+  );
+  await b.page.locator('.pending-requests').click();
+  const request = b.page.locator('.request-row');
+  await expect(request).toHaveCount(1);
+  await expect(request).toContainText('direct');
+  await expect(request).toContainText(aWords.split(' ').slice(0, 4).join(' '));
+  await request.getByRole('button', { name: 'accept', exact: true }).click();
+  await expect(b.page.locator('img.received-image')).toBeVisible();
+  await expect(b.page.locator('.pending-requests')).toHaveCount(0);
+  await b.page.getByRole('button', { name: 'dismiss', exact: true }).click();
+
+  await beingRow(a.page, bWords).locator('.being-main').click();
+  await a.page.getByRole('button', { name: 'open voice' }).click();
+  await expect(b.page.locator('.request-toast')).toContainText('voice request');
+  await expect(b.page.locator('.pending-requests')).toHaveAttribute(
+    'aria-label',
+    '1 pending request',
+  );
+  await b.page.locator('.pending-requests').click();
+  await expect(b.page.locator('.request-row')).toContainText('voice · one minute');
+  await b.page.getByRole('button', { name: 'accept', exact: true }).click();
+  await expect(a.page.locator('.audio-panel')).toBeVisible();
+  await expect(b.page.locator('.audio-panel')).toBeVisible();
+  await a.page.getByRole('button', { name: 'end', exact: true }).click();
+  await expect(a.page.locator('.audio-panel')).toHaveCount(0);
+
+  await a.context.close();
+  await b.context.close();
+});
+
+test('a pinned channel request is listed from the landing page by its circle label', async ({ browser }, testInfo) => {
+  const { a, b, bWords } = await setupPair(browser);
+  const file = testInfo.outputPath('pinned.png');
+  writeFileSync(file, PNG);
+
+  await b.page.getByRole('button', { name: 'pin to gathering circle', exact: true }).click();
+  await b.page.locator('form[data-form="pin"] input[name="label"]').fill('Gym');
+  await b.page.getByRole('button', { name: 'pin', exact: true }).click();
+  await expect(b.page.locator('.dock-item[title="Gym"]')).toBeVisible();
+
+  await beingRow(a.page, bWords).getByRole('button', { name: 'send photo' }).click();
+  await a.page.getByRole('button', { name: 'choose image' }).click();
+  await a.page.locator('input[type=file]').setInputFiles(file);
+  await expect(b.page.locator('.request-toast')).toContainText('photo request');
+
+  await b.page.getByRole('button', { name: /back to landing/i }).click();
+  await expect(b.page.locator('.pending-requests')).toHaveAttribute(
+    'aria-label',
+    '1 pending request',
+  );
+  await b.page.locator('.pending-requests').click();
+  const request = b.page.locator('.request-row');
+  await expect(request).toContainText('Gym');
+  await expect(request.locator('.request-origin')).toContainText('Gym');
+  await request.getByRole('button', { name: 'accept', exact: true }).click();
+  await expect(b.page.locator('img.received-image')).toBeVisible();
 
   await a.context.close();
   await b.context.close();
@@ -432,8 +729,8 @@ test('a photo transfer can be cancelled by either side', async ({ browser }, tes
   await expect(b.page.getByRole('button', { name: 'accept', exact: true })).toBeVisible();
   await expect(a.page.locator('.progress-panel').getByRole('button', { name: 'cancel' })).toBeVisible();
   await a.page.locator('.progress-panel').getByRole('button', { name: 'cancel' }).click();
-  await expect(a.page.getByRole('status')).toContainText('Image transfer cancelled.');
-  await expect(b.page.getByRole('status')).toContainText('The sender cancelled the transfer.');
+  await expect(a.page.locator('.toast')).toContainText('Image transfer cancelled.');
+  await expect(b.page.locator('.toast')).toContainText('The sender cancelled the transfer.');
   await expect(b.page.locator('.offer')).toHaveCount(0);
 
   // Recipient cancels after accepting, while the direct connection is starting.
@@ -452,8 +749,8 @@ test('a photo transfer can be cancelled by either side', async ({ browser }, tes
   await b.page.getByRole('button', { name: 'accept', exact: true }).click();
   await expect(b.page.locator('.progress-panel').getByRole('button', { name: 'cancel' })).toBeVisible();
   await b.page.locator('.progress-panel').getByRole('button', { name: 'cancel' }).click();
-  await expect(b.page.getByRole('status')).toContainText('Image transfer cancelled.');
-  await expect(a.page.getByRole('status')).toContainText('The recipient cancelled the transfer.');
+  await expect(b.page.locator('.toast')).toContainText('Image transfer cancelled.');
+  await expect(a.page.locator('.toast')).toContainText('The recipient cancelled the transfer.');
   await expect(a.page.locator('.progress-panel')).toHaveCount(0);
   await expect(b.page.locator('.progress-panel')).toHaveCount(0);
 
@@ -607,7 +904,7 @@ test('a received landscape photo fits every desktop viewport with its actions vi
     expect(await b.page.evaluate(() => window.scrollY)).toBe(scrollPosition);
   }
 
-  await b.page.getByRole('button', { name: 'dismiss' }).click();
+  await b.page.getByRole('button', { name: 'dismiss', exact: true }).click();
   await expect(b.page.locator('img.received-image')).toHaveCount(0);
   await expect.poll(() => b.page.evaluate(() => getComputedStyle(document.documentElement).overflow)).toBe('visible');
   expect(await b.page.evaluate(() => window.scrollY)).toBe(scrollPosition);
@@ -710,7 +1007,7 @@ test('one-minute audio request, consent, live panel, and end', async ({ browser 
   await a.page.getByRole('button', { name: 'end', exact: true }).click();
   await expect(a.page.locator('.audio-panel')).toHaveCount(0);
   await expect(b.page.locator('.audio-panel')).toHaveCount(0);
-  await expect(b.page.getByRole('status')).toContainText(
+  await expect(b.page.locator('.toast')).toContainText(
     'The other person ended the voice conversation.',
   );
 
@@ -725,7 +1022,7 @@ test('declining a voice request tells the requester', async ({ browser }) => {
   await expect(b.page.getByRole('button', { name: 'accept', exact: true })).toBeVisible();
   await b.page.getByRole('button', { name: 'decline', exact: true }).click();
 
-  await expect(a.page.getByRole('status')).toContainText('The voice request was declined.');
+  await expect(a.page.locator('.toast')).toContainText('The voice request was declined.');
   await expect(a.page.locator('.audio-panel')).toHaveCount(0);
   await expect(b.page.locator('.audio-panel')).toHaveCount(0);
 
@@ -763,7 +1060,7 @@ test('the app starts without a seed and reports offline honestly', async ({ brow
 test('pin a channel, filter by its local label, and reopen from the dock', async ({ browser }) => {
   const { a, b } = await setupPair(browser);
 
-  await a.page.getByRole('button', { name: 'pin circle' }).click();
+  await a.page.getByRole('button', { name: 'pin to gathering circle', exact: true }).click();
   await a.page.locator('input[name=label]').fill('moon circle');
   await a.page.getByRole('button', { name: 'pin', exact: true }).click();
   await expect(a.page.locator('.dock-item')).toHaveCount(1);
@@ -783,7 +1080,7 @@ test('pin a channel, filter by its local label, and reopen from the dock', async
 test('verification and pinned circles survive a reload', async ({ browser }) => {
   const { a, b, bWords } = await setupPair(browser);
 
-  await a.page.getByRole('button', { name: 'pin circle' }).click();
+  await a.page.getByRole('button', { name: 'pin to gathering circle', exact: true }).click();
   await a.page.locator('input[name=label]').fill('persisted circle');
   await a.page.getByRole('button', { name: 'pin', exact: true }).click();
   await a.page.getByRole('button', { name: /landing/ }).click();
@@ -843,7 +1140,7 @@ test('a GOING announcement leaves the channel three minutes after its time', asy
     const date = new Date();
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
   });
-  await aPage.locator('.channel-empty').click();
+  await aPage.locator('.channel-actions').getByRole('button', { name: 'join now', exact: true }).click();
   await expect(aPage.locator('.modal')).toHaveCount(0);
   await expect(aPage.locator('.time-group')).toHaveCount(0);
   await expect(aPage.locator('.own-announcements')).toBeVisible();
@@ -892,7 +1189,7 @@ test('a recipient can hold multiple image offers at once', async ({ browser }, t
 
   await b.page.getByRole('button', { name: 'accept', exact: true }).first().click();
   await expect(b.page.locator('img.received-image')).toBeVisible();
-  await b.page.getByRole('button', { name: 'dismiss' }).click();
+  await b.page.getByRole('button', { name: 'dismiss', exact: true }).click();
   await b.page.getByRole('button', { name: 'decline', exact: true }).first().click();
 
   await a.context.close();
@@ -1026,6 +1323,81 @@ test('verification is scoped to the active mask', async ({ browser }) => {
   await expect(beingRow(a.page, bWords)).toContainText('verified');
   await expect(beingRow(a.page, bWords).getByRole('button', { name: 'send photo' })).toBeVisible();
 
+  await a.context.close();
+  await b.context.close();
+});
+
+test('a verified being can be nicknamed locally', async ({ browser }) => {
+  const { a, b, aWords, bWords } = await setupPair(browser);
+  const row = beingRow(a.page, bWords);
+  const shortB = bWords.split(' ').slice(0, 4).join(' ');
+
+  await saveNickname(a.page, bWords, '  Moonshadow  ');
+  await expect(a.page.locator('form[data-form="nickname"] input[name="nickname"]')).toHaveValue('Moonshadow');
+  await closeModal(a.page);
+
+  await expect(row.locator('.being-nickname')).toHaveText('Moonshadow');
+  await expect(row).toContainText(shortB);
+  await expect(row).toContainText('✓ verified');
+
+  await row.locator('.being-main').click();
+  const nicknameInput = a.page.locator('form[data-form="nickname"] input[name="nickname"]');
+  await nicknameInput.fill('Temporary');
+  await a.page.getByRole('button', { name: 'cancel', exact: true }).click();
+  await expect(nicknameInput).toHaveValue('Moonshadow');
+  await closeModal(a.page);
+  await expect(row.locator('.being-nickname')).toHaveText('Moonshadow');
+
+  await a.page.getByRole('button', { name: /landing/ }).click();
+  await a.page.locator('#filter').fill('moonshadow');
+  await expect(row).toBeVisible();
+  await expect(a.page.locator('.being-row')).toHaveCount(1);
+  await a.page.locator('#filter').fill('');
+
+  await saveNickname(a.page, bWords, 'Sunflower');
+  await closeModal(a.page);
+  await expect(row.locator('.being-nickname')).toHaveText('Sunflower');
+
+  // Nicknames are local: B can give A a different one without changing A's view.
+  await saveNickname(b.page, aWords, 'Moon');
+  await closeModal(b.page);
+  await expect(beingRow(b.page, aWords).locator('.being-nickname')).toHaveText('Moon');
+  await expect(beingRow(a.page, bWords).locator('.being-nickname')).toHaveText('Sunflower');
+
+  await a.page.reload();
+  await expectLive(a.page);
+  await expect(beingRow(a.page, bWords).locator('.being-nickname')).toHaveText('Sunflower');
+
+  await a.page.locator('.identity-chip').click();
+  await a.page.getByRole('button', { name: 'new mask' }).click();
+  await expect.poll(async () => identityWords(a.page)).not.toBe(aWords);
+  await expect(beingRow(a.page, bWords)).toContainText('not verified');
+  await expect(beingRow(a.page, bWords).locator('.being-nickname')).toHaveCount(0);
+
+  const firstMask = a.page
+    .locator('.mask-row')
+    .filter({ hasText: aWords.split(' ').slice(0, 4).join(' ') });
+  await firstMask.getByRole('button', { name: 'switch' }).click();
+  await expect.poll(async () => identityWords(a.page)).toBe(aWords);
+  await closeModal(a.page);
+  await expect(beingRow(a.page, bWords).locator('.being-nickname')).toHaveText('Sunflower');
+
+  await beingRow(a.page, bWords).locator('.being-main').click();
+  await a.page.getByRole('button', { name: 'unverify' }).click();
+  await expect(a.page.locator('form[data-form="nickname"]')).toHaveCount(0);
+  await a.page.getByRole('button', { name: 'mark as verified' }).click();
+  await expect(a.page.locator('.modal')).toHaveCount(0);
+  await expect(beingRow(a.page, bWords).locator('.being-nickname')).toHaveText('Sunflower');
+
+  await beingRow(a.page, bWords).locator('.being-main').click();
+  await a.page.getByRole('button', { name: 'clear nickname' }).click();
+  await expect(a.page.locator('form[data-form="nickname"] input[name="nickname"]')).toHaveValue('');
+  await closeModal(a.page);
+  await expect(beingRow(a.page, bWords).locator('.being-nickname')).toHaveCount(0);
+  await expect(beingRow(a.page, bWords)).toContainText(shortB);
+
+  expect(a.errors).toEqual([]);
+  expect(b.errors).toEqual([]);
   await a.context.close();
   await b.context.close();
 });
@@ -1229,6 +1601,7 @@ test('beings lead the landing and tabs switch lists on small screens', async ({ 
   await page.getByRole('button', { name: 'Rendezvous', exact: true }).click();
   await expect(channels).toBeVisible();
   await expect(beings).toBeHidden();
+  await expect(channels.locator('.panel-sub')).toHaveText('places and times for meeting');
   await expect(page.getByRole('button', { name: 'Rendezvous', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',

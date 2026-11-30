@@ -14,7 +14,8 @@ This file is the compact handoff from the specification conversation. It is cont
 - `PING`, `GOING`, and `SIGNAL` travel only over WebRTC data channels. WebSocket is bootstrap-only.
 - Peer-assisted signalling, direct peer links, replay, dedup, the shared 100-connection budget, and 20% peer rotation are implemented.
 - Multiple masks are implemented with one active identity, per-mask verification, and a mask switcher.
-- `README.md` describes the new app.
+- `README.md` describes the current app.
+- Local being nicknames and direct verified-being photo and voice requests are implemented. The top request toast and pending-request count and list are implemented for both direct and channel requests.
 - Remaining deviations: no TURN, no universal reachability, seedless first contact is out of scope, and the peer registry only helps when a signalling path exists.
 
 ## Mission
@@ -48,9 +49,10 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 - Rendezvous cards show a full distinguishing emoji prefix: minimum 3, maximum 11, computed against every known rendezvous before filtering and never clipped.
 - The active mask appears in the landing online list and is marked as me.
 - The active mask is never listed inside a rendezvous channel, even when it announced a `GOING` there.
-- No `send photo` or `open voice` on the landing page, including on your own row.
-- You cannot send a photo or open voice with yourself.
-- Actions exist only inside a specific rendezvous channel screen.
+- Selecting a verified being who is online opens that being's panel with direct `send photo` and `open voice` actions. The landing page is not informational-only.
+- You cannot send a photo or open voice with yourself, with an unverified being, or with an offline being.
+- A verified online being's panel and a channel participant row both offer `send photo` and `open voice`. Neither path requires the other.
+- A direct request requires mutual local verification: the recipient also ignores `SIGNAL` from a being it has not verified.
 - A channel screen lists beings grouped by announced `HH:mm`, ascending, with subtle separators.
 - My own announcement is confirmed in a dedicated "your rendezvous" line above the groups. It is not listed as another participant.
 - A being may appear multiple times if they announced multiple times.
@@ -59,6 +61,17 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 - Being rows show at least 6 distinguishing emoji, extended up to 11 and allowed to wrap; never a single ellipsized emoji.
 - `T + 3` removes only that `GOING` announcement from the channel board. The being remains in the global online list and any other channel.
 - There is no `T + 5` end. The channel screen closes only when the user explicitly leaves it.
+
+### Incoming requests
+
+- A request from a verified contact produces a toast at the top of the viewport on every screen, including the traffic page and above an open photograph.
+- The toast names the sender's local nickname when set, the canonical identifier, the request type, and whether it came from a channel or directly. It does not steal focus or answer the request.
+- A persistent count at the top of the page shows pending unanswered photo and voice requests. Hidden at zero.
+- The count opens a list with the sender, request type and size or duration, arrival time, and origin: direct, a channel, or a pinned gathering circle's label plus channel identifier.
+- Each request is accepted or declined from the list without opening its source channel.
+- Requests from unverified beings are still ignored and are never counted, toasted, or listed.
+- Pending request state is session-only and never persisted or shared.
+- Request toasts are distinct from the bottom failure notices.
 
 ### Identity and IDs
 
@@ -138,25 +151,28 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 - `SIGNAL` carries WebRTC offer, answer, and ICE candidates.
 - `SIGNAL` is target-addressed, signed by its creator, short-lived, carried flood-once, and never re-signed.
 - `SIGNAL` is connection mechanics, not a user-visible message type.
-- A client accepts a channel `SIGNAL` only from a being it has verified locally.
-- The `SIGNAL` must name a channel the recipient is currently viewing or has an active `GOING` announcement in.
-- A connection completes only when both beings have verified each other locally.
-- Unverified `SIGNAL` requests are ignored.
+- A client accepts a channel or media `SIGNAL` only from a being it has verified locally.
+- The `SIGNAL` must name a channel the recipient is currently viewing or has an active `GOING` announcement in, or be a direct photo or voice request from a locally verified being.
+- Follow-up offer, answer, and ICE signals stay bound to the transfer opened by the request and do not need separate channel authorization.
+- A media connection completes only when both beings have verified each other locally.
+- Unverified channel or media `SIGNAL` requests are ignored and never become pending requests. Mesh signalling remains permissionless under the verified-only policy.
 - The seed bootstrap connection is exempt.
 - Unverified peers may still relay messages; that does not grant them channel access.
 
 ### Images
 
-- Images are chosen only during an active channel screen. Nothing is attached when setting a rendezvous.
+- Images are chosen from a verified online being's panel or a channel participant row. Nothing is attached when setting a rendezvous.
+- A direct photo request does not require an active channel or `GOING` announcement.
 - Each send targets one recipient and one image.
 - The sender chooses an image or reuses the last image sent.
 - A sender may have only one outgoing image transfer in flight at a time.
 - The next send unlocks only after the previous image is acknowledged as received, declined, or failed.
 - The receiver must explicitly accept before any bytes transfer.
-- The offer shows the sender and file size in MB only. No preview. Accepting is at the user's own risk.
+- The offer shows the sender and file size in MB only. No sender-supplied preview. Accepting is at the user's own risk.
 - Only image MIME types. Default maximum 25 MiB.
 - Multiple incoming offers may be pending at once. List all of them, verified senders first. Each is accepted or declined independently.
-- Accepted images display in the channel screen. They can be saved/downloaded while displayed. Dismissing removes the in-app copy.
+- Accepted images open heavily blurred in the live media surface for their request, whether channel or direct. The receiver uses **remove blur** to see full detail; the interface does not reveal the full-detail image before that action. Save is offered only after the blur is removed. Dismissing either state removes the in-app copy. The blur is presentation-only, not an access-control boundary.
+- An accepted direct session survives navigation between landing and channels.
 - No wall, gallery, or persistent in-app collection.
 - Transfer over the authenticated WebRTC connection. Acknowledge per direction.
 - A failure for one recipient does not block another.
@@ -164,6 +180,7 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 ### Audio
 
 - Pairwise only. A request is made to one being at a time.
+- A request can be started from a verified online being's panel or a channel participant row. Direct voice needs no active channel or `GOING`.
 - Only between beings who have verified each other locally.
 - Receiver must accept and grant microphone permission.
 - Each conversation lasts one minute.
@@ -184,6 +201,7 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 
 - Per-being 8-word sequence, derived from the public key.
 - Compare out of band. Mark verified locally.
+- A verified being can carry a local, per-mask nickname. It is never shared, never replaces the word or emoji identity, and is edited from the verification panel.
 - No pairwise comparison code.
 - Verified beings sort first in online and time-grouped lists.
 - Offline verified beings remain visible with offline state.
@@ -257,13 +275,14 @@ Work in this order and keep the build green as often as practical:
 6. **Verification and authorization**
    - Per-being 8-word verification, local persistence.
    - Verified-first sorting.
-   - Channel `SIGNAL` authorization: verified creator, recipient in channel or with active `GOING`, mutual verification.
+   - Channel `SIGNAL` authorization: verified creator, recipient in channel or with active `GOING`, or a direct request from a verified creator; mutual verification.
    - Ignore unverified requests; seed exempt.
 
 7. **UI**
    - Reuse current visual language.
-   - Landing: online beings + channels; no actions.
+   - Landing: online beings + channels, verified-being direct media actions, pending-request count and list.
    - Channel: time-grouped beings, presence, `send photo`, `open voice`, incoming offer list, audio bar, verification.
+   - Incoming request surface: top toast on every screen, pending count, origin labels for direct and pinned circles, accept/decline from the list.
    - Image flow: file pick, reuse last, one outgoing at a time, receiver consent, size-only offer, display, save, dismiss deletes.
    - Audio flow: request, consent, one-minute pink bar, mute/end, unlimited restarts.
    - Circles: pinned IDs and local labels.
@@ -272,7 +291,7 @@ Work in this order and keep the build green as often as practical:
 8. **Tests**
    - Unit: crypto, IDs, encoding, display collisions, signatures, message validation, expiry, dedup, relay, aggregation, search, authorization.
    - Integration: multi-peer relay, seed replay, presence expiry, `GOING` expiry, verification gate, image consent/ACK, audio request/consent.
-   - E2E: landing, set channel, join, verify, send image, accept/decline, save/dismiss, audio accept/decline, seed-offline operation, `T + 3` announcement removal, channel screen persistence.
+   - E2E: landing, set channel, join, verify, direct photo and voice from a verified being, pending-request toast/count/list with pinned-circle origin, send image, accept/decline, save/dismiss, audio accept/decline, seed-offline operation, `T + 3` announcement removal, channel screen persistence.
    - Archive old tests instead of leaving them failing.
 
 9. **Docs and deployment**
