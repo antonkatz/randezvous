@@ -88,6 +88,8 @@ The landing hero shows a faded live feed of recent mesh activity on the right si
 
 The full page is a session-only, 250-event log with direction filters. Collapsed rows show the short author and route; selecting a row reveals full identifiers, timestamps, sizes, rendezvous or signal metadata, and the peer count. The page never displays signatures, public keys, SDP/ICE bodies, or media bytes. `SIGNAL` appears only as transport metadata; it is not a user-visible application message.
 
+The traffic feed header also shows this browser's all-time total of distinct messages it relayed, and the traffic page hero breaks that total down by day. The same breakdown shows the connected seed peer's counters and explains what a seed is. A message counts once per relaying peer, no matter how many recipients or replays; local totals persist across reloads and masks, while seed counters reset when the seed restarts. The aggregate counters are local, count-only observability and are never uploaded or shared.
+
 ## Verification
 
 Each being has eight words derived from their public key. Compare those words out loud or through another app, then mark the being verified. There is no pairwise code. Verification is local and persists in IndexedDB.

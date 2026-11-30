@@ -137,4 +137,14 @@ describe('seed HTTP request parsing', () => {
     expect(response).toMatch(/^HTTP\/1\.1 400 /);
     await expectHealthy();
   });
+
+  it('serves responses with strict security headers', async () => {
+    const response = await fetch(`http://127.0.0.1:${seedPort}/health`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(response.headers.get('x-frame-options')).toBe('DENY');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(response.headers.get('content-security-policy')).toContain("object-src 'none'");
+  });
 });

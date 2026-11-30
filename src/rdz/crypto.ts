@@ -1,9 +1,25 @@
 import { asBufferSource, base64UrlToBytes, bytesToBase64Url, canonicalJson, utf8 } from './bytes';
 import { beingIdFromPublicKey, isCanonicalId } from './ids';
+import {
+  hasOnlyKeys,
+  isRawP256PublicKey,
+  isRawP256Signature,
+  isRecord,
+  parseEnvelopePayload,
+} from './validation';
 import type { Envelope, EnvelopePayload, StoredIdentity } from './types';
 
 const ECDSA = { name: 'ECDSA', namedCurve: 'P-256' } as const;
 const SIGN_ALGORITHM = { name: 'ECDSA', hash: 'SHA-256' } as const;
+const ENVELOPE_KEYS = [
+  'v',
+  'type',
+  'author',
+  'publicKey',
+  'createdAt',
+  'payload',
+  'signature',
+] as const;
 
 export async function createIdentity(): Promise<StoredIdentity> {
   const pair = await crypto.subtle.generateKey(ECDSA, true, ['sign', 'verify']);
@@ -69,66 +85,39 @@ export async function createEnvelope<T extends EnvelopePayload>(
 }
 
 export async function verifyEnvelope(value: unknown): Promise<Envelope | null> {
-  if (!value || typeof value !== 'object') return null;
-  const candidate = value as Partial<Envelope>;
-  if (
-    candidate.v !== 1 ||
-    typeof candidate.type !== 'string' ||
-    typeof candidate.author !== 'string' ||
-    typeof candidate.publicKey !== 'string' ||
-    typeof candidate.createdAt !== 'number' ||
-    !Number.isFinite(candidate.createdAt) ||
-    typeof candidate.signature !== 'string' ||
-    !candidate.payload ||
-    typeof candidate.payload !== 'object'
-  ) {
+  if (!isRecord(value) || !hasOnlyKeys(value, ENVELOPE_KEYS)) return null;
+  if (value.v !== 1) return null;
+  if (typeof value.type !== 'string') return null;
+  if (typeof value.author !== 'string' || !isCanonicalId(value.author)) return null;
+  if (!isRawP256PublicKey(value.publicKey)) return null;
+  if (typeof value.createdAt !== 'number' || !Number.isSafeInteger(value.createdAt)) return null;
+  if (value.createdAt <= 0) return null;
+  if (!isRawP256Signature(value.signature)) return null;
+  const payload = parseEnvelopePayload(value.payload);
+  if (!payload || payload.kind !== value.type) return null;
+
+  let derived: string;
+  try {
+    derived = await beingIdFromPublicKey(value.publicKey);
+  } catch {
     return null;
   }
-  const payload = candidate.payload as EnvelopePayload;
-  if (payload.kind !== candidate.type) return null;
-  if (!['PING', 'GOING', 'SIGNAL'].includes(candidate.type)) return null;
-  if (payload.kind === 'GOING') {
-    if (
-      typeof payload.rendezvousId !== 'string' ||
-      !isCanonicalId(payload.rendezvousId) ||
-      typeof payload.scheduledAt !== 'number' ||
-      !Number.isFinite(payload.scheduledAt)
-    ) {
-      return null;
-    }
-  }
-  if (payload.kind === 'SIGNAL') {
-    if (
-      typeof payload.target !== 'string' ||
-      !isCanonicalId(payload.target) ||
-      typeof payload.channelId !== 'string' ||
-      // Mesh mechanics signals carry no channel; every other SIGNAL names a
-      // canonical rendezvous ID.
-      (payload.channelId !== '' && !isCanonicalId(payload.channelId)) ||
-      typeof payload.signal !== 'string' ||
-      typeof payload.transferId !== 'string' ||
-      !/^[A-Za-z0-9_-]{1,64}$/u.test(payload.transferId)
-    ) {
-      return null;
-    }
-  }
-  const derived = await beingIdFromPublicKey(candidate.publicKey);
-  if (derived !== candidate.author) return null;
+  if (derived !== value.author) return null;
   const body: EnvelopeBody<EnvelopePayload> = {
     v: 1,
-    type: candidate.type,
-    author: candidate.author,
-    publicKey: candidate.publicKey,
-    createdAt: candidate.createdAt,
+    type: value.type as EnvelopePayload['kind'],
+    author: value.author,
+    publicKey: value.publicKey,
+    createdAt: value.createdAt,
     payload,
   };
   const valid = await verifyText(
-    candidate.publicKey,
-    candidate.signature,
+    value.publicKey,
+    value.signature,
     canonicalJson(body),
   );
   if (!valid) return null;
-  return { ...body, signature: candidate.signature } as Envelope;
+  return { ...body, signature: value.signature } as Envelope;
 }
 
 export async function envelopeId(envelope: Envelope): Promise<string> {

@@ -1,6 +1,7 @@
 import { readBlobArrayBuffer } from './blob';
 import { ConnectionBudget } from './connection-budget';
 import { randomTransferId } from './ids';
+import { hasOnlyKeys, isRecord } from './validation';
 import type {
   AudioSession,
   Envelope,
@@ -35,6 +36,12 @@ const FLOW_CONTROL_READY_TIMEOUT_MS = 1_500;
 // versions only update asynchronously.
 const LEGACY_SEND_BYTES_PER_MS = 512;
 const MAX_PENDING_ICE = 100;
+// A verified peer can send requests faster than a human can answer them. The
+// maps are session-only, so bounding them is a memory/UI guard, not a protocol
+// limit on well-behaved clients.
+const MAX_PENDING_IMAGE_OFFERS = 16;
+const MAX_PENDING_AUDIO_REQUESTS = 16;
+const MAX_IMAGE_CONTROL_BYTES = 4 * 1024;
 const OFFER_TIMEOUT_MS = 120_000;
 const IMAGE_CONNECT_TIMEOUT_MS = 30_000;
 const IMAGE_TRANSFER_TIMEOUT_MS = 120_000;
@@ -114,6 +121,7 @@ interface IncomingImage extends NegotiatedPeer {
   accepted: boolean;
   flowControl: boolean;
   windowAcknowledged: number;
+  offerTimer: number;
   connectTimer: number;
   idleTimer: number;
   closeTimer: number;
@@ -141,6 +149,7 @@ interface IncomingAudio extends NegotiatedPeer {
   accepted: boolean;
   timer: number;
   ticker: number;
+  offerTimer: number;
   startedAt: number | null;
   muted: boolean;
   remoteStream: MediaStream | null;
@@ -209,6 +218,8 @@ export class RtcManager {
       return;
     }
     transfer.accepted = true;
+    window.clearTimeout(transfer.offerTimer);
+    transfer.offerTimer = 0;
     this.deps.sendSignal(
       transfer.sender,
       transfer.channelId,
@@ -395,6 +406,8 @@ export class RtcManager {
     }
     if (request.accepted) return;
     request.accepted = true;
+    window.clearTimeout(request.offerTimer);
+    request.offerTimer = 0;
     // Tell the initiator we saw the request before the browser prompt opens.
     // This stops their no-answer timer while permission is pending.
     this.deps.sendSignal(request.sender, request.channelId, 'audio-accepting', transferId);
@@ -475,11 +488,61 @@ export class RtcManager {
     this.closeAudio(true);
   }
 
+  private transferMatches(
+    author: BeingId,
+    channelId: RendezvousId,
+    transferId: string,
+  ): boolean {
+    const match = (peer: BeingId, channel: RendezvousId) =>
+      peer === author && channel === channelId;
+    if (
+      this.outgoingImage?.transferId === transferId &&
+      match(this.outgoingImage.target, this.outgoingImage.channelId)
+    ) {
+      return true;
+    }
+    const incomingImage = this.incomingImages.get(transferId);
+    if (incomingImage && match(incomingImage.sender, incomingImage.channelId)) return true;
+    if (
+      this.outgoingAudio?.transferId === transferId &&
+      match(this.outgoingAudio.target, this.outgoingAudio.channelId)
+    ) {
+      return true;
+    }
+    const incomingAudio = this.incomingAudio.get(transferId);
+    if (incomingAudio && match(incomingAudio.sender, incomingAudio.channelId)) return true;
+    return false;
+  }
+
+  /** Close only the outgoing half, leaving unrelated incoming sessions alone. */
+  private dropOutgoingAudio(transferId: string): boolean {
+    const outgoing = this.outgoingAudio;
+    if (!outgoing || outgoing.transferId !== transferId) return false;
+    window.clearTimeout(outgoing.timer);
+    window.clearInterval(outgoing.ticker);
+    stopStream(outgoing.stream);
+    closePeer(outgoing.pc);
+    this.connections.release(`audio:out:${outgoing.transferId}`);
+    this.outgoingAudio = null;
+    if (this.audioSession?.transferId === transferId) this.setAudio(null);
+    return true;
+  }
+
   async handleSignal(envelope: Envelope): Promise<void> {
     if (envelope.payload.kind !== 'SIGNAL') return;
     const payload = envelope.payload;
     if (payload.target !== this.identity.humanId) return;
     if (!this.deps.isVerified(envelope.author)) return;
+    const transferId = payload.transferId;
+    const isRequest = payload.signal === 'image-offer' || payload.signal === 'audio-request';
+
+    // Every follow-up must come from the counterparty of the transfer it
+    // names. A relay or another verified being may see the transfer id, but it
+    // must not be able to answer, cancel, end, or mute someone else's session.
+    if (!isRequest && !this.transferMatches(envelope.author, payload.channelId, transferId)) {
+      return;
+    }
+
     const direct = isDirectRequestSignal(payload);
     if (
       (payload.signal === 'image-offer' || payload.signal === 'audio-request') &&
@@ -487,7 +550,6 @@ export class RtcManager {
     ) {
       return;
     }
-    const transferId = payload.transferId;
 
     if (payload.signal === 'image-offer') {
       const data = payload.data as { sizeMb?: unknown } | undefined;
@@ -500,6 +562,8 @@ export class RtcManager {
       ) {
         return;
       }
+      if (this.incomingImages.has(transferId)) return;
+      if (this.incomingImages.size >= MAX_PENDING_IMAGE_OFFERS) return;
       const offer: IncomingImageOffer = {
         transferId,
         channelId: payload.channelId,
@@ -511,7 +575,6 @@ export class RtcManager {
         sizeMb: data.sizeMb,
         receivedAt: Date.now(),
       };
-      if (this.incomingImages.has(transferId)) return;
       this.incomingImages.set(transferId, {
         transferId,
         sender: envelope.author,
@@ -529,18 +592,38 @@ export class RtcManager {
         accepted: false,
         flowControl: false,
         windowAcknowledged: 0,
+        offerTimer: 0,
         connectTimer: 0,
         idleTimer: 0,
         closeTimer: 0,
         closePending: false,
       });
+      const created = this.incomingImages.get(transferId);
+      if (created) {
+        created.offerTimer = window.setTimeout(() => {
+          if (
+            this.incomingImages.get(transferId) === created &&
+            !created.accepted
+          ) {
+            this.dropIncomingImage(transferId);
+            this.deps.onImageFailed(transferId, 'The image offer expired.');
+          }
+        }, OFFER_TIMEOUT_MS);
+      }
       this.deps.onImageOffer(offer);
       return;
     }
 
     if (payload.signal === 'image-accept') {
       const transfer = this.outgoingImage;
-      if (!transfer || transfer.transferId !== transferId) return;
+      if (
+        !transfer ||
+        transfer.transferId !== transferId ||
+        transfer.target !== envelope.author ||
+        transfer.channelId !== payload.channelId
+      ) {
+        return;
+      }
       await this.startImageOffer(transfer);
       return;
     }
@@ -548,7 +631,11 @@ export class RtcManager {
     if (payload.signal === 'image-decline') {
       const data = payload.data as { reason?: unknown } | undefined;
       const reason = typeof data?.reason === 'string' ? data.reason.slice(0, 200) : '';
-      if (this.outgoingImage?.transferId === transferId) {
+      if (
+        this.outgoingImage?.transferId === transferId &&
+        this.outgoingImage.target === envelope.author &&
+        this.outgoingImage.channelId === payload.channelId
+      ) {
         const transfer = this.outgoingImage;
         this.deps.onImageProgress({
           transferId,
@@ -563,7 +650,11 @@ export class RtcManager {
         this.closeOutgoingImage();
       }
       const incoming = this.incomingImages.get(transferId);
-      if (incoming) {
+      if (
+        incoming &&
+        incoming.sender === envelope.author &&
+        incoming.channelId === payload.channelId
+      ) {
         const accepted = incoming.accepted;
         this.dropIncomingImage(transferId);
         if (accepted || reason) {
@@ -577,11 +668,13 @@ export class RtcManager {
     }
 
     if (payload.signal === 'offer' || payload.signal === 'answer' || payload.signal === 'ice') {
-      await this.handleWebRtcSignal(payload);
+      await this.handleWebRtcSignal(payload, envelope.author);
       return;
     }
 
     if (payload.signal === 'audio-request') {
+      if (this.incomingAudio.has(transferId)) return;
+      if (this.incomingAudio.size >= MAX_PENDING_AUDIO_REQUESTS) return;
       const request: IncomingAudioRequest = {
         transferId,
         channelId: payload.channelId,
@@ -603,17 +696,36 @@ export class RtcManager {
         accepted: false,
         timer: 0,
         ticker: 0,
+        offerTimer: 0,
         startedAt: null,
         muted: false,
         remoteStream: null,
       });
+      const created = this.incomingAudio.get(transferId);
+      if (created) {
+        created.offerTimer = window.setTimeout(() => {
+          if (
+            this.incomingAudio.get(transferId) === created &&
+            !created.accepted
+          ) {
+            this.dropIncomingAudio(transferId);
+            this.deps.onAudioNotice('The voice request expired.');
+          }
+        }, OFFER_TIMEOUT_MS);
+      }
       this.deps.onAudioRequest(request);
       return;
     }
 
     if (payload.signal === 'audio-accepting') {
       const outgoing = this.outgoingAudio?.transferId === transferId ? this.outgoingAudio : null;
-      if (!outgoing) return;
+      if (
+        !outgoing ||
+        outgoing.target !== envelope.author ||
+        outgoing.channelId !== payload.channelId
+      ) {
+        return;
+      }
       window.clearTimeout(outgoing.timer);
       if (this.audioSession?.transferId === transferId) {
         this.setAudio({ ...this.audioSession, phase: 'connecting' });
@@ -634,15 +746,34 @@ export class RtcManager {
     }
 
     if (payload.signal === 'audio-accept') {
-      if (this.outgoingAudio?.transferId === transferId) await this.startAudioOffer(this.outgoingAudio);
+      const outgoing = this.outgoingAudio;
+      if (
+        outgoing?.transferId === transferId &&
+        outgoing.target === envelope.author &&
+        outgoing.channelId === payload.channelId
+      ) {
+        await this.startAudioOffer(outgoing);
+      }
       return;
     }
 
     if (payload.signal === 'audio-decline') {
-      if (this.outgoingAudio?.transferId === transferId) {
+      const outgoing = this.outgoingAudio;
+      if (
+        outgoing?.transferId === transferId &&
+        outgoing.target === envelope.author &&
+        outgoing.channelId === payload.channelId
+      ) {
         this.deps.onAudioNotice('The voice request was declined.');
-        this.closeAudio(false);
-      } else if (this.incomingAudio.has(transferId)) {
+        this.dropOutgoingAudio(transferId);
+        return;
+      }
+      const incoming = this.incomingAudio.get(transferId);
+      if (
+        incoming &&
+        incoming.sender === envelope.author &&
+        incoming.channelId === payload.channelId
+      ) {
         this.deps.onAudioNotice('The voice request was cancelled.');
         this.dropIncomingAudio(transferId);
       }
@@ -650,22 +781,45 @@ export class RtcManager {
     }
 
     if (payload.signal === 'audio-end') {
-      const outgoing = this.outgoingAudio?.transferId === transferId ? this.outgoingAudio : null;
+      const outgoing = this.outgoingAudio;
+      const outgoingMatch =
+        outgoing?.transferId === transferId &&
+        outgoing.target === envelope.author &&
+        outgoing.channelId === payload.channelId;
       const incoming = this.incomingAudio.get(transferId);
-      if (outgoing || incoming) {
-        const live = Boolean(outgoing?.startedAt || incoming?.startedAt);
+      const incomingMatch =
+        incoming?.sender === envelope.author &&
+        incoming.channelId === payload.channelId;
+      if (outgoingMatch || incomingMatch) {
+        const live = Boolean(
+          (outgoingMatch && outgoing?.startedAt) || (incomingMatch && incoming?.startedAt),
+        );
         this.deps.onAudioNotice(
           live ? 'The other person ended the voice conversation.' : 'The voice request ended.',
         );
       }
-      if (outgoing) this.closeAudio(false);
-      this.dropIncomingAudio(transferId);
+      if (outgoingMatch) this.dropOutgoingAudio(transferId);
+      if (incomingMatch) this.dropIncomingAudio(transferId);
       return;
     }
 
     if (payload.signal === 'audio-mute') {
       const data = payload.data as { muted?: unknown } | undefined;
-      if (typeof data?.muted === 'boolean' && this.audioSession) {
+      if (typeof data?.muted !== 'boolean') return;
+      const outgoing = this.outgoingAudio;
+      const incoming = this.incomingAudio.get(transferId);
+      const outgoingMatch =
+        outgoing?.transferId === transferId &&
+        outgoing.target === envelope.author &&
+        outgoing.channelId === payload.channelId;
+      const incomingMatch =
+        incoming?.sender === envelope.author &&
+        incoming.channelId === payload.channelId;
+      if (
+        (outgoingMatch || incomingMatch) &&
+        this.audioSession?.transferId === transferId &&
+        this.audioSession.peer === envelope.author
+      ) {
         this.setAudio({ ...this.audioSession, muted: data.muted });
       }
     }
@@ -835,9 +989,12 @@ export class RtcManager {
 
     channel.addEventListener('message', (event) => {
       if (typeof event.data !== 'string') return;
+      if (event.data.length > MAX_IMAGE_CONTROL_BYTES) return;
       try {
-        const message = JSON.parse(event.data) as { type?: string; received?: unknown };
+        const message: unknown = JSON.parse(event.data);
+        if (!isRecord(message)) return;
         if (message.type === 'window') {
+          if (!hasOnlyKeys(message, ['type', 'received'])) return;
           if (this.outgoingImage !== transfer || transfer.done) return;
           const received = message.received;
           if (
@@ -858,6 +1015,7 @@ export class RtcManager {
           return;
         }
         if (message.type === 'ack') {
+          if (!hasOnlyKeys(message, ['type'])) return;
           if (this.outgoingImage !== transfer || transfer.done) return;
           transfer.done = true;
           window.clearTimeout(transfer.timeout);
@@ -887,7 +1045,6 @@ export class RtcManager {
       channel.send(
         JSON.stringify({
           type: 'meta',
-          name: 'image',
           size: transfer.file.size,
           mime: transfer.file.type,
           flowControl: true,
@@ -922,15 +1079,38 @@ export class RtcManager {
     scheduleSend(0);
   }
 
-  private async handleWebRtcSignal(payload: SignalPayload): Promise<void> {
+  private async handleWebRtcSignal(payload: SignalPayload, author: BeingId): Promise<void> {
     const data = payload.data as
       | { sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }
       | undefined;
-    const incoming = this.incomingImages.get(payload.transferId);
-    const outgoing = this.outgoingImage?.transferId === payload.transferId ? this.outgoingImage : null;
-    const incomingAudio = this.incomingAudio.get(payload.transferId);
+    const incomingImage = this.incomingImages.get(payload.transferId);
+    const incoming =
+      incomingImage &&
+      incomingImage.sender === author &&
+      incomingImage.channelId === payload.channelId
+        ? incomingImage
+        : null;
+    const outgoingImage = this.outgoingImage;
+    const outgoing =
+      outgoingImage?.transferId === payload.transferId &&
+      outgoingImage.target === author &&
+      outgoingImage.channelId === payload.channelId
+        ? outgoingImage
+        : null;
+    const incomingAudioEntry = this.incomingAudio.get(payload.transferId);
+    const incomingAudio =
+      incomingAudioEntry &&
+      incomingAudioEntry.sender === author &&
+      incomingAudioEntry.channelId === payload.channelId
+        ? incomingAudioEntry
+        : null;
+    const outgoingAudioEntry = this.outgoingAudio;
     const outgoingAudio =
-      this.outgoingAudio?.transferId === payload.transferId ? this.outgoingAudio : null;
+      outgoingAudioEntry?.transferId === payload.transferId &&
+      outgoingAudioEntry.target === author &&
+      outgoingAudioEntry.channelId === payload.channelId
+        ? outgoingAudioEntry
+        : null;
     const target = incoming ?? outgoing ?? incomingAudio ?? outgoingAudio ?? null;
 
     if (payload.signal === 'offer' && data?.sdp) {
@@ -1042,25 +1222,27 @@ export class RtcManager {
       return;
     }
 
-    if (payload.signal === 'answer' && data?.sdp && target?.pc) {
-      if (target.remoteReady) return;
+    if (payload.signal === 'answer' && data?.sdp) {
+      const answerTarget = outgoing ?? outgoingAudio ?? null;
+      if (!answerTarget?.pc) return;
+      if (answerTarget.remoteReady) return;
       try {
-        await target.pc.setRemoteDescription(data.sdp);
+        await answerTarget.pc.setRemoteDescription(data.sdp);
       } catch {
         // A concurrent duplicate answer may already have been applied; that
         // is benign and must not fail the live transfer.
-        if (target.remoteReady) return;
+        if (answerTarget.remoteReady) return;
         if (outgoing) {
           this.failOutgoingImage('The direct connection could not be made.');
         } else if (outgoingAudio) {
           this.deps.onAudioNotice('The voice connection could not be made.');
-          this.closeAudio(false);
+          this.dropOutgoingAudio(outgoingAudio.transferId);
         }
         return;
       }
-      target.remoteReady = true;
-      await this.flushPendingIce(target);
-      if (outgoingAudio && target === outgoingAudio) this.startOutgoingAudio(outgoingAudio);
+      answerTarget.remoteReady = true;
+      await this.flushPendingIce(answerTarget);
+      if (outgoingAudio && answerTarget === outgoingAudio) this.startOutgoingAudio(outgoingAudio);
       return;
     }
 
@@ -1111,6 +1293,7 @@ export class RtcManager {
     const transfer = this.incomingImages.get(transferId);
     if (!transfer) return;
     this.incomingImages.delete(transferId);
+    window.clearTimeout(transfer.offerTimer);
     window.clearTimeout(transfer.connectTimer);
     window.clearTimeout(transfer.idleTimer);
     window.clearTimeout(transfer.closeTimer);
@@ -1121,22 +1304,27 @@ export class RtcManager {
   private receiveImageChunk(transfer: IncomingImage, event: MessageEvent): void {
     if (this.incomingImages.get(transfer.transferId) !== transfer) return;
     if (typeof event.data === 'string') {
+      if (event.data.length > MAX_IMAGE_CONTROL_BYTES) {
+        this.failIncomingImage(transfer, 'The image control message was too large.');
+        return;
+      }
       try {
-        const message = JSON.parse(event.data) as {
-          type?: string;
-          size?: number;
-          mime?: string;
-          flowControl?: unknown;
-        };
+        const message: unknown = JSON.parse(event.data);
+        if (!isRecord(message)) return;
         if (message.type === 'meta') {
+          if (!hasOnlyKeys(message, ['type', 'size', 'mime', 'flowControl'])) {
+            this.failIncomingImage(transfer, 'Unsupported or oversized image.');
+            return;
+          }
           if (transfer.expected > 0) return;
           if (
             typeof message.size !== 'number' ||
-            !Number.isFinite(message.size) ||
+            !Number.isSafeInteger(message.size) ||
             message.size <= 0 ||
             message.size > MAX_IMAGE_BYTES ||
             typeof message.mime !== 'string' ||
-            !ALLOWED_IMAGE_TYPES.has(message.mime)
+            !ALLOWED_IMAGE_TYPES.has(message.mime) ||
+            (message.flowControl !== undefined && typeof message.flowControl !== 'boolean')
           ) {
             this.failIncomingImage(transfer, 'Unsupported or oversized image.');
             return;
@@ -1421,6 +1609,7 @@ export class RtcManager {
       this.connections.release(`audio:out:${outgoing.transferId}`);
     }
     for (const session of incoming) {
+      window.clearTimeout(session.offerTimer);
       window.clearTimeout(session.timer);
       window.clearInterval(session.ticker);
       for (const track of session.stream?.getTracks() ?? []) track.stop();
@@ -1436,6 +1625,7 @@ export class RtcManager {
   private dropIncomingAudio(transferId: string): void {
     const incoming = this.incomingAudio.get(transferId);
     if (!incoming) return;
+    window.clearTimeout(incoming.offerTimer);
     window.clearTimeout(incoming.timer);
     window.clearInterval(incoming.ticker);
     stopStream(incoming.stream);

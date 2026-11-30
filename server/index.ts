@@ -13,8 +13,19 @@ import {
   verifyEnvelope,
   verifyText,
 } from '../src/rdz/crypto';
-import { beingIdFromPublicKey } from '../src/rdz/ids';
+import { beingIdFromPublicKey, isCanonicalId } from '../src/rdz/ids';
 import { envelopeTransportKey, meshHelloBody } from '../src/rdz/mesh-control';
+import { RelayCounter, type SeedRelayStats } from '../src/rdz/relay-stats';
+import {
+  hasOnlyKeys,
+  isMeshNonce,
+  isRawP256PublicKey,
+  isRawP256Signature,
+  isRecord,
+  MAX_MESSAGE_BYTES,
+  parseCandidate,
+  parseSdp,
+} from '../src/rdz/validation';
 import type { Envelope } from '../src/rdz/types';
 
 try {
@@ -26,16 +37,31 @@ try {
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.RENDEZVOUS_HOST?.trim() || process.env.HOST?.trim() || '::';
 const DIST_DIR = resolve(process.cwd(), 'dist');
-const MAX_MESSAGE_BYTES = 200_000;
+const MAX_SESSIONS = 512;
+const AUTH_TIMEOUT_MS = 60_000;
+const MAX_PENDING_ENVELOPES = 16;
+const MAX_PENDING_ENVELOPE_BYTES = 256_000;
+const MAX_PENDING_ICE = 100;
+const MAX_CACHE_ENTRIES = 1024;
+const MAX_CACHE_BYTES = 4 * 1024 * 1024;
+const SESSION_TOKEN_CAPACITY = 100;
+const SESSION_TOKEN_REFILL_PER_SEC = 30;
+const BOOTSTRAP_OFFER_MIN_INTERVAL_MS = 500;
+const PEERS_REQUEST_MIN_INTERVAL_MS = 1_000;
+const PEERS_BROADCAST_DEBOUNCE_MS = 250;
 const PING_TTL_MS = 5 * 60 * 1000;
 const GOING_GRACE_MS = 3 * 60 * 1000;
 const SIGNAL_TTL_MS = 2 * 60 * 1000;
 const HEARTBEAT_MS = 30_000;
+const STATS_INTERVAL_MS = 60_000;
 const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+const SEED_STARTED_AT = Date.now();
 
 interface CachedEnvelope {
+  id: string;
   envelope: Envelope;
   expiresAt: number;
+  bytes: number;
 }
 
 interface Session {
@@ -50,13 +76,81 @@ interface Session {
   challenge: string | null;
   welcomed: boolean;
   pendingEnvelopes: string[];
+  pendingEnvelopeBytes: number;
+  lastBootstrapOfferAt: number;
+  lastPeersRequestAt: number;
+  tokens: number;
+  tokenUpdatedAt: number;
+  authTimer: ReturnType<typeof setTimeout> | null;
+  lastStatsSentAt: number;
+  lastStatsRequestAt: number;
 }
 
 const sessions = new Set<Session>();
 const byHuman = new Map<string, Session>();
 const cache = new Map<string, CachedEnvelope>();
+let cacheBytes = 0;
 const inFlight = new Set<string>();
+const relayCounter = new RelayCounter();
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+let peersBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function removeCached(id: string): void {
+  const entry = cache.get(id);
+  if (!entry) return;
+  cache.delete(id);
+  cacheBytes = Math.max(0, cacheBytes - entry.bytes);
+}
+
+function rememberCached(id: string, envelope: Envelope, expiresAt: number, bytes: number): void {
+  if (cache.has(id)) return;
+  while (cache.size >= MAX_CACHE_ENTRIES || cacheBytes + bytes > MAX_CACHE_BYTES) {
+    const oldest = cache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    removeCached(oldest);
+  }
+  cache.set(id, { id, envelope, expiresAt, bytes });
+  cacheBytes += bytes;
+}
+
+/** Per-session token bucket; large messages cost proportionally more. */
+function takeToken(session: Session, bytes = 0): boolean {
+  const now = Date.now();
+  const elapsed = Math.max(0, now - session.tokenUpdatedAt) / 1000;
+  session.tokens = Math.min(
+    SESSION_TOKEN_CAPACITY,
+    session.tokens + elapsed * SESSION_TOKEN_REFILL_PER_SEC,
+  );
+  session.tokenUpdatedAt = now;
+  const cost = 1 + Math.floor(Math.max(0, bytes) / 32_000);
+  if (session.tokens < cost) return false;
+  session.tokens -= cost;
+  return true;
+}
+
+function clearAuthTimer(session: Session): void {
+  if (!session.authTimer) return;
+  clearTimeout(session.authTimer);
+  session.authTimer = null;
+}
+
+function armAuthTimer(session: Session): void {
+  clearAuthTimer(session);
+  session.authTimer = setTimeout(() => {
+    session.authTimer = null;
+    if (!session.welcomed) session.socket.close(1008, 'Authentication timeout');
+  }, AUTH_TIMEOUT_MS);
+  session.authTimer.unref();
+}
+
+function schedulePeersBroadcast(): void {
+  if (peersBroadcastTimer) return;
+  peersBroadcastTimer = setTimeout(() => {
+    peersBroadcastTimer = null;
+    broadcastPeers();
+  }, PEERS_BROADCAST_DEBOUNCE_MS);
+  peersBroadcastTimer.unref();
+}
 
 function send(socket: WebSocket, value: unknown): void {
   if (socket.readyState !== WebSocket.OPEN) return;
@@ -67,13 +161,31 @@ function send(socket: WebSocket, value: unknown): void {
   }
 }
 
-function sendChannel(session: Session, value: unknown): void {
-  if (!session.dc || session.dc.readyState !== 'open') return;
+function sendChannel(session: Session, value: unknown): boolean {
+  if (!session.dc || session.dc.readyState !== 'open') return false;
   try {
     session.dc.send(JSON.stringify(value));
+    return true;
   } catch {
     // A closed channel is cleaned up by its state handler.
+    return false;
   }
+}
+
+function seedStats(now = Date.now()): SeedRelayStats {
+  return {
+    ...relayCounter.snapshot(now),
+    today: relayCounter.today(now),
+    startedAt: SEED_STARTED_AT,
+    observedAt: now,
+  };
+}
+
+function sendSeedStats(session: Session): void {
+  const now = Date.now();
+  if (now - session.lastStatsSentAt < STATS_INTERVAL_MS) return;
+  if (!sendChannel(session, { type: 'mesh-stats', stats: seedStats(now) })) return;
+  session.lastStatsSentAt = now;
 }
 
 function cacheExpiry(envelope: Envelope): number {
@@ -87,29 +199,33 @@ function cacheExpiry(envelope: Envelope): number {
 function prune(): void {
   const now = Date.now();
   for (const [id, entry] of cache) {
-    if (entry.expiresAt <= now) cache.delete(id);
+    if (entry.expiresAt <= now) removeCached(id);
   }
 }
 
 function replay(session: Session): void {
   prune();
-  for (const { envelope } of cache.values()) sendChannel(session, envelope);
+  const now = Date.now();
+  for (const { id, envelope, expiresAt } of cache.values()) {
+    if (!sendChannel(session, envelope)) continue;
+    if (session.humanId !== envelope.author) relayCounter.record(id, now, expiresAt);
+  }
 }
 
 function peerList(): Array<{ humanId: string; publicKey: string }> {
-  const peers: Array<{ humanId: string; publicKey: string }> = [];
+  const peers = new Map<string, string>();
   for (const session of sessions) {
     if (!session.humanId || !session.publicKey) continue;
     if (!session.dc || session.dc.readyState !== 'open') continue;
-    peers.push({ humanId: session.humanId, publicKey: session.publicKey });
+    peers.set(session.humanId, session.publicKey);
   }
-  return peers;
+  return [...peers].map(([humanId, publicKey]) => ({ humanId, publicKey }));
 }
 
 function broadcastPeers(): void {
   const peers = peerList();
   for (const session of sessions) {
-    if (!session.humanId) continue;
+    if (!session.welcomed) continue;
     sendChannel(session, {
       type: 'mesh-peers',
       peers: peers.filter((peer) => peer.humanId !== session.humanId),
@@ -117,22 +233,26 @@ function broadcastPeers(): void {
   }
 }
 
-function broadcast(envelope: Envelope, except: Session): void {
+function broadcast(envelope: Envelope, except: Session): number {
+  let destinations = 0;
   for (const session of sessions) {
-    if (session === except) continue;
-    sendChannel(session, envelope);
+    if (session === except || !session.welcomed) continue;
+    if (sendChannel(session, envelope)) destinations += 1;
   }
+  return destinations;
 }
 
 async function handleData(session: Session, raw: string): Promise<void> {
-  if (Buffer.byteLength(raw) > MAX_MESSAGE_BYTES) return;
+  const bytes = Buffer.byteLength(raw);
+  if (bytes > MAX_MESSAGE_BYTES) return;
+  if (!takeToken(session, bytes)) return;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return;
   }
-  if (!parsed || typeof parsed !== 'object') return;
+  if (!isRecord(parsed)) return;
   const type = (parsed as { type?: unknown }).type;
 
   if (type === 'mesh-hello') {
@@ -140,12 +260,27 @@ async function handleData(session: Session, raw: string): Promise<void> {
     return;
   }
   if (!session.welcomed) {
-    if (session.pendingEnvelopes.length >= 32) session.pendingEnvelopes.shift();
+    if (type !== 'PING' && type !== 'GOING' && type !== 'SIGNAL') return;
+    if (session.pendingEnvelopes.length >= MAX_PENDING_ENVELOPES) return;
+    if (session.pendingEnvelopeBytes + bytes > MAX_PENDING_ENVELOPE_BYTES) return;
     session.pendingEnvelopes.push(raw);
+    session.pendingEnvelopeBytes += bytes;
     return;
   }
   if (type === 'mesh-peers-request') {
-    broadcastPeers();
+    if (!hasOnlyKeys(parsed, ['type'])) return;
+    const now = Date.now();
+    if (now - session.lastPeersRequestAt < PEERS_REQUEST_MIN_INTERVAL_MS) return;
+    session.lastPeersRequestAt = now;
+    schedulePeersBroadcast();
+    return;
+  }
+  if (type === 'mesh-stats-request') {
+    if (!hasOnlyKeys(parsed, ['type'])) return;
+    const now = Date.now();
+    if (now - session.lastStatsRequestAt < STATS_INTERVAL_MS) return;
+    session.lastStatsRequestAt = now;
+    sendSeedStats(session);
     return;
   }
 
@@ -162,7 +297,12 @@ async function handleData(session: Session, raw: string): Promise<void> {
 }
 
 async function processEnvelopeData(session: Session, parsed: unknown): Promise<void> {
-  const envelope = await verifyEnvelope(parsed);
+  let envelope: Envelope | null;
+  try {
+    envelope = await verifyEnvelope(parsed);
+  } catch {
+    return;
+  }
   if (!envelope) return;
   if (envelope.createdAt > Date.now() + MAX_CLOCK_SKEW_MS) return;
 
@@ -173,34 +313,45 @@ async function processEnvelopeData(session: Session, parsed: unknown): Promise<v
   if (envelope.type === 'PING' && envelope.createdAt + PING_TTL_MS <= Date.now()) return;
   if (envelope.type === 'SIGNAL' && envelope.createdAt + SIGNAL_TTL_MS <= Date.now()) return;
 
+  const id = await envelopeId(envelope);
   if (envelope.type === 'SIGNAL') {
     if (envelope.payload.kind !== 'SIGNAL') return;
     const target = byHuman.get(envelope.payload.target);
-    if (target && target !== session) sendChannel(target, envelope);
-    else if (!target) broadcast(envelope, session);
+    let destinations = 0;
+    if (target && target !== session) {
+      if (sendChannel(target, envelope)) destinations = 1;
+    } else if (!target) {
+      destinations = broadcast(envelope, session);
+    }
+    if (destinations > 0) {
+      relayCounter.record(id, Date.now(), envelope.createdAt + SIGNAL_TTL_MS);
+    }
     return;
   }
 
-  const id = await envelopeId(envelope);
   if (cache.has(id)) return;
-  cache.set(id, { envelope, expiresAt: cacheExpiry(envelope) });
-  broadcast(envelope, session);
+  const expiresAt = cacheExpiry(envelope);
+  const bytes = Buffer.byteLength(JSON.stringify(envelope));
+  if (bytes > MAX_MESSAGE_BYTES) return;
+  rememberCached(id, envelope, expiresAt, bytes);
+  const destinations = broadcast(envelope, session);
+  if (destinations > 0) relayCounter.record(id, Date.now(), expiresAt);
 }
 
 async function handleMeshHello(session: Session, value: unknown): Promise<void> {
-  const record = value as {
-    humanId?: unknown;
-    publicKey?: unknown;
-    nonce?: unknown;
-    signature?: unknown;
-  };
+  if (!isRecord(value) || !hasOnlyKeys(value, ['type', 'humanId', 'publicKey', 'nonce', 'signature'])) {
+    return;
+  }
+  const record = value;
   if (
     session.welcomed ||
     !session.challenge ||
+    value.type !== 'mesh-hello' ||
     typeof record.humanId !== 'string' ||
-    typeof record.publicKey !== 'string' ||
-    typeof record.nonce !== 'string' ||
-    typeof record.signature !== 'string' ||
+    !isCanonicalId(record.humanId) ||
+    !isRawP256PublicKey(record.publicKey) ||
+    !isMeshNonce(record.nonce) ||
+    !isRawP256Signature(record.signature) ||
     record.nonce !== session.challenge
   ) {
     return;
@@ -217,15 +368,22 @@ async function handleMeshHello(session: Session, value: unknown): Promise<void> 
   } catch {
     return;
   }
+  clearAuthTimer(session);
+  const existing = byHuman.get(record.humanId);
+  if (existing && existing !== session) {
+    existing.socket.close(1008, 'Session replaced');
+  }
   session.humanId = record.humanId;
   session.publicKey = record.publicKey;
   session.welcomed = true;
   byHuman.set(record.humanId, session);
   sendChannel(session, { type: 'mesh-welcome' });
   replay(session);
-  broadcastPeers();
+  sendSeedStats(session);
+  schedulePeersBroadcast();
   const pending = session.pendingEnvelopes.splice(0);
-  for (const raw of pending) void handleData(session, raw);
+  session.pendingEnvelopeBytes = 0;
+  for (const raw of pending) void handleData(session, raw).catch(() => undefined);
 }
 
 function onDataOpen(session: Session): void {
@@ -237,15 +395,16 @@ function onDataOpen(session: Session): void {
   session.challenge = bytesToBase64Url(new Uint8Array(randomBytes(16)));
   session.welcomed = false;
   session.pendingEnvelopes = [];
+  session.pendingEnvelopeBytes = 0;
   sendChannel(session, { type: 'mesh-challenge', nonce: session.challenge });
-  broadcastPeers();
+  schedulePeersBroadcast();
 }
 
 function attachChannel(session: Session, channel: RTCDataChannel): void {
   session.dc = channel;
   channel.onMessage.subscribe((data) => {
     const text = typeof data === 'string' ? data : data.toString('utf8');
-    void handleData(session, text);
+    void handleData(session, text).catch(() => undefined);
   });
   channel.stateChange.subscribe((state) => {
     if (state === 'open') {
@@ -256,19 +415,22 @@ function attachChannel(session: Session, channel: RTCDataChannel): void {
       if (session.humanId && byHuman.get(session.humanId) === session) {
         byHuman.delete(session.humanId);
       }
-      broadcastPeers();
+      schedulePeersBroadcast();
     }
   });
 }
 
 async function handleBootstrap(session: Session, raw: string): Promise<void> {
+  const bytes = Buffer.byteLength(raw);
+  if (bytes > MAX_MESSAGE_BYTES) return;
+  if (!takeToken(session, bytes)) return;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return;
   }
-  if (!parsed || typeof parsed !== 'object') return;
+  if (!isRecord(parsed)) return;
   const message = parsed as {
     type?: unknown;
     sdp?: unknown;
@@ -282,8 +444,12 @@ async function handleBootstrap(session: Session, raw: string): Promise<void> {
   }
 
   if (message.type === 'bootstrap-offer') {
-    const sdp = message.sdp as RTCSessionDescriptionInit | undefined;
-    if (!sdp || typeof sdp.sdp !== 'string' || sdp.type !== 'offer') return;
+    if (!hasOnlyKeys(parsed, ['type', 'sdp'])) return;
+    const sdp = parseSdp(message.sdp, 'offer');
+    if (!sdp) return;
+    const now = Date.now();
+    if (now - session.lastBootstrapOfferAt < BOOTSTRAP_OFFER_MIN_INTERVAL_MS) return;
+    session.lastBootstrapOfferAt = now;
     closePeerConnection(session);
     session.remoteReady = false;
     session.pendingIce = [];
@@ -322,10 +488,11 @@ async function handleBootstrap(session: Session, raw: string): Promise<void> {
   }
 
   if (message.type === 'bootstrap-ice') {
-    const candidate = message.candidate as RTCIceCandidateInit | undefined;
+    if (!hasOnlyKeys(parsed, ['type', 'candidate'])) return;
+    const candidate = parseCandidate(message.candidate);
     if (!candidate || !session.pc) return;
     if (!session.remoteReady) {
-      session.pendingIce.push(candidate);
+      if (session.pendingIce.length < MAX_PENDING_ICE) session.pendingIce.push(candidate);
     } else {
       await session.pc.addIceCandidate(candidate).catch(() => undefined);
     }
@@ -356,9 +523,14 @@ function closePeerConnection(session: Session): void {
   session.challenge = null;
   session.welcomed = false;
   session.pendingEnvelopes = [];
+  session.pendingEnvelopeBytes = 0;
 }
 
 wss.on('connection', (socket) => {
+  if (sessions.size >= MAX_SESSIONS) {
+    socket.close(1013, 'Busy');
+    return;
+  }
   const session: Session = {
     socket,
     pc: null,
@@ -371,22 +543,32 @@ wss.on('connection', (socket) => {
     challenge: null,
     welcomed: false,
     pendingEnvelopes: [],
+    pendingEnvelopeBytes: 0,
+    lastBootstrapOfferAt: 0,
+    lastPeersRequestAt: 0,
+    tokens: SESSION_TOKEN_CAPACITY,
+    tokenUpdatedAt: Date.now(),
+    authTimer: null,
+    lastStatsSentAt: 0,
+    lastStatsRequestAt: 0,
   };
   sessions.add(session);
+  armAuthTimer(session);
 
   socket.on('pong', () => {
     session.alive = true;
   });
   socket.on('message', (data) => {
-    void handleBootstrap(session, String(data));
+    void handleBootstrap(session, String(data)).catch(() => undefined);
   });
   socket.on('close', () => {
+    clearAuthTimer(session);
     if (session.humanId && byHuman.get(session.humanId) === session) {
       byHuman.delete(session.humanId);
     }
     closePeerConnection(session);
     sessions.delete(session);
-    broadcastPeers();
+    schedulePeersBroadcast();
   });
   socket.on('error', () => socket.close());
 });
@@ -421,6 +603,26 @@ const MIME: Record<string, string> = {
   '.webp': 'image/webp',
 };
 
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'x-frame-options': 'DENY',
+  'permissions-policy': 'camera=(), geolocation=(), microphone=(self)',
+  'content-security-policy': [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' blob: data:",
+    "media-src 'self' blob:",
+    "connect-src 'self' ws: wss:",
+    "font-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; '),
+} as const;
+
 async function serveStatic(pathname: string, response: ServerResponse): Promise<void> {
   const requested = pathname === '/' ? '/index.html' : pathname;
   const resolved = resolve(DIST_DIR, `.${requested}`);
@@ -433,6 +635,7 @@ async function serveStatic(pathname: string, response: ServerResponse): Promise<
     if (!info.isFile()) throw new Error('not a file');
     const body = await readFile(resolved);
     response.writeHead(200, {
+      ...SECURITY_HEADERS,
       'content-type': MIME[extname(resolved)] ?? 'application/octet-stream',
       'cache-control': requested === '/index.html' ? 'no-cache' : 'public, max-age=3600',
     });
@@ -440,7 +643,11 @@ async function serveStatic(pathname: string, response: ServerResponse): Promise<
   } catch {
     try {
       const body = await readFile(resolve(DIST_DIR, 'index.html'));
-      response.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-cache' });
+      response.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'content-type': MIME['.html'],
+        'cache-control': 'no-cache',
+      });
       response.end(body);
     } catch {
       response.writeHead(404).end('Not found');
@@ -462,13 +669,17 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
   if (!url) {
     response.writeHead(400, {
       'content-type': 'text/plain; charset=utf-8',
+      'x-content-type-options': 'nosniff',
       connection: 'close',
     });
     response.end('Bad Request');
     return;
   }
   if (url.pathname === '/health') {
-    response.writeHead(200, { 'content-type': 'application/json' });
+    response.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'content-type': 'application/json',
+    });
     response.end(
       JSON.stringify({
         ok: true,

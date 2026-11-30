@@ -12,6 +12,15 @@ import {
 import { envelopeTransportKey, meshHelloBody } from './mesh-control';
 import { isCanonicalId, randomTransferId } from './ids';
 import { MAX_PEER_ANNOUNCEMENTS, parsePeerAnnouncements } from './peer-announcements';
+import { parseSeedRelayStats, type SeedRelayStats } from './relay-stats';
+import {
+  hasOnlyKeys,
+  isMeshNonce,
+  isRecord,
+  MAX_MESSAGE_BYTES,
+  parseCandidate,
+  parseSdp,
+} from './validation';
 import type { TrafficPeer, TrafficReport } from './traffic';
 import type {
   Envelope,
@@ -34,6 +43,8 @@ interface MeshOptions {
   onStatus: (status: MeshStatus) => void;
   onPeers: (peers: MeshPeerInfo[]) => void;
   onTraffic: (report: TrafficReport) => void;
+  onRelay?: (id: string, expiresAt: number) => void;
+  onSeedStats?: (stats: SeedRelayStats | null) => void;
 }
 
 type PeerState = 'connecting' | 'open' | 'closed';
@@ -62,6 +73,10 @@ interface CachedEnvelope {
 }
 
 const MAX_OUTBOX = 100;
+const MAX_CACHED_ENVELOPES = 512;
+const MAX_SEEN_ENVELOPES = 4096;
+const MAX_PENDING_ICE = 100;
+const MAX_BOOTSTRAP_CANDIDATES = 100;
 const CONNECT_TIMEOUT_MS = 20_000;
 const RETRY_AFTER_MS = 90_000;
 const BOOTSTRAP_RECONNECT_BASE_MS = 750;
@@ -88,6 +103,7 @@ export class MeshManager {
   private readonly outbox: Envelope[] = [];
   private readonly retryTimers = new Set<number>();
   private signalChain: Promise<void> = Promise.resolve();
+  private lastSeedStatsRequestAt = 0;
   private status: MeshStatus = 'offline';
   private stopped = false;
   private pruneTimer: number | null = null;
@@ -166,6 +182,16 @@ export class MeshManager {
     void this.rememberAsync(envelope);
   }
 
+  /** Ask the connected seed for a display-only relay counter snapshot. */
+  requestSeedStats(): void {
+    const peer = this.peers.get('seed');
+    if (!peer || peer.state !== 'open') return;
+    const now = Date.now();
+    if (now - this.lastSeedStatsRequestAt < 60_000) return;
+    this.lastSeedStatsRequestAt = now;
+    this.sendControl(peer, { type: 'mesh-stats-request' });
+  }
+
   /**
    * Ask the mesh to open a direct WebRTC link to a known being. A new peer
    * uses an existing peer as introducer; if no link exists the offer waits in
@@ -204,13 +230,37 @@ export class MeshManager {
     this.registry.set(peer.humanId, peer);
   }
 
+  private rememberSeen(id: string, expiresAt: number): void {
+    this.seen.set(id, expiresAt);
+    if (this.seen.size <= MAX_SEEN_ENVELOPES) return;
+    const excess = this.seen.size - MAX_SEEN_ENVELOPES;
+    let removed = 0;
+    for (const key of this.seen.keys()) {
+      if (removed >= excess) break;
+      this.seen.delete(key);
+      removed += 1;
+    }
+  }
+
+  private rememberCached(id: string, envelope: Envelope, expiresAt: number): void {
+    this.cache.set(id, { envelope, expiresAt });
+    if (this.cache.size <= MAX_CACHED_ENVELOPES) return;
+    const excess = this.cache.size - MAX_CACHED_ENVELOPES;
+    let removed = 0;
+    for (const key of this.cache.keys()) {
+      if (removed >= excess) break;
+      this.cache.delete(key);
+      removed += 1;
+    }
+  }
+
   private async rememberAsync(envelope: Envelope): Promise<void> {
     const expiresAt = expiryFor(envelope);
     if (expiresAt <= Date.now()) return;
     const id = await envelopeId(envelope);
-    this.seen.set(id, expiresAt);
+    this.rememberSeen(id, expiresAt);
     if (envelope.type === 'PING' || envelope.type === 'GOING') {
-      this.cache.set(id, { envelope, expiresAt });
+      this.rememberCached(id, envelope, expiresAt);
     }
   }
 
@@ -249,8 +299,10 @@ export class MeshManager {
     });
     socket.addEventListener('message', (event) => {
       if (this.socket !== socket) return;
+      const text = String(event.data);
+      if (text.length > MAX_MESSAGE_BYTES) return;
       try {
-        this.handleBootstrapMessage(JSON.parse(String(event.data)));
+        this.handleBootstrapMessage(JSON.parse(text));
       } catch {
         // Malformed bootstrap traffic is ignored.
       }
@@ -324,29 +376,33 @@ export class MeshManager {
   }
 
   private handleBootstrapMessage(message: unknown): void {
-    if (!message || typeof message !== 'object') return;
-    const record = message as { type?: unknown; sdp?: unknown; candidate?: unknown };
-    if (record.type === 'bootstrap-answer' && isDescription(record.sdp)) {
+    if (!isRecord(message)) return;
+    if (message.type === 'bootstrap-answer' && hasOnlyKeys(message, ['type', 'sdp'])) {
+      const sdp = parseSdp(message.sdp, 'answer');
+      if (!sdp) return;
       const pc = this.bootstrapPeer;
       if (!pc) return;
       void (async () => {
-        await pc.setRemoteDescription(record.sdp as RTCSessionDescriptionInit);
+        await pc.setRemoteDescription(sdp);
         if (this.bootstrapPeer !== pc) return;
         this.bootstrapRemoteReady = true;
         for (const candidate of this.bootstrapCandidates) {
           await pc.addIceCandidate(candidate).catch(() => undefined);
         }
         this.bootstrapCandidates = [];
-      })();
+      })().catch(() => undefined);
       return;
     }
-    if (record.type === 'bootstrap-ice' && isCandidate(record.candidate)) {
+    if (message.type === 'bootstrap-ice' && hasOnlyKeys(message, ['type', 'candidate'])) {
+      const candidate = parseCandidate(message.candidate);
       const pc = this.bootstrapPeer;
-      if (!pc) return;
+      if (!candidate || !pc) return;
       if (!this.bootstrapRemoteReady) {
-        this.bootstrapCandidates.push(record.candidate as RTCIceCandidateInit);
+        if (this.bootstrapCandidates.length < MAX_BOOTSTRAP_CANDIDATES) {
+          this.bootstrapCandidates.push(candidate);
+        }
       } else {
-        void pc.addIceCandidate(record.candidate as RTCIceCandidateInit).catch(() => undefined);
+        void pc.addIceCandidate(candidate).catch(() => undefined);
       }
     }
   }
@@ -455,7 +511,7 @@ export class MeshManager {
     channel.addEventListener('open', () => this.openPeer(peer));
     channel.addEventListener('close', () => this.failPeer(peer));
     channel.addEventListener('message', (event) => {
-      void this.handlePeerMessage(peer, event.data);
+      void this.handlePeerMessage(peer, event.data).catch(() => undefined);
     });
   }
 
@@ -481,6 +537,7 @@ export class MeshManager {
   private async handlePeerMessage(peer: MeshPeer, data: unknown): Promise<void> {
     if (!peer.isSeed && peer.humanId && !this.canSignalTo(peer.humanId)) return;
     if (typeof data !== 'string') return;
+    if (data.length > MAX_MESSAGE_BYTES) return;
     let parsed: unknown;
     try {
       parsed = JSON.parse(data);
@@ -488,18 +545,38 @@ export class MeshManager {
       return;
     }
     if (isMeshControl(parsed)) {
-      if (parsed.type === 'mesh-challenge' && peer.isSeed && typeof parsed.nonce === 'string') {
+      if (
+        parsed.type === 'mesh-challenge' &&
+        peer.isSeed &&
+        hasOnlyKeys(parsed, ['type', 'nonce']) &&
+        isMeshNonce(parsed.nonce)
+      ) {
         void this.answerChallenge(peer, parsed.nonce);
-      } else if (parsed.type === 'mesh-welcome' && peer.isSeed) {
+      } else if (
+        parsed.type === 'mesh-welcome' &&
+        peer.isSeed &&
+        hasOnlyKeys(parsed, ['type'])
+      ) {
         peer.seedReady = true;
         this.openPeer(peer);
-      } else if (parsed.type === 'mesh-peers' && peer.isSeed) {
+      } else if (
+        parsed.type === 'mesh-peers' &&
+        peer.isSeed &&
+        hasOnlyKeys(parsed, ['type', 'peers'])
+      ) {
         // The seed is the only legitimate source of this unsigned control
         // message. Validate the list before it can reach the registry or IDB.
         const peers = await parsePeerAnnouncements(parsed.peers);
         if (peers.length === 0) return;
         for (const announced of peers) this.rememberPeer(announced);
         this.options.onPeers(peers);
+      } else if (
+        parsed.type === 'mesh-stats' &&
+        peer.isSeed &&
+        hasOnlyKeys(parsed, ['type', 'stats'])
+      ) {
+        const stats = parseSeedRelayStats(parsed.stats);
+        if (stats) this.reportSeedStats(stats);
       }
       return;
     }
@@ -560,7 +637,7 @@ export class MeshManager {
     if (expiresAt <= Date.now()) return;
     const prior = this.seen.get(id);
     if (prior && prior > Date.now()) return;
-    this.seen.set(id, expiresAt);
+    this.rememberSeen(id, expiresAt);
 
     const peer = this.peerLabel(source);
     const bytes = envelopeBytes(envelope);
@@ -573,9 +650,9 @@ export class MeshManager {
     });
 
     if (envelope.type === 'PING' || envelope.type === 'GOING') {
-      this.cache.set(id, { envelope, expiresAt });
+      this.rememberCached(id, envelope, expiresAt);
       this.options.onEnvelope(envelope);
-      this.reportRelay(envelope, peer, this.broadcast(envelope, source), bytes);
+      this.reportRelay(envelope, id, expiresAt, peer, this.broadcast(envelope, source), bytes);
       return;
     }
 
@@ -583,7 +660,7 @@ export class MeshManager {
     if (payload.kind !== 'SIGNAL') return;
     if (isMeshSignal(payload.signal)) {
       if (payload.target !== this.identity.humanId) {
-        this.reportRelay(envelope, peer, this.broadcast(envelope, source), bytes);
+        this.reportRelay(envelope, id, expiresAt, peer, this.broadcast(envelope, source), bytes);
         return;
       }
       await this.handleMeshSignal(envelope, payload);
@@ -593,14 +670,15 @@ export class MeshManager {
       this.options.onEnvelope(envelope);
       return;
     }
-    this.reportRelay(envelope, peer, this.broadcast(envelope, source), bytes);
+    this.reportRelay(envelope, id, expiresAt, peer, this.broadcast(envelope, source), bytes);
   }
 
   private async handleMeshSignal(envelope: Envelope, payload: SignalPayload): Promise<void> {
     const author = envelope.author;
     if (!this.canSignalTo(author)) return;
     const data = payload.data as { sdp?: unknown; candidate?: unknown } | undefined;
-    if (payload.signal === 'mesh-offer' && isDescription(data?.sdp)) {
+    const offerSdp = parseSdp(data?.sdp, 'offer');
+    if (payload.signal === 'mesh-offer' && offerSdp) {
       const existing = this.peers.get(author);
       if (existing?.state === 'open') return;
       if (existing?.state === 'connecting' && existing.outbound) {
@@ -634,7 +712,7 @@ export class MeshManager {
         if (peer.state === 'connecting') this.failPeer(peer);
       }, CONNECT_TIMEOUT_MS);
       try {
-        await pc.setRemoteDescription(data.sdp as RTCSessionDescriptionInit);
+        await pc.setRemoteDescription(offerSdp);
         peer.remoteDescriptionSet = true;
         for (const candidate of peer.pendingIce) {
           await pc.addIceCandidate(candidate).catch(() => undefined);
@@ -657,9 +735,10 @@ export class MeshManager {
     const peer = this.peers.get(author);
     if (!peer || peer.attemptId !== payload.transferId) return;
 
-    if (payload.signal === 'mesh-answer' && isDescription(data?.sdp)) {
+    const answerSdp = parseSdp(data?.sdp, 'answer');
+    if (payload.signal === 'mesh-answer' && answerSdp) {
       try {
-        await peer.pc.setRemoteDescription(data.sdp as RTCSessionDescriptionInit);
+        await peer.pc.setRemoteDescription(answerSdp);
         peer.remoteDescriptionSet = true;
         for (const candidate of peer.pendingIce) {
           await peer.pc.addIceCandidate(candidate).catch(() => undefined);
@@ -671,10 +750,10 @@ export class MeshManager {
       return;
     }
 
-    if (payload.signal === 'mesh-ice' && isCandidate(data?.candidate)) {
-      const candidate = data.candidate as RTCIceCandidateInit;
+    const candidate = parseCandidate(data?.candidate);
+    if (payload.signal === 'mesh-ice' && candidate) {
       if (!peer.remoteDescriptionSet) {
-        peer.pendingIce.push(candidate);
+        if (peer.pendingIce.length < MAX_PENDING_ICE) peer.pendingIce.push(candidate);
       } else {
         await peer.pc.addIceCandidate(candidate).catch(() => undefined);
       }
@@ -714,9 +793,10 @@ export class MeshManager {
 
   private replayTo(peer: MeshPeer): void {
     const now = Date.now();
-    for (const { envelope, expiresAt } of this.cache.values()) {
+    for (const [id, { envelope, expiresAt }] of this.cache) {
       if (expiresAt <= now) continue;
       if (!this.sendTo(peer, envelope)) continue;
+      if (peer.humanId !== envelope.author) this.reportRelayCount(id, envelope, expiresAt);
       this.reportTraffic({
         direction: 'relaying',
         envelope,
@@ -778,6 +858,7 @@ export class MeshManager {
 
   private closePeer(peer: MeshPeer, releaseBudget: boolean, markFailure = true): void {
     if (peer.state !== 'closed') peer.state = 'closed';
+    if (peer.isSeed) this.reportSeedStats(null);
     if (peer.connectTimer) window.clearTimeout(peer.connectTimer);
     peer.connectTimer = 0;
     try {
@@ -874,11 +955,14 @@ export class MeshManager {
 
   private reportRelay(
     envelope: Envelope,
+    id: string,
+    expiresAt: number,
     peer: TrafficPeer,
     destinations: number,
     bytes = envelopeBytes(envelope),
   ): void {
     if (destinations <= 0 || envelope.author === this.identity.humanId) return;
+    this.reportRelayCount(id, envelope, expiresAt);
     this.reportTraffic({
       direction: 'relaying',
       envelope,
@@ -887,6 +971,23 @@ export class MeshManager {
       destinations,
       bytes,
     });
+  }
+
+  private reportRelayCount(id: string, envelope: Envelope, expiresAt: number): void {
+    if (envelope.author === this.identity.humanId) return;
+    try {
+      this.options.onRelay?.(id, expiresAt);
+    } catch {
+      // Counting never breaks transport.
+    }
+  }
+
+  private reportSeedStats(stats: SeedRelayStats | null): void {
+    try {
+      this.options.onSeedStats?.(stats);
+    } catch {
+      // Observability never breaks transport.
+    }
   }
 
   private setStatus(status: MeshStatus): void {
@@ -949,20 +1050,10 @@ function isMeshSignal(signal: SignalKind): boolean {
 
 function isMeshControl(
   value: unknown,
-): value is { type: string; peers?: unknown; nonce?: unknown } {
+): value is { type: string; peers?: unknown; nonce?: unknown; stats?: unknown } {
   if (!value || typeof value !== 'object') return false;
   const record = value as { type?: unknown };
   return typeof record.type === 'string' && record.type.startsWith('mesh-');
-}
-
-function isDescription(value: unknown): value is RTCSessionDescriptionInit {
-  if (!value || typeof value !== 'object') return false;
-  const record = value as { type?: unknown; sdp?: unknown };
-  return typeof record.sdp === 'string' && (record.type === 'offer' || record.type === 'answer');
-}
-
-function isCandidate(value: unknown): value is RTCIceCandidateInit {
-  return Boolean(value) && typeof value === 'object';
 }
 
 function shuffle<T>(values: T[]): void {

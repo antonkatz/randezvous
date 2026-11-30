@@ -6,7 +6,7 @@ import {
   createIdentity,
   signText,
 } from '../../src/rdz/crypto';
-import { randomRendezvousId } from '../../src/rdz/ids';
+import { randomRendezvousId, formatWords, idToWords, shortWords } from '../../src/rdz/ids';
 import { meshHelloBody } from '../../src/rdz/mesh-control';
 
 const SEED_PORT = process.env.E2E_PORT ?? '8799';
@@ -109,7 +109,7 @@ async function openVictim(
  */
 async function seedStoredEnvelope(page: Page, envelope: unknown): Promise<void> {
   await page.evaluate(async (value) => {
-    const request = indexedDB.open('rdz', 3);
+    const request = indexedDB.open('rdz');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -184,6 +184,40 @@ test('a far-future rendezvous is dropped instead of filling the seed cache', asy
   hostile.close();
 });
 
+test('envelopes with extra fields are dropped before caching or rendering', async ({
+  browser,
+  request,
+}) => {
+  const victim = await openVictim(browser);
+  const before = (await (await request.get('/health')).json()) as { cached: number };
+  const hostile = await connectHostilePeer();
+  const valid = await createIdentity();
+  const padded = await createIdentity();
+  hostile.send(await createEnvelope(valid, { kind: 'PING' }));
+  hostile.send(
+    await createEnvelope(padded, {
+      kind: 'PING',
+      padding: 'x'.repeat(1_000),
+    } as never),
+  );
+
+  const validWords = formatWords(shortWords(idToWords(valid.humanId)));
+  const paddedWords = formatWords(shortWords(idToWords(padded.humanId)));
+  await expect(victim.page.locator('[data-region="beings-panel"]')).toContainText(validWords, {
+    timeout: 20_000,
+  });
+  await expect(victim.page.locator('[data-region="beings-panel"]')).not.toContainText(paddedWords);
+
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const after = (await (await request.get('/health')).json()) as { cached: number };
+  // The valid PING may be cached; the padded one must never be.
+  expect(after.cached - before.cached).toBeLessThanOrEqual(1);
+  expect(victim.errors).toEqual([]);
+
+  hostile.close();
+  await victim.context.close();
+});
+
 test('a poisoned envelope already in local storage is purged instead of rendered', async ({ browser }) => {
   const victim = await openVictim(browser);
   const poisoned = await createEnvelope(await createIdentity(), {
@@ -207,7 +241,7 @@ test('a poisoned envelope already in local storage is purged instead of rendered
 
   // The invalid row is deleted during startup, not merely hidden at render time.
   const ids = await victim.page.evaluate(async () => {
-    const request = indexedDB.open('rdz', 3);
+    const request = indexedDB.open('rdz');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);

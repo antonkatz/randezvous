@@ -29,6 +29,13 @@ import { Chime } from './chime';
 import { ConnectionBudget } from './connection-budget';
 import { MeshManager, resolveBootstrapUrl, type MeshStatus } from './mesh';
 import { NICKNAME_MAX_LENGTH, normalizeNickname } from './nickname';
+import {
+  previousRelayDayKey,
+  RelayCounter,
+  relayDayKey,
+  type RelayDayCount,
+  type SeedRelayStats,
+} from './relay-stats';
 import { RtcManager } from './rtc';
 import {
   activeAnnouncements,
@@ -55,7 +62,9 @@ import {
   loadMaskState,
   loadPeerRegistry,
   loadPins,
+  loadRelayCounterState,
   loadVerifications,
+  pruneRelaySeen,
   removeMaskRecord,
   removePin,
   saveEnvelope,
@@ -63,6 +72,8 @@ import {
   savePeerRegistryEntries,
   savePeerRegistryEntry,
   savePin,
+  saveRelayCounterTotals,
+  saveRelaySeen,
   setActiveMask,
   setNickname,
   setVerification,
@@ -91,6 +102,10 @@ const MAX_DECODE_PIXELS = 4_000_000;
 // Browser-local so the first-load introduction survives reloads but returns
 // when site data is cleared with the masks.
 const MASK_INTRO_KEY = 'rdz.mask-intro.dismissed';
+const MAX_ANNOUNCEMENTS = 512;
+const MAX_SEEN_ENVELOPES = 4096;
+const MAX_BEINGS = 2048;
+const BEING_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 type AppView =
   | { kind: 'landing' }
@@ -172,6 +187,11 @@ export class RdzApp {
   private trafficOpen = false;
   private trafficFilter: TrafficFilter = 'all';
   private readonly expandedTraffic = new Set<number>();
+  private relayCounter = new RelayCounter();
+  private relaySaveChain: Promise<void> = Promise.resolve();
+  private relayPruneAt = 0;
+  private seedStats: SeedRelayStats | null = null;
+  private seedStatsTicker = 0;
   private modal: Modal = null;
   private incomingImages = new Map<string, IncomingImageOffer>();
   private incomingAudio = new Map<string, IncomingAudioRequest>();
@@ -205,6 +225,12 @@ export class RdzApp {
     this.identity = this.masks.find((mask) => mask.id === maskState.activeMaskId) ?? this.masks[0]!;
     this.verifications = await loadVerifications(this.identity.id);
     this.pins = await loadPins();
+    try {
+      this.relayCounter = new RelayCounter(await loadRelayCounterState());
+    } catch {
+      // The counters are observability only; transport must still start.
+      this.relayCounter = new RelayCounter();
+    }
     this.addSelfBeing();
     this.rtc = this.createRtc();
     this.mesh = this.createMesh();
@@ -212,15 +238,20 @@ export class RdzApp {
     const cached = await loadEnvelopes();
     const expired: string[] = [];
     for (const entry of cached) {
-      if (entry.envelope.type === 'GOING' && isValidGoing(entry.envelope)) {
-        this.goingEnvelopes.set(entry.id, entry.envelope);
-        this.mesh.remember(entry.envelope);
-        void this.processEnvelope(entry.envelope, false);
-      } else {
+      const envelope = await verifyEnvelope(entry.envelope);
+      if (
+        !envelope ||
+        envelope.type !== 'GOING' ||
+        !isValidGoing(envelope)
+      ) {
         expired.push(entry.id);
+        continue;
       }
+      this.mesh.remember(envelope);
+      void this.processEnvelope(envelope, false, envelope);
     }
     await deleteEnvelopes(expired);
+    this.trimAnnouncements();
 
     this.mesh.start();
     void this.considerKnownPeers();
@@ -315,7 +346,26 @@ export class RdzApp {
         this.traffic.record(report);
         this.scheduleRender();
       },
+      onRelay: (id, expiresAt) => {
+        if (!current()) return;
+        this.recordRelay(id, expiresAt);
+      },
+      onSeedStats: (stats) => {
+        if (!current()) return;
+        this.seedStats = stats;
+        this.scheduleRender();
+      },
     });
+  }
+
+  private recordRelay(id: string, expiresAt: number): void {
+    if (!this.relayCounter.record(id, Date.now(), expiresAt)) return;
+    const totals = this.relayCounter.exportTotals();
+    this.relaySaveChain = this.relaySaveChain
+      .then(() => saveRelayCounterTotals(totals.total, totals.days))
+      .catch(() => undefined);
+    void saveRelaySeen(id, expiresAt).catch(() => undefined);
+    this.scheduleRender();
   }
 
   private addSelfBeing(): void {
@@ -447,8 +497,12 @@ export class RdzApp {
     await this.processEnvelope(value, true);
   }
 
-  private async processEnvelope(value: unknown, persist: boolean): Promise<void> {
-    const envelope = await verifyEnvelope(value);
+  private async processEnvelope(
+    value: unknown,
+    persist: boolean,
+    known?: Envelope,
+  ): Promise<void> {
+    const envelope = known ?? (await verifyEnvelope(value));
     if (!envelope) return;
     if (!isNotFromFuture(envelope)) return;
     if (envelope.type === 'PING' && !isValidPing(envelope)) return;
@@ -460,7 +514,7 @@ export class RdzApp {
     if (expiresAt <= Date.now()) return;
     const prior = this.seen.get(id);
     if (prior && prior > Date.now()) return;
-    this.seen.set(id, expiresAt);
+    this.rememberSeen(id, expiresAt);
 
     const beingChanged = this.upsertBeing(envelope);
     if (envelope.author !== this.identity.humanId && !this.isLocalMask(envelope.author)) {
@@ -476,8 +530,7 @@ export class RdzApp {
     }
 
     if (envelope.type === 'GOING' && envelope.payload.kind === 'GOING') {
-      this.goingEnvelopes.set(id, envelope);
-      this.announcements.set(id, {
+      this.rememberGoing(id, envelope, {
         envelopeId: id,
         author: envelope.author,
         publicKey: envelope.publicKey,
@@ -514,7 +567,85 @@ export class RdzApp {
       verified,
     };
     this.beings.set(envelope.author, next);
+    if (this.beings.size > MAX_BEINGS) this.trimBeings();
     return !existing || existing.verified !== next.verified || !isOnline(existing);
+  }
+
+  private rememberSeen(id: string, expiresAt: number): void {
+    this.seen.set(id, expiresAt);
+    this.trimSeen();
+  }
+
+  private trimSeen(): void {
+    if (this.seen.size <= MAX_SEEN_ENVELOPES) return;
+    const excess = this.seen.size - MAX_SEEN_ENVELOPES;
+    let removed = 0;
+    for (const key of this.seen.keys()) {
+      if (removed >= excess) break;
+      this.seen.delete(key);
+      removed += 1;
+    }
+  }
+
+  private rememberGoing(
+    id: string,
+    envelope: Envelope,
+    announcement: GoingAnnouncement,
+  ): void {
+    if (this.announcements.has(id)) return;
+    this.goingEnvelopes.set(id, envelope);
+    this.announcements.set(id, announcement);
+    this.trimAnnouncements();
+  }
+
+  /**
+   * Keep the board bounded without discarding the user's own announcements
+   * first. The seen map intentionally retains evicted ids until they expire so
+   * a relay cannot immediately put the same announcement back.
+   */
+  private trimAnnouncements(): void {
+    if (this.announcements.size <= MAX_ANNOUNCEMENTS) return;
+    const victims = [...this.announcements.values()]
+      .sort((left, right) => {
+        const leftOwn = left.author === this.identity.humanId ? 1 : 0;
+        const rightOwn = right.author === this.identity.humanId ? 1 : 0;
+        if (leftOwn !== rightOwn) return leftOwn - rightOwn;
+        return left.scheduledAt - right.scheduledAt;
+      })
+      .slice(0, this.announcements.size - MAX_ANNOUNCEMENTS)
+      .map((entry) => entry.envelopeId);
+    for (const id of victims) {
+      this.announcements.delete(id);
+      this.goingEnvelopes.delete(id);
+    }
+    if (victims.length > 0) void deleteEnvelopes(victims);
+  }
+
+  private pruneBeings(): void {
+    const cutoff = this.now - BEING_RETENTION_MS;
+    for (const [id, being] of this.beings) {
+      if (id === this.identity.humanId || this.isLocalMask(id) || being.verified) continue;
+      if (being.lastSeen < cutoff) this.beings.delete(id);
+    }
+    this.trimBeings();
+  }
+
+  private trimBeings(): void {
+    if (this.beings.size <= MAX_BEINGS) return;
+    const candidates = [...this.beings.values()]
+      .filter(
+        (being) =>
+          being.id !== this.identity.humanId &&
+          !this.isLocalMask(being.id) &&
+          !being.verified,
+      )
+      .sort((left, right) => left.lastSeen - right.lastSeen);
+    let excess = this.beings.size - MAX_BEINGS;
+    for (const being of candidates) {
+      if (excess <= 0) break;
+      this.beings.delete(being.id);
+      excess -= 1;
+    }
   }
 
   private handleMeshStatus(status: MeshStatus): void {
@@ -647,6 +778,14 @@ export class RdzApp {
     if (removed.length) void deleteEnvelopes(removed);
     for (const [id, expiresAt] of this.seen) {
       if (expiresAt <= this.now) this.seen.delete(id);
+    }
+    this.trimAnnouncements();
+    this.trimSeen();
+    this.pruneBeings();
+    if (this.now - this.relayPruneAt >= 5 * 60_000) {
+      this.relayPruneAt = this.now;
+      this.relayCounter.prune(this.now);
+      void pruneRelaySeen(this.now).catch(() => undefined);
     }
     if (this.timeSensitiveState() !== this.lastRenderedClock) this.render();
   }
@@ -1162,8 +1301,8 @@ export class RdzApp {
     });
     if (envelope) {
       const envelopeKey = await envelopeId(envelope);
-      this.seen.set(envelopeKey, scheduledAt + ANNOUNCEMENT_GRACE_MS);
-      this.announcements.set(envelopeKey, {
+      this.rememberSeen(envelopeKey, scheduledAt + ANNOUNCEMENT_GRACE_MS);
+      this.rememberGoing(envelopeKey, envelope, {
         envelopeId: envelopeKey,
         author: envelope.author,
         publicKey: envelope.publicKey,
@@ -1247,6 +1386,7 @@ export class RdzApp {
     this.rtc?.stop();
     this.signalChain = Promise.resolve();
     this.budget.clear();
+    this.seedStats = null;
     this.incomingImages.clear();
     this.incomingAudio.clear();
     this.imageProgress.clear();
@@ -1434,6 +1574,7 @@ export class RdzApp {
       : this.activeChannelId
         ? `channel:${this.activeChannelId}`
         : 'landing';
+    this.syncTrafficStatsPolling();
     if (view !== this.renderedView) {
       this.renderedView = view;
       this.renderedRegions.clear();
@@ -1444,6 +1585,7 @@ export class RdzApp {
     this.patchRegion('live-media', this.renderGlobalMedia());
     this.patchRegion('request-toast', this.renderRequestToast());
     if (this.trafficOpen) {
+      this.patchRegion('traffic-relay', this.renderRelayBreakdown());
       this.patchRegion('traffic-summary', this.renderTrafficSummary());
       this.patchRegion('traffic-filters', this.renderTrafficFilters());
       this.patchRegion('traffic-list', this.renderTrafficList());
@@ -1470,6 +1612,20 @@ export class RdzApp {
     );
     this.lastRenderedClock = this.timeSensitiveState();
     this.syncImageViewer();
+  }
+
+  private syncTrafficStatsPolling(): void {
+    if (this.trafficOpen) {
+      this.mesh?.requestSeedStats();
+      if (!this.seedStatsTicker) {
+        this.seedStatsTicker = window.setInterval(() => {
+          this.mesh?.requestSeedStats();
+        }, 60_000);
+      }
+    } else if (this.seedStatsTicker) {
+      window.clearInterval(this.seedStatsTicker);
+      this.seedStatsTicker = 0;
+    }
   }
 
   private patchRegion(name: string, html: string): void {
@@ -1704,11 +1860,16 @@ export class RdzApp {
   private renderTrafficStreamLabel(): string {
     const counts = this.traffic.counts();
     return `
-      <span class="traffic-stream-title">network traffic</span>
-      <span class="traffic-stream-counts">
-        <span class="traffic-count is-coming">↓ ${counts.coming}</span>
-        <span class="traffic-count is-going">↑ ${counts.going}</span>
-        <span class="traffic-count is-relaying">⇄ ${counts.relaying}</span>
+      <span class="traffic-stream-label">
+        <span class="traffic-stream-title">network traffic</span>
+        <span class="traffic-stream-alltime"><span>all time</span> <strong>${formatRelayCount(this.relayCounter.size)}</strong></span>
+      </span>
+      <span class="traffic-stream-session">
+        <span class="traffic-stream-counts">
+          <span class="traffic-count is-coming">↓ ${counts.coming}</span>
+          <span class="traffic-count is-going">↑ ${counts.going}</span>
+          <span class="traffic-count is-relaying">⇄ ${counts.relaying}</span>
+        </span>
         <span class="traffic-stream-open">open ↗</span>
       </span>
     `;
@@ -1748,6 +1909,7 @@ export class RdzApp {
           </div>
           <button class="small ghost" data-action="clear-traffic" type="button">clear</button>
         </header>
+        <div class="traffic-relay" data-region="traffic-relay"></div>
         <div class="traffic-summary" data-region="traffic-summary"></div>
         <div class="traffic-filters" data-region="traffic-filters" role="group" aria-label="Filter traffic"></div>
         <div class="traffic-list" data-region="traffic-list"></div>
@@ -1765,6 +1927,99 @@ export class RdzApp {
         </div>
       `,
     ).join('');
+  }
+
+  private renderRelayBreakdown(): string {
+    const local = this.relayCounter.snapshot(this.now);
+    const today =
+      local.days.find((entry) => entry.day === relayDayKey(this.now))?.count ?? 0;
+    return `
+      <section class="relay-breakdown" aria-label="Relay counters">
+        <article class="relay-card">
+          <div class="relay-card-head">
+            <div class="relay-title">
+              <p class="eyebrow">relayed here</p>
+              <h2>this peer</h2>
+            </div>
+            <div class="relay-total">
+              <strong>${formatRelayCount(local.total)}</strong>
+              <span>all time</span>
+            </div>
+          </div>
+          <div class="relay-today">
+            <span>today</span>
+            <strong>${formatRelayCount(today)}</strong>
+          </div>
+          ${this.renderRelayDays(local.days)}
+          <p class="relay-note">Distinct signed messages this browser forwarded to another peer. A replay or a second recipient does not count again.</p>
+        </article>
+        ${this.renderSeedRelayCard()}
+      </section>
+    `;
+  }
+
+  private renderSeedRelayCard(): string {
+    const explanation =
+      'A seed peer is an always-on, headless relay that helps browsers find each other. It is not a being, never handles photographs or voice, and forgets its counts when it restarts.';
+    const stats = this.seedStats;
+    if (!stats) {
+      return `
+        <article class="relay-card is-seed is-unavailable">
+          <div class="relay-card-head">
+            <div class="relay-title">
+              <p class="eyebrow">seed stats</p>
+              <h2>seed peer</h2>
+            </div>
+            <span class="relay-unavailable">not connected</span>
+          </div>
+          <p class="relay-note">${escapeHtml(explanation)}</p>
+        </article>
+      `;
+    }
+    return `
+      <article class="relay-card is-seed">
+        <div class="relay-card-head">
+          <div class="relay-title">
+            <p class="eyebrow">seed stats</p>
+            <h2>seed peer</h2>
+          </div>
+          <div class="relay-total">
+            <strong>${formatRelayCount(stats.total)}</strong>
+            <span>all time</span>
+          </div>
+        </div>
+        <p class="relay-meta">observed ${escapeHtml(formatTrafficDate(stats.observedAt))} · counting since ${escapeHtml(formatTrafficDate(stats.startedAt))}</p>
+        <div class="relay-today">
+          <span>today</span>
+          <strong>${formatRelayCount(stats.today)}</strong>
+        </div>
+        ${this.renderRelayDays(stats.days)}
+        <p class="relay-note">${escapeHtml(explanation)}</p>
+      </article>
+    `;
+  }
+
+  private renderRelayDays(days: readonly RelayDayCount[]): string {
+    if (days.length === 0) {
+      return '<p class="relay-days-empty">No relays yet.</p>';
+    }
+    const largest = Math.max(...days.map((entry) => entry.count), 1);
+    return `
+      <ol class="relay-days" aria-label="Relayed messages by day">
+        ${days
+          .map(({ day, count }) => {
+            const share = Math.max(4, Math.round((count / largest) * 100));
+            return `
+              <li class="relay-day">
+                <span class="relay-day-name">${escapeHtml(formatRelayDay(day, this.now))}</span>
+                <span class="relay-day-bar" aria-hidden="true"><span style="--relay-share: ${share}%"></span></span>
+                <span class="relay-day-count">${formatRelayCount(count)}</span>
+              </li>
+            `;
+          })
+          .join('')}
+      </ol>
+    `;
   }
 
   private renderTrafficFilters(): string {
@@ -2685,7 +2940,7 @@ export class RdzApp {
     return `
       <div class="modal-backdrop">
         <div class="modal" role="dialog" aria-modal="true" aria-label="${escapeAttr(title)}">
-          <div class="modal-head"><h2>${title}</h2><button class="icon-button" data-action="close-modal" type="button" aria-label="close">×</button></div>
+          <div class="modal-head"><h2>${escapeHtml(title)}</h2><button class="icon-button" data-action="close-modal" type="button" aria-label="close">×</button></div>
           ${body}
         </div>
       </div>
@@ -2813,6 +3068,26 @@ function trafficIdFull(id: string): string {
   } catch {
     return id;
   }
+}
+
+function formatRelayCount(value: number): string {
+  return Math.max(0, Math.floor(value))
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+function formatRelayDay(day: string, now: number): string {
+  if (day === relayDayKey(now)) return 'today';
+  if (day === previousRelayDayKey(now)) return 'yesterday';
+  const [year, month, date] = day.split('-').map(Number) as [number, number, number];
+  const value = new Date(year, month - 1, date);
+  const sameYear = value.getFullYear() === new Date(now).getFullYear();
+  return new Intl.DateTimeFormat(
+    undefined,
+    sameYear
+      ? { month: 'short', day: 'numeric' }
+      : { month: 'short', day: 'numeric', year: 'numeric' },
+  ).format(value);
 }
 
 function formatTrafficTime(at: number): string {

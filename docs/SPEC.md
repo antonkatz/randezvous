@@ -357,6 +357,25 @@ As a receiver, I want a small count at the top of the page showing how many inco
 - Pending requests, the count, and the list are session-only interface state. They are never persisted, uploaded, or shared with another being.
 - A nickname shown in the toast or list remains local display metadata. It is never sent as part of the request or its response.
 
+### US-23 — I can see how much traffic this peer and the seed relay
+
+As anyone watching the network, I want a durable count of the distinct messages this browser has relayed, broken down by day, plus the seed peer's equivalent count, so that I can understand how much traffic the network is carrying without seeing message contents.
+
+**Acceptance criteria**
+
+- The landing page's network traffic feed shows this browser's all-time total of distinct relayed messages, right-aligned in the feed header. It is visible at zero.
+- The network traffic page's hero shows a relay breakdown for this browser and for the connected seed peer.
+- Each breakdown shows an all-time total, today's count, and a row for every retained day with at least one relayed message, newest first.
+- A message counts once per relaying peer when that peer first forwards it to at least one other peer. The same message relayed to many peers, replayed to a newly connected peer, or received again does not count again.
+- Only valid `PING`, `GOING`, and `SIGNAL` envelopes count. A peer's own envelopes, inbound messages it does not forward, invalid or expired messages, and bootstrap or mesh-control traffic never count.
+- Counts are aggregated by the relaying peer's local calendar day on which the message was first forwarded.
+- This browser's counters belong to the browser profile, persist across reloads and mask switches, and reset only when site data is cleared. They are never uploaded or shared with any being or the seed.
+- The seed has the same counting behaviour. Its counters live only in its process memory, cover the current process lifetime, and reset when the seed restarts; the interface labels the seed total accordingly.
+- The seed reports its counters to connected peers as display-only control metadata over the WebRTC data channel. It never sends them as `PING`, `GOING`, or `SIGNAL`, over WebSocket or HTTP, or inside bootstrap traffic.
+- Clearing the session traffic log does not reset any all-time or daily relay count.
+- The breakdown retains no message content, identity, peer, or payload data. Only aggregate counts and the opaque, expiring deduplication state needed to avoid counting the same message twice may be stored.
+- The seed section explains, in plain language, what a seed peer is: an always-on headless relay that helps browsers find each other, is not a being, never handles photographs or voice, and forgets its counts when it restarts. When no seed is connected, the section says so instead of showing zero or stale figures as current.
+
 ## Functional Requirements
 
 ### FR-0 — WebRTC-exclusive application messages and peer-assisted signalling
@@ -640,7 +659,7 @@ The specification does not promise that every peer can reach every other peer. N
 
 ### FR-21 — Network traffic observability
 
-- The app exposes a local, session-only network traffic view for debugging the WebRTC mesh.
+- The app exposes a local network traffic view for debugging the WebRTC mesh, composed of a session-only event log and the aggregate relay counters defined by FR-26.
 - The view records routing metadata only: sequence, direction (`coming`, `going`, `relaying`), envelope type, author, peer, byte size, created and observed times, `SIGNAL` kind, target, destination count, replay flag, rendezvous ID, and scheduled time where applicable.
 - The view MUST NOT display, store, or retain payload bodies or sensitive envelope fields. This includes image chunks, audio, SDP, ICE candidates, signatures, public keys, and any other envelope content.
 - Media privacy: photographs and voice are live-only and never recorded or uploaded. A payload viewer would turn the diagnostics page into a recorder.
@@ -649,7 +668,7 @@ The specification does not promise that every peer can reach every other peer. N
 - Untrusted content: rendering arbitrary payloads in the UI adds an XSS and accidental-leak surface. The view renders escaped metadata only.
 - Memory bounds: the log is capped at 250 events. SDP and media bodies are far larger than metadata and would break the bounded, session-only design.
 - Message-surface integrity: `SIGNAL` is connection mechanics and is never a user-visible message. `PING` and `GOING` remain the only user-visible application messages; the traffic view is diagnostics, not a second message reader.
-- The traffic view MUST remain local and in-memory. It clears on reload, never uploads, and never becomes a stored log.
+- The traffic event log MUST remain local and in-memory. It clears on reload, never uploads, and never becomes a stored log. Aggregate relay counters use the separate persistence rules in FR-26.
 - Invalid, duplicate, expired, or unauthorized traffic remains silently discarded per FR-20.
 
 ### FR-22 — Optional verified-only mesh signalling
@@ -705,6 +724,25 @@ The specification does not promise that every peer can reach every other peer. N
 - A nickname in a request toast or list is local display metadata and is never included in the request or its response.
 - A request toast does not steal focus, block interaction, or answer the request. It is announced to assistive technology and stays visible for at least four seconds. If the document is hidden on arrival, it appears when the document becomes visible.
 - A request toast is distinct from the bottom failure notice defined by VS-14. A failure or timeout of a request still produces the existing visible notice.
+
+### FR-26 — Distinct relay counters
+
+- Every peer, including the seed peer, maintains a relay counter: an all-time total and per-day totals of the distinct signed application envelopes it has relayed to at least one other peer.
+- The counted envelope types are exactly `PING`, `GOING`, and `SIGNAL`. Mesh-control, bootstrap, and media payload bytes never count.
+- Message identity for counting is the same canonical signed-bytes digest used by flood-once deduplication.
+- A message increments the counter only when the peer actually sends it to at least one other peer over a WebRTC data channel. A failed send, a broadcast to zero peers, and a send back to the source peer do not count.
+- The first successful relay counts the message once and assigns it to the relaying peer's local calendar day. Additional destinations, replays to new peers, duplicate receipts, and later relays do not increment the total or any day.
+- A peer never counts an envelope it authored.
+- Invalid, expired, unauthorized, non-canonical, duplicate, and otherwise rejected envelopes never count.
+- A browser's counters are browser-profile-local, shared across masks, and persist across reloads. Persistent counter state contains aggregate totals and, only while a counted message can still be validly relayed, an opaque expiring deduplication digest. It contains no message bodies, authors, peers, identifiers, public keys, signatures, or timestamps beyond the day bucket.
+- Clearing site data removes a browser's counters. Removing or switching a mask does not.
+- The seed's counters use the same counting rules but are in-memory only and cover the current process lifetime, per FR-2. They reset when the seed restarts.
+- The seed sends a counter snapshot to each authenticated data-channel client over WebRTC. A snapshot contains the seed's all-time total, its per-day totals, its process start time, and its observation time. It is display-only, unsigned control metadata, never an application envelope.
+- The seed sends a snapshot after authentication and otherwise no more often than once per minute. A client may request a fresh snapshot when it opens the traffic page; requests are limited to one per minute per client. Snapshots are never carried over WebSocket, HTTP, or bootstrap messages.
+- A client accepts a seed snapshot only from its connected seed peer, validates that totals are non-negative safe integers, that day keys are canonical calendar dates, and that the snapshot is bounded, and otherwise ignores it. Snapshot values never affect routing, identity, verification, or trust.
+- A browser's own counters are never shared with another being or with the seed.
+- Relay counters are independent of the FR-21 event log and its 250-event cap. Clearing the traffic log does not reset them.
+- Counter persistence is best effort: a storage failure must not break transport or produce error spam. The in-memory count continues for that session.
 
 ## Visual User Stories
 
@@ -828,6 +866,21 @@ As anyone moving between the landing page, a rendezvous channel, and the network
 - Switching directly between non-landing views does not stack extra history entries; one back step still returns to the landing page.
 - The in-app back controls and browser back produce the same result.
 - The network traffic page's back control sits in its own navigation row above the title and actions on desktop and mobile, matching the channel navigation row.
+
+### VS-25 — Relay counter breakdown
+
+As anyone looking at network traffic, I see a quiet count of relayed messages that distinguishes this browser from the seed.
+
+**Acceptance criteria**
+
+- On the landing page, the network traffic feed header shows the words **all time** and this browser's distinct relayed total at its far right. The total is visible at zero, remains right-aligned, and never overlaps or clips the feed title or session direction counts on narrow screens.
+- On the network traffic page, the hero contains a breakdown with two labelled sections: **this peer** and **seed peer**.
+- Each section shows its all-time total as the primary number, today's count, and a compact row or bar for each retained day with at least one relayed message, newest first. Numbers are always rendered as text; meaning never depends on colour alone.
+- The **this peer** total is the same value shown in the landing feed header.
+- The **seed peer** section states the seed's counters cover the current seed process, shows when the snapshot was observed, and explains in plain language that a seed peer is an always-on headless relay that helps browsers find each other, is not a being, never handles photographs or voice, and forgets its counts when it restarts.
+- When no seed is connected, the **seed peer** section reads as unavailable and does not show zero or an old snapshot as if it were current.
+- Counts update without a reload as new messages are relayed.
+- The breakdown sits above the traffic filters and event list, never displays message bodies or per-message metadata, and does not change the session log's direction counts, cap, filters, rows, or clear action.
 
 ---
 

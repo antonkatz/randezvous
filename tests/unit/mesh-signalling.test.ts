@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createIdentity } from '../../src/rdz/crypto';
+import { createEnvelope, createIdentity } from '../../src/rdz/crypto';
 import { randomRendezvousId } from '../../src/rdz/ids';
 import { MeshManager } from '../../src/rdz/mesh';
 import { ConnectionBudget } from '../../src/rdz/connection-budget';
@@ -70,6 +70,8 @@ describe('verified-only mesh signalling', () => {
     let verifiedOnly = false;
     const budget = new ConnectionBudget();
     const onPeers = vi.fn();
+    const onSeedStats = vi.fn();
+    const onRelay = vi.fn();
     const mesh = new MeshManager(mask, {
       budget,
       bootstrapUrl: '',
@@ -80,6 +82,8 @@ describe('verified-only mesh signalling', () => {
       onStatus: vi.fn(),
       onPeers,
       onTraffic: vi.fn(),
+      onRelay,
+      onSeedStats,
     });
     mesh.start();
     return {
@@ -88,6 +92,8 @@ describe('verified-only mesh signalling', () => {
       peerId,
       verified,
       onPeers,
+      onSeedStats,
+      onRelay,
       setVerifiedOnly(value: boolean) {
         verifiedOnly = value;
       },
@@ -156,6 +162,94 @@ describe('verified-only mesh signalling', () => {
     expect(onPeers).toHaveBeenCalledWith([
       { humanId: announced.humanId, publicKey: announced.publicKey },
     ]);
+
+    mesh.stop();
+  });
+
+  it('accepts mesh-stats only from the seed', async () => {
+    const { mesh, onSeedStats } = await setup();
+    const now = Date.now();
+    const day = new Date(now).toISOString().slice(0, 10);
+    const message = JSON.stringify({
+      type: 'mesh-stats',
+      stats: {
+        total: 2,
+        today: 1,
+        days: [{ day, count: 2 }],
+        startedAt: now - 1_000,
+        observedAt: now,
+      },
+    });
+    const handle = (
+      mesh as unknown as {
+        handlePeerMessage(
+          peer: { isSeed: boolean; humanId: string | null },
+          data: string,
+        ): Promise<void>;
+      }
+    ).handlePeerMessage.bind(mesh);
+
+    await handle({ isSeed: false, humanId: randomRendezvousId() }, message);
+    expect(onSeedStats).not.toHaveBeenCalled();
+
+    await handle({ isSeed: true, humanId: null }, message);
+    expect(onSeedStats).toHaveBeenCalledWith({
+      total: 2,
+      today: 1,
+      days: [{ day, count: 2 }],
+      startedAt: now - 1_000,
+      observedAt: now,
+    });
+
+    mesh.stop();
+  });
+
+  it('reports a distinct relay only after a successful peer send', async () => {
+    const { mesh, onRelay } = await setup();
+    const author = await createIdentity();
+    const envelope = await createEnvelope(author, { kind: 'PING' });
+    const send = vi.fn();
+    const peer = {
+      key: 'test-peer',
+      humanId: author.humanId,
+      isSeed: false,
+      outbound: true,
+      attemptId: 'attempt',
+      pc: {},
+      channel: { readyState: 'open', send },
+      state: 'open',
+      remoteDescriptionSet: true,
+      signalReady: true,
+      seedReady: false,
+      pendingIce: [],
+      localCandidates: [],
+      connectTimer: 0,
+      openedAt: Date.now(),
+    };
+    (
+      mesh as unknown as {
+        peers: Map<string, typeof peer>;
+        handleEnvelope(value: unknown, source: null): Promise<void>;
+      }
+    ).peers.set(peer.key, peer);
+
+    await (
+      mesh as unknown as {
+        handleEnvelope(value: unknown, source: null): Promise<void>;
+      }
+    ).handleEnvelope(envelope, null);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(onRelay).toHaveBeenCalledTimes(1);
+    expect(onRelay.mock.calls[0]?.[0]).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(onRelay.mock.calls[0]?.[1]).toBeGreaterThan(Date.now());
+
+    await (
+      mesh as unknown as {
+        handleEnvelope(value: unknown, source: null): Promise<void>;
+      }
+    ).handleEnvelope(envelope, null);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(onRelay).toHaveBeenCalledTimes(1);
 
     mesh.stop();
   });

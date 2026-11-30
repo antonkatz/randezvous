@@ -77,6 +77,7 @@ describe('identity and signed envelopes', () => {
         channelId: randomRendezvousId(),
         signal: 'image-offer',
         transferId: 'transfer-1',
+        data: { sizeMb: 0.1 },
         ...overrides,
       } as Parameters<typeof createEnvelope>[1]);
     expect(await verifyEnvelope(await build({}))).not.toBeNull();
@@ -85,7 +86,50 @@ describe('identity and signed envelopes', () => {
     expect(await verifyEnvelope(await build({ transferId: 'bad id!' }))).toBeNull();
     expect(await verifyEnvelope(await build({ transferId: '' }))).toBeNull();
     // Mesh mechanics signals legitimately carry no channel.
-    expect(await verifyEnvelope(await build({ channelId: '', signal: 'mesh-ice' }))).not.toBeNull();
+    expect(
+      await verifyEnvelope(
+        await build({
+          channelId: '',
+          signal: 'mesh-ice',
+          data: { candidate: { candidate: 'candidate:1 1 udp 1 127.0.0.1 1 typ host' } },
+        }),
+      ),
+    ).not.toBeNull();
+  });
+
+  it('rejects unknown fields and signal shapes', async () => {
+    const identity = await createIdentity();
+    const valid = await createEnvelope(identity, {
+      kind: 'SIGNAL',
+      target: identity.humanId,
+      channelId: randomRendezvousId(),
+      signal: 'image-offer',
+      transferId: 'transfer-1',
+      data: { sizeMb: 0.1 },
+    });
+    expect(await verifyEnvelope(valid)).not.toBeNull();
+    expect(await verifyEnvelope({ ...valid, extra: true })).toBeNull();
+    expect(
+      await verifyEnvelope({ ...valid, payload: { ...valid.payload, extra: true } }),
+    ).toBeNull();
+    expect(
+      await verifyEnvelope({
+        ...valid,
+        payload: { ...valid.payload, signal: 'unknown-signal' },
+      }),
+    ).toBeNull();
+    expect(
+      await verifyEnvelope({
+        ...valid,
+        payload: { ...valid.payload, data: { sizeMb: 0.1, extra: true } },
+      }),
+    ).toBeNull();
+    expect(
+      await verifyEnvelope({
+        ...valid,
+        payload: { ...valid.payload, data: { sizeMb: 0.1, direct: true } },
+      }),
+    ).toBeNull();
   });
 
   it('does not let an injected __proto__ key bypass the signature', async () => {

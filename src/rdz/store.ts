@@ -1,6 +1,7 @@
 import { createIdentity } from './crypto';
 import { randomTransferId } from './ids';
 import { NICKNAME_MAX_LENGTH, normalizeNickname } from './nickname';
+import type { RelayCounterState } from './relay-stats';
 import type {
   Envelope,
   MaskRecord,
@@ -13,7 +14,7 @@ import type {
 } from './types';
 
 const DB_NAME = 'rdz';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const LEGACY_IDENTITY_STORE = 'identity';
 const MASK_STORE = 'masks';
 const META_STORE = 'meta';
@@ -22,8 +23,16 @@ const MASK_VERIFICATION_STORE = 'maskVerification';
 const PIN_STORE = 'pins';
 const MESSAGE_STORE = 'messages';
 const PEER_STORE = 'peerRegistry';
+const RELAY_COUNTER_STORE = 'relayCounter';
+const RELAY_SEEN_STORE = 'relaySeen';
+const RELAY_COUNTER_ID = 'browser';
 const PEER_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PEER_RECORDS = 512;
+// GOING is the only persisted application message. A week-long horizon plus a
+// small, strict payload keeps each row tiny; this cap bounds the number of
+// throwaway identities that can fill the profile's storage.
+const MAX_STORED_ENVELOPES = 512;
+const MAX_STORED_ENVELOPE_BYTES = 32 * 1024;
 
 interface MetaRecord {
   key: string;
@@ -62,6 +71,12 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(PEER_STORE)) {
         db.createObjectStore(PEER_STORE, { keyPath: 'humanId' });
+      }
+      if (!db.objectStoreNames.contains(RELAY_COUNTER_STORE)) {
+        db.createObjectStore(RELAY_COUNTER_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(RELAY_SEEN_STORE)) {
+        db.createObjectStore(RELAY_SEEN_STORE, { keyPath: 'id' });
       }
     };
     request.onerror = () => reject(request.error ?? new Error('Could not open local storage.'));
@@ -340,16 +355,53 @@ interface StoredEnvelope {
 
 export async function loadEnvelopes(): Promise<StoredEnvelope[]> {
   const db = await openDb();
-  return (await request(
+  const records = (await request(
     db.transaction(MESSAGE_STORE, 'readonly').objectStore(MESSAGE_STORE).getAll(),
   )) as StoredEnvelope[];
+  if (records.length <= MAX_STORED_ENVELOPES) return records;
+  records.sort((left, right) => envelopeExpiry(left) - envelopeExpiry(right));
+  const keep = records.slice(0, MAX_STORED_ENVELOPES);
+  const keepIds = new Set(keep.map((record) => record.id));
+  const remove = records.filter((record) => !keepIds.has(record.id));
+  const tx = db.transaction(MESSAGE_STORE, 'readwrite');
+  const store = tx.objectStore(MESSAGE_STORE);
+  for (const record of remove) store.delete(record.id);
+  await transactionDone(tx);
+  return keep;
 }
 
 export async function saveEnvelope(id: string, envelope: Envelope): Promise<void> {
+  if (JSON.stringify(envelope).length > MAX_STORED_ENVELOPE_BYTES) return;
   const db = await openDb();
   const tx = db.transaction(MESSAGE_STORE, 'readwrite');
   tx.objectStore(MESSAGE_STORE).put({ id, envelope });
   await transactionDone(tx);
+  await pruneStoredEnvelopes(db);
+}
+
+async function pruneStoredEnvelopes(db: IDBDatabase): Promise<void> {
+  const count = await request(
+    db.transaction(MESSAGE_STORE, 'readonly').objectStore(MESSAGE_STORE).count(),
+  );
+  if (count <= MAX_STORED_ENVELOPES) return;
+  const records = (await request(
+    db.transaction(MESSAGE_STORE, 'readonly').objectStore(MESSAGE_STORE).getAll(),
+  )) as StoredEnvelope[];
+  records.sort((left, right) => envelopeExpiry(left) - envelopeExpiry(right));
+  const remove = records.slice(0, records.length - MAX_STORED_ENVELOPES);
+  if (remove.length === 0) return;
+  const tx = db.transaction(MESSAGE_STORE, 'readwrite');
+  const store = tx.objectStore(MESSAGE_STORE);
+  for (const record of remove) store.delete(record.id);
+  await transactionDone(tx);
+}
+
+function envelopeExpiry(record: StoredEnvelope): number {
+  const envelope = record.envelope;
+  if (envelope.type === 'GOING' && envelope.payload.kind === 'GOING') {
+    return envelope.payload.scheduledAt;
+  }
+  return envelope.createdAt;
 }
 
 export async function deleteEnvelopes(ids: readonly string[]): Promise<void> {
@@ -413,5 +465,91 @@ export async function savePeerRegistryEntry(record: PeerRecord): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(PEER_STORE, 'readwrite');
   tx.objectStore(PEER_STORE).put(record);
+  await transactionDone(tx);
+}
+
+interface StoredRelayCounter {
+  id: string;
+  total: number;
+  days: Record<string, number>;
+}
+
+interface StoredRelaySeen {
+  id: string;
+  expiresAt: number;
+}
+
+/**
+ * Relay totals are browser-wide observability, not identity state. Only counts
+ * and short-lived opaque digests are stored; no envelope content or peer data
+ * survives the relay itself.
+ */
+export async function loadRelayCounterState(now = Date.now()): Promise<RelayCounterState> {
+  const db = await openDb();
+  const counter = (await request(
+    db
+      .transaction(RELAY_COUNTER_STORE, 'readonly')
+      .objectStore(RELAY_COUNTER_STORE)
+      .get(RELAY_COUNTER_ID),
+  )) as StoredRelayCounter | undefined;
+  const seen = (await request(
+    db.transaction(RELAY_SEEN_STORE, 'readonly').objectStore(RELAY_SEEN_STORE).getAll(),
+  )) as StoredRelaySeen[];
+  const fresh = seen.filter(
+    (entry) =>
+      typeof entry.id === 'string' &&
+      Boolean(entry.id) &&
+      typeof entry.expiresAt === 'number' &&
+      entry.expiresAt > now,
+  );
+  const freshIds = new Set(fresh.map((entry) => entry.id));
+  const expired = seen.filter((entry) => !freshIds.has(entry.id));
+  if (expired.length > 0) {
+    const tx = db.transaction(RELAY_SEEN_STORE, 'readwrite');
+    const store = tx.objectStore(RELAY_SEEN_STORE);
+    for (const entry of expired) store.delete(entry.id);
+    await transactionDone(tx);
+  }
+  return {
+    total: typeof counter?.total === 'number' ? counter.total : 0,
+    days: counter?.days && typeof counter.days === 'object' ? counter.days : {},
+    seen: fresh.map((entry) => ({ id: entry.id, expiresAt: entry.expiresAt })),
+  };
+}
+
+export async function saveRelayCounterTotals(
+  total: number,
+  days: Record<string, number>,
+): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(RELAY_COUNTER_STORE, 'readwrite');
+  tx.objectStore(RELAY_COUNTER_STORE).put({
+    id: RELAY_COUNTER_ID,
+    total,
+    days,
+  } satisfies StoredRelayCounter);
+  await transactionDone(tx);
+}
+
+export async function saveRelaySeen(id: string, expiresAt: number): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(RELAY_SEEN_STORE, 'readwrite');
+  tx.objectStore(RELAY_SEEN_STORE).put({ id, expiresAt } satisfies StoredRelaySeen);
+  await transactionDone(tx);
+}
+
+/** Expired digests no longer prevent or belong to any relay. */
+export async function pruneRelaySeen(now = Date.now()): Promise<void> {
+  const db = await openDb();
+  const seen = (await request(
+    db.transaction(RELAY_SEEN_STORE, 'readonly').objectStore(RELAY_SEEN_STORE).getAll(),
+  )) as StoredRelaySeen[];
+  const expired = seen.filter(
+    (entry) => typeof entry.expiresAt !== 'number' || entry.expiresAt <= now,
+  );
+  if (expired.length === 0) return;
+  const tx = db.transaction(RELAY_SEEN_STORE, 'readwrite');
+  const store = tx.objectStore(RELAY_SEEN_STORE);
+  for (const entry of expired) store.delete(entry.id);
   await transactionDone(tx);
 }

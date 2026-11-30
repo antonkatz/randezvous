@@ -81,7 +81,7 @@ With `scheduledAt` far in the future (see M1), this is permanent until site data
 
 **Fix:** cap the scheduling horizon (e.g. `scheduledAt <= createdAt + 24h` — the UI's own `parseTime`/`nextOccurrence` never produces more than ~24h), plus an LRU/size cap on both caches and per-session rate limits on the seed.
 
-**Resolution:** `MAX_SCHEDULE_HORIZON_MS` is one week relative to the signed `createdAt`, enforced by `isValidGoing` on every browser and by `processEnvelopeData` on the seed. Cache-size caps and seed rate limits remain open under M5.
+**Resolution:** `MAX_SCHEDULE_HORIZON_MS` is one week relative to the signed `createdAt`, enforced by `isValidGoing` on every browser and by `processEnvelopeData` on the seed. Cache-size and rate caps are now implemented under M5.
 
 ### M2. Live voice call drops silently on connection failure — **FIXED in `fix/h1-m1-m2-m3`**
 
@@ -116,24 +116,40 @@ FR-20 explicitly: *"Losing a peer connection … MUST NOT remove a media panel w
 
 **Resolution:** `mesh-peers` is now accepted only when `peer.isSeed`. The unsigned list is capped at 512 entries, deduplicated, normalized to `{humanId, publicKey}`, and every entry must carry a canonical 88-bit ID bound to a valid raw P-256 key (`parsePeerAnnouncement` in `src/rdz/peer-announcements.ts`). The in-memory registry is bounded with live-peer-aware eviction; the app persists a whole announcement in one IndexedDB transaction, and the stored registry is capped at 512 newest records on load and after batch writes. Regressions cover non-seed rejection, malformed and mismatched entries, invalid curve points, deduplication, caps, and property normalization. `npm test` is 108/108 and typecheck is clean.
 
-### M5. Seed has no resource bounds
+### M5. Seed has no resource bounds — **FIXED**
 
 Unlimited WS sessions, one werift `RTCPeerConnection` per `bootstrap-offer` with no auth or rate limit (`server/index.ts:282-319`), no per-session envelope rate limit. Combined with M1 this makes the shared seed cheaply exhaustible. Some exposure is inherent to a permissionless design, but connection caps, per-IP limits, and offer rate limits are standard and missing.
 
+**Fix:** cap sessions and authenticated pending bytes, add authentication and message-rate deadlines, cap the cache by entries and bytes, rate-limit bootstrap offers and peer-list requests, and debounce peer broadcasts.
+
+**Resolution:** Sessions are capped at 512, with a 60-second authentication deadline. Each session has a token bucket (100 capacity, 30/s refill, size-weighted), pre-auth envelopes are capped at 16 frames/256 KiB, bootstrap offers at one per 500 ms, ICE at 100 candidates, and peer-list requests at one per second. The forward cache is capped at 1,024 entries/4 MiB with oldest-first eviction, peer broadcasts are debounced by 250 ms, and only authenticated sessions receive broadcasts. No per-IP limit is implemented; the global session cap and per-session buckets are the current boundary.
+
 ---
+
+### H3. Follow-up signals trusted the transfer ID alone — **FIXED**
+
+A malicious *verified* being who saw a relayed `SIGNAL` could answer, cancel, end, or mute another being's transfer: `handleWebRtcSignal` looked up by `transferId` only, and the decline/end/mute branches checked neither the author nor the channel. A forged `answer` could redirect an outgoing photo or voice transport; a forged `audio-end`/`image-decline` could kill it. Confirmed with a throwaway unit probe before the fix.
+
+**Resolution:** every follow-up now requires `envelope.author` to be the stored sender/target **and** `payload.channelId` to match the transfer. `audio-end`/`audio-decline` close only the named session instead of every audio session. Regressions in `tests/unit/rtc.test.ts` assert that a second verified identity cannot answer, decline, or end another being's transfer.
+
+### M6. Clients had no volume bound on GOINGs — **FIXED**
+
+M1 capped `scheduledAt` but not volume. Every valid `GOING` was kept in `announcements`/`goingEnvelopes`/`seen`, written to IndexedDB, and replayed on load. An anonymous peer could publish many distinct 200 KB GOINGs from throwaway identities, fill the profile's quota, and inflate rendering. `beings` was also never pruned. Strict payload validation now rejects padding fields, but an unbounded count of small envelopes was still enough to exhaust storage.
+
+**Resolution:** strict payload validation removes the 200 KB padding path. The board caps announcements at 512 (evicting non-own, soonest-expiring first), dedup IDs at 4,096, known beings at 2,048 (pruning unverified entries older than 24 hours), the mesh cache at 512 and its dedup map at 4,096, and IndexedDB at 512 stored GOINGs/32 KiB per row. Startup re-verifies and purges invalid rows.
 
 ## 🟡 Low severity / hardening
 
 | # | Issue | Location |
 |---|-------|----------|
-| L1 | `startImageOffer`/`startAudioOffer` have no re-entry guard — a replayed `image-accept`/`audio-accept` (new `createdAt`, same `transferId`, within 2-min TTL) from a malicious *verified* peer leaks the first PC and double-calls `getUserMedia` | `src/rdz/rtc.ts:561`, `src/rdz/rtc.ts:1028` |
-| L2 | Pending image offers / audio requests never expire proactively and are uncapped (expiry only checked on accept); `audio-request` with an existing `transferId` overwrites the map entry, leaking its timers | `src/rdz/rtc.ts:482`, `src/rdz/app.ts:453` |
-| L3 | Mesh `pendingIce` is unbounded (rtc's is capped at 100); short window, but a delaying answerer can grow it | `src/rdz/mesh.ts:626` |
-| L4 | `audio-mute` doesn't check `transferId` against the current session — any verified peer can spoof the muted indicator (display only) | `src/rdz/rtc.ts:553-558` |
-| L5 | Fatal-start error message interpolated unescaped into `innerHTML`; `modalShell` title unescaped (both currently fed constants/local errors — latent, but breaks the otherwise-consistent escaping discipline) | `src/main.ts:20`, `src/rdz/app.ts:1797` |
-| L6 | No CSP or security headers (`X-Content-Type-Options`, etc.) on served responses — cheap defense-in-depth for an `innerHTML`-rendered app | `server/index.ts:433` |
-| L7 | `?seed=<url>` points the client at an arbitrary seed with no warning — a phishing link gives an attacker full gossip visibility + injection position. Documented feature, but consider a visible indicator when the seed is non-default | `src/rdz/mesh.ts:858-871` |
-| L8 | Seed broadcasts gossip to sessions that haven't completed the challenge yet (dc open ≠ authenticated); also `byHuman.set` on re-auth leaves the stale session receiving broadcasts | `server/index.ts:119-124`, `server/index.ts:221` |
+| L1 | ~~`startImageOffer`/`startAudioOffer` re-entry guard~~ — **fixed**: `startImageOffer` returns when `transfer.pc` exists and `startAudioOffer` sets `negotiating` synchronously | `src/rdz/rtc.ts:677`, `src/rdz/rtc.ts:1307` |
+| L2 | ~~Pending offers/requests uncapped, no proactive expiry, duplicate transfer ID overwrite~~ — **fixed**: capped at 16 each, duplicate IDs rejected, and both expire after 120 s with a visible notice | `src/rdz/rtc.ts:514, 595` |
+| L3 | ~~Mesh `pendingIce` unbounded~~ — **fixed**: capped at 100 like RTC; bootstrap candidates also capped at 100 | `src/rdz/mesh.ts:722` |
+| L4 | ~~`audio-mute` spoofing~~ — **fixed**: requires the current transfer ID, counterparty, and channel | `src/rdz/rtc.ts:666` |
+| L5 | ~~Fatal-start error message and modal title unescaped~~ — **fixed**: the start error is escaped in `src/main.ts`; `modalShell` escapes its title | `src/main.ts:20`, `src/rdz/app.ts:2682` |
+| L6 | ~~No CSP or security headers~~ — **fixed**: CSP with `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, and `Permissions-Policy` | `server/index.ts` |
+| L7 | `?seed=<url>` points the client at an arbitrary seed with no warning — a phishing link gives an attacker full gossip visibility + injection position. Documented feature, but consider a visible indicator when the seed is non-default | `src/rdz/mesh.ts:914-925` |
+| L8 | ~~Seed broadcasts to unauthenticated sessions / stale duplicate sessions~~ — **fixed**: broadcasts require `welcomed`; a re-auth closes the old session | `server/index.ts:120-125, 220` |
 
 ---
 
@@ -153,7 +169,7 @@ Unlimited WS sessions, one werift `RTCPeerConnection` per `bootstrap-offer` with
 
 ## Bottom line
 
-The cryptographic and consent architecture is sound, but the system currently trusts *structurally* valid-looking input too much. **H1 and H2 were both trivially exploitable by anonymous outsiders and are now fixed** — each was a few lines of validation. M1–M4 are also fixed; M5 remains the next tier.
+The cryptographic and consent architecture is sound. The input boundary is now strict at every layer: H1–H3 and M1–M6 are fixed, including the seed resource caps, author-bound follow-ups, strict per-message schemas, client-side flood bounds, request expiry, and escaping/headers hardening. L7's unmarked custom-seed link remains the only low-severity open item. No provider dependency advisories are outstanding (`npm audit --omit=dev` is clean).
 
 ### Suggested fix order
 
@@ -163,4 +179,5 @@ The cryptographic and consent architecture is sound, but the system currently tr
 4. M3 — null-prototype canonicalization (or `__proto__` rejection).
 5. M2 — connection-drop notices for voice.
 6. M4/M5 — seed-only `mesh-peers`, validation, caps, rate limits.
-7. L-tier hardening + regression tests for each confirmed finding.
+7. H3/M6 — counterparty-bound follow-ups and client volume caps.
+8. Remaining L-tier: a visible indicator when a non-default custom seed is in use.

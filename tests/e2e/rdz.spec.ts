@@ -595,6 +595,76 @@ test('channel navigation is a separate, clear row aligned to the content edge', 
   await a.context.close();
 });
 
+test('relay counters show persisted all-time, today, and daily totals', async ({ browser }) => {
+  const a = await openPage(browser, '?seed=off');
+  await a.page.evaluate(async () => {
+    const request = indexedDB.open('rdz');
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const today = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const key = (value: Date): string =>
+      `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('relayCounter', 'readwrite');
+      tx.objectStore('relayCounter').put({
+        id: 'browser',
+        total: 42,
+        days: { [key(today)]: 7, [key(yesterday)]: 35 },
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  });
+  await a.page.reload();
+  await expect(a.page.locator('.live')).toHaveText('off');
+  await expect(a.page.locator('.traffic-stream-alltime strong')).toHaveText('42');
+
+  await a.page.locator('.traffic-stream').click();
+  const breakdown = a.page.locator('.relay-breakdown');
+  const peer = breakdown
+    .locator('.relay-card')
+    .filter({ has: a.page.getByRole('heading', { name: 'this peer' }) });
+  await expect(peer.locator('.relay-total strong')).toHaveText('42');
+  await expect(peer.locator('.relay-today strong')).toHaveText('7');
+  await expect(peer.locator('.relay-day-name')).toHaveCount(2);
+  await expect(peer.locator('.relay-day-name').nth(0)).toHaveText('today');
+  await expect(peer.locator('.relay-day-name').nth(1)).toHaveText('yesterday');
+  await expect(peer.locator('.relay-day-count').nth(0)).toHaveText('7');
+  await expect(peer.locator('.relay-day-count').nth(1)).toHaveText('35');
+
+  const seed = breakdown.locator('.relay-card.is-seed');
+  await expect(seed).toContainText('not connected');
+  await expect(seed).toContainText('headless relay');
+  await expect(seed.locator('.relay-total strong')).toHaveCount(0);
+
+  await a.page.getByRole('button', { name: 'clear' }).click();
+  await expect(peer.locator('.relay-total strong')).toHaveText('42');
+  await a.page.reload();
+  await expect(a.page.locator('.traffic-stream-alltime strong')).toHaveText('42');
+  expect(a.errors).toEqual([]);
+  await a.context.close();
+});
+
+test('the traffic page shows the connected seed peer counters', async ({ browser }) => {
+  const a = await openPage(browser);
+  await expectLive(a.page);
+  await a.page.locator('.traffic-stream').click();
+  const seed = a.page.locator('.relay-card.is-seed');
+  await expect(seed).toContainText('seed peer');
+  await expect(seed).toContainText('headless relay');
+  await expect(seed.locator('.relay-total strong')).toBeVisible({ timeout: 30_000 });
+  await expect(seed).toContainText('all time');
+  await expect(seed).toContainText('today');
+  await expect(seed).toContainText('observed');
+  expect(a.errors).toEqual([]);
+  await a.context.close();
+});
+
 test('browser back and forward follow channel and traffic navigation', async ({ browser }) => {
   const a = await openPage(browser, '?seed=off');
   await createChannel(a.page, futureTime());

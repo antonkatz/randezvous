@@ -350,6 +350,59 @@ describe('image connection mechanics', () => {
     rtc.stop();
   });
 
+  it('ignores answers and declines from a different verified being', async () => {
+    const { rtc, identity, peer, signals } = await imageManager();
+    const attacker = await createIdentity();
+    rtc.sendImage(
+      peer.humanId,
+      'channel',
+      new File([new Uint8Array([1, 2, 3])], 'one.png', { type: 'image/png' }),
+    );
+    const offer = signals.find((entry) => entry.signal === 'image-offer')!;
+    await rtc.handleSignal(
+      await signalEnvelope(peer, identity.humanId, 'image-accept', offer.transferId),
+    );
+    const pc = FakePeerConnection.instances[0]!;
+
+    await rtc.handleSignal(
+      await signalEnvelope(attacker, identity.humanId, 'answer', offer.transferId, {
+        sdp: { type: 'answer', sdp: 'attacker' },
+      }),
+    );
+    expect(pc.remoteDescription).toBeNull();
+
+    await rtc.handleSignal(
+      await signalEnvelope(attacker, identity.humanId, 'image-decline', offer.transferId, {
+        reason: 'spoofed',
+      }),
+    );
+    expect(rtc.isSendingImage).toBe(true);
+
+    await rtc.handleSignal(
+      await signalEnvelope(peer, identity.humanId, 'answer', offer.transferId, {
+        sdp: { type: 'answer', sdp: 'v=0' },
+      }),
+    );
+    expect(pc.remoteDescription?.sdp).toBe('v=0');
+    rtc.stop();
+  });
+
+  it('expires an unanswered image offer and tells the board', async () => {
+    const { rtc, identity, peer, failed } = await imageManager();
+    await rtc.handleSignal(
+      await signalEnvelope(peer, identity.humanId, 'image-offer', 'unanswered-offer', {
+        sizeMb: 0.1,
+      }),
+    );
+    expect(rtc.busyPeers().has(peer.humanId)).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(120_001);
+
+    expect(failed).toEqual(['The image offer expired.']);
+    expect(rtc.busyPeers().has(peer.humanId)).toBe(false);
+    rtc.stop();
+  });
+
   it('fails an accepted image that never connects and tells the sender', async () => {
     const { rtc, identity, peer, signals, failed, progress } = await imageManager();
     const transferId = 'never-connects';
@@ -905,6 +958,44 @@ describe('audio permission timing', () => {
 
     expect(notices).toEqual(['The voice request was declined.']);
     expect(states.at(-1)).toBeNull();
+    expect(rtc.busyPeers().has(peer.humanId)).toBe(false);
+  });
+
+  it('ignores end and decline signals from a different verified being', async () => {
+    const { rtc, identity, peer, signals, states, notices } = await audioManager();
+    const attacker = await createIdentity();
+    await rtc.requestAudio(peer.humanId, 'channel');
+    const request = signals.find((entry) => entry.signal === 'audio-request');
+    const transferId = request!.transferId;
+
+    await rtc.handleSignal(
+      await signalEnvelope(attacker, identity.humanId, 'audio-end', transferId),
+    );
+    await rtc.handleSignal(
+      await signalEnvelope(attacker, identity.humanId, 'audio-decline', transferId),
+    );
+
+    expect(notices).toEqual([]);
+    expect(states.at(-1)?.phase).toBe('requesting');
+    expect(rtc.busyPeers().has(peer.humanId)).toBe(true);
+
+    await rtc.handleSignal(
+      await signalEnvelope(peer, identity.humanId, 'audio-end', transferId),
+    );
+    expect(notices).toEqual(['The voice request ended.']);
+    expect(states.at(-1)).toBeNull();
+  });
+
+  it('expires an unanswered voice request and tells the board', async () => {
+    const { rtc, identity, peer, notices } = await audioManager();
+    await rtc.handleSignal(
+      await signalEnvelope(peer, identity.humanId, 'audio-request', 'unanswered-voice'),
+    );
+    expect(rtc.busyPeers().has(peer.humanId)).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(120_001);
+
+    expect(notices).toEqual(['The voice request expired.']);
     expect(rtc.busyPeers().has(peer.humanId)).toBe(false);
   });
 

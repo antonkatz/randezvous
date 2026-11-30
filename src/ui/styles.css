@@ -553,7 +553,7 @@ h2 {
 .traffic-stream-label {
   display: flex;
   align-items: baseline;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 10px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--line);
@@ -564,6 +564,32 @@ h2 {
 
 .traffic-stream-title {
   color: var(--ink-soft);
+}
+
+.traffic-stream-alltime {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.traffic-stream-alltime strong {
+  color: var(--ink-soft);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.traffic-stream-session {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 4px;
 }
 
 .traffic-stream-counts {
@@ -1116,6 +1142,165 @@ h2 {
   max-width: 64ch;
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+.relay-breakdown {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.relay-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 20px;
+  background: var(--paper-bright);
+}
+
+.relay-card.is-seed {
+  background: rgba(21, 19, 16, 0.025);
+}
+
+.relay-card.is-unavailable {
+  border-style: dashed;
+}
+
+.relay-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.relay-title {
+  display: grid;
+  gap: 2px;
+}
+
+.relay-title h2 {
+  font-family: var(--serif);
+  font-size: 1.2rem;
+  font-weight: 400;
+  line-height: 1.1;
+}
+
+.relay-total {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+}
+
+.relay-total strong {
+  font-family: var(--serif);
+  font-size: 2.4rem;
+  font-weight: 400;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.relay-total span,
+.relay-unavailable {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.relay-meta {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.relay-today {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.relay-today span {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.relay-today strong {
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.relay-days {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.relay-day {
+  display: grid;
+  grid-template-columns: 5.8rem minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.relay-day-name {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  white-space: nowrap;
+}
+
+.relay-day-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(21, 19, 16, 0.08);
+  overflow: hidden;
+}
+
+.relay-day-bar > span {
+  display: block;
+  width: var(--relay-share, 0%);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.relay-card.is-seed .relay-day-bar > span {
+  background: var(--ink-soft);
+}
+
+.relay-day-count {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.relay-days-empty {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+}
+
+.relay-note {
+  max-width: 52ch;
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.55;
 }
 
 .traffic-summary {
@@ -2258,6 +2443,10 @@ body:has(.image-viewer-backdrop.desktop) {
   }
 
   .traffic-stream-label {
+    justify-content: space-between;
+  }
+
+  .traffic-stream-session {
     justify-content: flex-start;
   }
 
@@ -2268,6 +2457,15 @@ body:has(.image-viewer-backdrop.desktop) {
   .traffic-page-head {
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+
+  .relay-breakdown {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .relay-card {
+    padding: 14px;
   }
 
   .traffic-summary {

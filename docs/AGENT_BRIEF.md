@@ -16,6 +16,7 @@ This file is the compact handoff from the specification conversation. It is cont
 - Multiple masks are implemented with one active identity, per-mask verification, and a mask switcher.
 - `README.md` describes the current app.
 - Local being nicknames and direct verified-being photo and voice requests are implemented. The top request toast and pending-request count and list are implemented for both direct and channel requests.
+- Network traffic includes durable count-only relay totals for this browser and in-memory totals for the connected seed, broken down by local day. Neither surface stores message content or peer metadata.
 - Remaining deviations: no TURN, no universal reachability, seedless first contact is out of scope, and the peer registry only helps when a signalling path exists.
 
 ## Mission

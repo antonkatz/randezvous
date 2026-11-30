@@ -17,7 +17,16 @@ if (!window.isSecureContext || !globalThis.crypto?.subtle) {
   void app.start().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : 'Could not start RDZ.';
     if (root) {
-      root.innerHTML = `<main class="fatal"><h1>RDZ could not start</h1><p>${message}</p></main>`;
+      root.innerHTML = `<main class="fatal"><h1>RDZ could not start</h1><p>${escapeHtml(message)}</p></main>`;
     }
   });
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
