@@ -187,7 +187,31 @@ test('the landing traffic stream opens the full network page', async ({ browser 
   await expect(entry.locator('.traffic-detail')).toContainText('author');
   await expect(entry.locator('.traffic-detail')).toContainText('created');
 
-  await a.page.getByRole('button', { name: /back/i }).click();
+  const nav = a.page.getByRole('navigation', { name: 'Traffic navigation' });
+  const back = nav.getByRole('button', { name: /back/i });
+  await expect(nav).toBeVisible();
+  await expect(back).toBeVisible();
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+    await a.page.setViewportSize(viewport);
+    const layout = await a.page.evaluate(() => {
+      const page = document.querySelector('.traffic-page')!.getBoundingClientRect();
+      const nav = document.querySelector('.traffic-nav')!.getBoundingClientRect();
+      const head = document.querySelector('.traffic-page-head')!.getBoundingClientRect();
+      const back = document.querySelector('.traffic-nav .back')!.getBoundingClientRect();
+      return {
+        contentLeft: page.left,
+        backLeft: back.left,
+        navBottom: nav.bottom,
+        headTop: head.top,
+        backHeight: back.height,
+      };
+    });
+    expect(layout.navBottom).toBeLessThanOrEqual(layout.headTop);
+    expect(Math.abs(layout.backLeft - layout.contentLeft)).toBeLessThanOrEqual(1);
+    expect(layout.backHeight).toBeGreaterThanOrEqual(viewport.width <= 820 ? 44 : 36);
+  }
+
+  await back.click();
   await expect(stream).toBeVisible();
 
   await a.context.close();
@@ -568,6 +592,43 @@ test('channel navigation is a separate, clear row aligned to the content edge', 
   await back.click();
   await expect(a.page.locator('.landing')).toBeVisible();
 
+  await a.context.close();
+});
+
+test('browser back and forward follow channel and traffic navigation', async ({ browser }) => {
+  const a = await openPage(browser, '?seed=off');
+  await createChannel(a.page, futureTime());
+
+  await a.page.goBack();
+  await expect(a.page.locator('.landing')).toBeVisible();
+  await expect(a.page.locator('.channel')).toHaveCount(0);
+
+  await a.page.goForward();
+  await expect(a.page.locator('.channel-title')).toBeVisible();
+
+  await a.page.getByRole('button', { name: 'back to landing' }).click();
+  await expect(a.page.locator('.landing')).toBeVisible();
+
+  await a.page.goForward();
+  await expect(a.page.locator('.channel-title')).toBeVisible();
+
+  await a.page.getByRole('navigation', { name: 'Rendezvous navigation' }).getByRole('button', { name: 'back to landing' }).click();
+  await expect(a.page.locator('.landing')).toBeVisible();
+
+  await a.page.locator('.traffic-stream').click();
+  await expect(a.page.locator('.traffic-page')).toBeVisible();
+
+  await a.page.goBack();
+  await expect(a.page.locator('.landing')).toBeVisible();
+
+  await a.page.goForward();
+  await expect(a.page.locator('.traffic-page')).toBeVisible();
+
+  await a.page.getByRole('navigation', { name: 'Traffic navigation' }).getByRole('button', { name: /back/i }).click();
+  await expect(a.page.locator('.landing')).toBeVisible();
+  await expect(a.page.locator('.traffic-page')).toHaveCount(0);
+
+  expect(a.errors).toEqual([]);
   await a.context.close();
 });
 

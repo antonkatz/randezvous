@@ -817,6 +817,18 @@ A small count sits at the top of the page, beside the live status and identity c
 
 A received photograph opens in the received-photo viewer under the heading **photo preview**, with the image heavily blurred and the numeric size shown beneath it. The only actions in this state are **remove blur** and **dismiss**; no save action is offered. **Remove blur** reveals the full-detail image, changes the heading to **image**, and reveals **save to device** alongside **dismiss**. The blur is a visual veil, not an access-control boundary. Dismissing in either state removes the in-app copy.
 
+### VS-24 — Browser navigation
+
+As anyone moving between the landing page, a rendezvous channel, and the network traffic page, I want browser back and forward to follow the same navigation, so the browser controls behave like the in-app back control.
+
+**Acceptance criteria**
+
+- The landing page is the history base; opening a channel or the network traffic page adds one browser history entry.
+- Browser back from a channel or the traffic page returns to the landing page instead of leaving RDZ, and browser forward restores the view that was left.
+- Switching directly between non-landing views does not stack extra history entries; one back step still returns to the landing page.
+- The in-app back controls and browser back produce the same result.
+- The network traffic page's back control sits in its own navigation row above the title and actions on desktop and mobile, matching the channel navigation row.
+
 ---
 
 # Open Questions

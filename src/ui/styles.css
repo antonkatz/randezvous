@@ -1088,9 +1088,15 @@ h2 {
   padding: 26px 0 60px;
 }
 
+.traffic-nav {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+
 .traffic-page-head {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 20px;
   align-items: start;
   padding-bottom: 20px;
@@ -2293,8 +2299,12 @@ body:has(.image-viewer-backdrop.desktop) {
     display: none;
   }
 
-  .channel-nav {
+  .channel-nav,
+  .traffic-nav {
     min-height: 44px;
+  }
+
+  .channel-nav {
     margin-bottom: 8px;
   }
 

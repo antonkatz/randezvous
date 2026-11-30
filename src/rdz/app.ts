@@ -90,6 +90,11 @@ const MAX_DECODE_PIXELS = 4_000_000;
 // when site data is cleared with the masks.
 const MASK_INTRO_KEY = 'rdz.mask-intro.dismissed';
 
+type AppView =
+  | { kind: 'landing' }
+  | { kind: 'traffic' }
+  | { kind: 'channel'; channelId: string };
+
 type Modal =
   | { type: 'set-time'; channelId: string | null }
   | { type: 'pin'; channelId: string }
@@ -233,6 +238,7 @@ export class RdzApp {
     });
     this.imageViewerMedia.addEventListener('change', () => this.syncImageViewer());
     window.addEventListener('resize', () => this.syncImageViewer());
+    this.initializeHistory();
     this.bind();
     this.render();
     this.sendPing();
@@ -373,6 +379,63 @@ export class RdzApp {
         // The value is read on submit; no re-render needed.
       }
     });
+  }
+
+  private initializeHistory(): void {
+    // The current entry is always the landing view, so the first browser back
+    // from a channel or the traffic page cannot leave RDZ.
+    window.history.replaceState(historyState({ kind: 'landing' }), '');
+    window.addEventListener('popstate', (event) => {
+      this.applyHistoryView(viewFromHistory(event.state) ?? { kind: 'landing' });
+    });
+  }
+
+  private syncHistory(): void {
+    const view = this.currentView();
+    const current = viewFromHistory(window.history.state);
+    if (current && sameView(current, view)) return;
+    const state = historyState(view);
+    if (!current || current.kind === 'landing') {
+      window.history.pushState(state, '');
+    } else {
+      // Landing, channels, and traffic form one level. Replacing keeps the
+      // in-app back action and browser back aligned on returning to landing.
+      window.history.replaceState(state, '');
+    }
+  }
+
+  private backToLanding(): void {
+    const current = viewFromHistory(window.history.state);
+    if (current && current.kind !== 'landing') {
+      window.history.back();
+      return;
+    }
+    this.activeChannelId = null;
+    this.trafficOpen = false;
+    this.closeImageViewer();
+    this.render();
+  }
+
+  private applyHistoryView(view: AppView): void {
+    this.trafficOpen = view.kind === 'traffic';
+    this.activeChannelId = view.kind === 'channel' ? view.channelId : null;
+    this.modal = null;
+    this.channelInfo = null;
+    this.closeImageViewer();
+    this.render();
+    const target =
+      view.kind === 'channel'
+        ? '.channel .back'
+        : view.kind === 'traffic'
+          ? '.traffic-page .back'
+          : '.traffic-stream';
+    document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+  }
+
+  private currentView(): AppView {
+    if (this.trafficOpen) return { kind: 'traffic' };
+    if (this.activeChannelId) return { kind: 'channel', channelId: this.activeChannelId };
+    return { kind: 'landing' };
   }
 
   private async handleMeshEnvelope(value: unknown): Promise<void> {
@@ -735,17 +798,14 @@ export class RdzApp {
     if (action === 'open-traffic') {
       this.trafficOpen = true;
       this.modal = null;
+      this.syncHistory();
       this.render();
       window.scrollTo(0, 0);
       document.querySelector<HTMLElement>('.traffic-page .back')?.focus();
       return;
     }
     if (action === 'close-traffic') {
-      this.trafficOpen = false;
-      this.render();
-      window.scrollTo(0, 0);
-      const target = this.activeChannelId ? '.channel .back' : '.traffic-stream';
-      document.querySelector<HTMLElement>(target)?.focus();
+      this.backToLanding();
       return;
     }
     if (action === 'traffic-filter') {
@@ -774,13 +834,12 @@ export class RdzApp {
       this.activeChannelId = id;
       this.trafficOpen = false;
       this.modal = null;
+      this.syncHistory();
       this.render();
       return;
     }
     if (action === 'back') {
-      this.activeChannelId = null;
-      this.closeImageViewer();
-      this.render();
+      this.backToLanding();
       return;
     }
     if (action === 'landing-tab') {
@@ -1111,6 +1170,7 @@ export class RdzApp {
     }
     this.activeChannelId = id;
     this.modal = null;
+    this.syncHistory();
     this.render();
   }
 
@@ -1672,8 +1732,10 @@ export class RdzApp {
   private renderTrafficShell(): string {
     return `
       <main class="traffic-page">
-        <header class="traffic-page-head">
+        <nav class="traffic-nav" aria-label="Traffic navigation">
           <button class="back" data-action="close-traffic" type="button">← back</button>
+        </nav>
+        <header class="traffic-page-head">
           <div class="traffic-page-copy">
             <p class="eyebrow">local observability</p>
             <h1>Network traffic</h1>
@@ -2624,6 +2686,31 @@ export class RdzApp {
       </div>
     `;
   }
+}
+
+function historyState(view: AppView): { rdz: string; channelId?: string } {
+  return view.kind === 'channel'
+    ? { rdz: 'channel', channelId: view.channelId }
+    : { rdz: view.kind };
+}
+
+function viewFromHistory(value: unknown): AppView | null {
+  if (!value || typeof value !== 'object') return null;
+  const state = value as { rdz?: unknown; channelId?: unknown };
+  if (state.rdz === 'landing') return { kind: 'landing' };
+  if (state.rdz === 'traffic') return { kind: 'traffic' };
+  if (state.rdz === 'channel' && typeof state.channelId === 'string' && state.channelId) {
+    return { kind: 'channel', channelId: state.channelId };
+  }
+  return null;
+}
+
+function sameView(left: AppView, right: AppView): boolean {
+  if (left.kind !== right.kind) return false;
+  if (left.kind === 'channel' && right.kind === 'channel') {
+    return left.channelId === right.channelId;
+  }
+  return true;
 }
 
 const TRAFFIC_DIRECTIONS = [
