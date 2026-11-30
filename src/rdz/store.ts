@@ -23,6 +23,7 @@ const PIN_STORE = 'pins';
 const MESSAGE_STORE = 'messages';
 const PEER_STORE = 'peerRegistry';
 const PEER_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_PEER_RECORDS = 512;
 
 interface MetaRecord {
   key: string;
@@ -365,15 +366,47 @@ export async function loadPeerRegistry(now = Date.now()): Promise<PeerRecord[]> 
   const records = (await request(
     db.transaction(PEER_STORE, 'readonly').objectStore(PEER_STORE).getAll(),
   )) as PeerRecord[];
-  const fresh = records.filter((record) => now - record.lastSeen < PEER_TTL_MS);
-  const stale = records.filter((record) => now - record.lastSeen >= PEER_TTL_MS);
-  if (stale.length > 0) {
+  const fresh = records
+    .filter((record) => now - record.lastSeen < PEER_TTL_MS)
+    .sort((left, right) => right.lastSeen - left.lastSeen)
+    .slice(0, MAX_PEER_RECORDS);
+  const keep = new Set(fresh.map((record) => record.humanId));
+  const remove = records.filter((record) => !keep.has(record.humanId));
+  if (remove.length > 0) {
     const tx = db.transaction(PEER_STORE, 'readwrite');
     const store = tx.objectStore(PEER_STORE);
-    for (const record of stale) store.delete(record.humanId);
+    for (const record of remove) store.delete(record.humanId);
     await transactionDone(tx);
   }
   return fresh;
+}
+
+/** One transaction for a whole seed announcement, then trim the oldest. */
+export async function savePeerRegistryEntries(records: readonly PeerRecord[]): Promise<void> {
+  if (records.length === 0) return;
+  const db = await openDb();
+  const tx = db.transaction(PEER_STORE, 'readwrite');
+  const store = tx.objectStore(PEER_STORE);
+  for (const record of records) store.put(record);
+  await transactionDone(tx);
+  await prunePeerRegistry(db);
+}
+
+async function prunePeerRegistry(db: IDBDatabase): Promise<void> {
+  const records = (await request(
+    db.transaction(PEER_STORE, 'readonly').objectStore(PEER_STORE).getAll(),
+  )) as PeerRecord[];
+  if (records.length <= MAX_PEER_RECORDS) return;
+  records.sort((left, right) => right.lastSeen - left.lastSeen);
+  const keep = new Set(
+    records.slice(0, MAX_PEER_RECORDS).map((record) => record.humanId),
+  );
+  const tx = db.transaction(PEER_STORE, 'readwrite');
+  const store = tx.objectStore(PEER_STORE);
+  for (const record of records) {
+    if (!keep.has(record.humanId)) store.delete(record.humanId);
+  }
+  await transactionDone(tx);
 }
 
 export async function savePeerRegistryEntry(record: PeerRecord): Promise<void> {

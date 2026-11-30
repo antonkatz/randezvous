@@ -60,6 +60,7 @@ import {
   removePin,
   saveEnvelope,
   saveMask,
+  savePeerRegistryEntries,
   savePeerRegistryEntry,
   savePin,
   setActiveMask,
@@ -76,6 +77,7 @@ import type {
   IncomingAudioRequest,
   IncomingImageOffer,
   MaskRecord,
+  PeerRecord,
   PinRecord,
   SignalKind,
   VerificationRecord,
@@ -299,11 +301,14 @@ export class RdzApp {
       },
       onPeers: (peers) => {
         if (!current()) return;
+        const records: PeerRecord[] = [];
+        const now = Date.now();
         for (const peer of peers) {
           if (this.isLocalMask(peer.humanId)) continue;
           this.mesh?.considerPeer(peer.humanId, peer.publicKey);
-          void savePeerRegistryEntry({ ...peer, lastSeen: Date.now() });
+          records.push({ humanId: peer.humanId, publicKey: peer.publicKey, lastSeen: now });
         }
+        if (records.length > 0) void savePeerRegistryEntries(records);
       },
       onTraffic: (report) => {
         if (!current()) return;

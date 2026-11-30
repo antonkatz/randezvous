@@ -108,11 +108,13 @@ FR-20 explicitly: *"Losing a peer connection … MUST NOT remove a media panel w
 
 **Fix:** build `sorted` with `Object.create(null)`, or reject any object containing `__proto__` keys during verification.
 
-### M4. `mesh-peers` accepted from any peer, uncapped, with per-entry IDB writes
+### M4. `mesh-peers` accepted from any peer, uncapped, with per-entry IDB writes — **FIXED**
 
 `src/rdz/mesh.ts:454-459` handles `mesh-peers` without checking `peer.isSeed`; `isPeerInfo` only checks string types (no humanId↔publicKey binding); no cap on array length. The app then calls `considerPeer` + `savePeerRegistryEntry` **per entry** (`src/rdz/app.ts:231-238`). Any connected peer can pollute the registry, direct unsolicited connection attempts at arbitrary humans, and amplify one 200KB message into thousands of IndexedDB writes.
 
 **Fix:** accept `mesh-peers` only from the seed (the only legitimate source in this design), validate the ID↔key binding, cap list length, batch the IDB writes.
+
+**Resolution:** `mesh-peers` is now accepted only when `peer.isSeed`. The unsigned list is capped at 512 entries, deduplicated, normalized to `{humanId, publicKey}`, and every entry must carry a canonical 88-bit ID bound to a valid raw P-256 key (`parsePeerAnnouncement` in `src/rdz/peer-announcements.ts`). The in-memory registry is bounded with live-peer-aware eviction; the app persists a whole announcement in one IndexedDB transaction, and the stored registry is capped at 512 newest records on load and after batch writes. Regressions cover non-seed rejection, malformed and mismatched entries, invalid curve points, deduplication, caps, and property normalization. `npm test` is 108/108 and typecheck is clean.
 
 ### M5. Seed has no resource bounds
 
@@ -145,13 +147,13 @@ Unlimited WS sessions, one werift `RTCPeerConnection` per `bootstrap-offer` with
 
 - **Orphaned servers:** `webServer.command: npm start` leaves the node child alive after Playwright teardown (three orphans had to be killed between runs; one run failed with `EADDRINUSE`). Use `node dist-server/index.js` directly in `playwright.config.ts:27`.
 - **Browser sensitivity:** with system Chromium 156 (`PLAYWRIGHT_CHROMIUM_PATH=/usr/bin/chromium`), 4 tests fail (CSS computed-style and timing assertions); all pass with the bundled browser. Pin the browser in CI.
-- **Coverage added during fixes:** malformed-ID envelopes (H1), far-future `GOING` (M1), `__proto__` payloads (M3), connection-drop notices (M2), and malformed seed requests (H2). The existing suite covers happy paths and many failure paths well.
+- **Coverage added during fixes:** malformed-ID envelopes (H1), far-future `GOING` (M1), `__proto__` payloads (M3), connection-drop notices (M2), malformed seed requests (H2), and hostile peer announcements (M4). The existing suite covers happy paths and many failure paths well.
 
 ---
 
 ## Bottom line
 
-The cryptographic and consent architecture is sound, but the system currently trusts *structurally* valid-looking input too much. **H1 and H2 were both trivially exploitable by anonymous outsiders and are now fixed** — each was a few lines of validation. M1–M3 are also fixed; M4/M5 remain the next tier.
+The cryptographic and consent architecture is sound, but the system currently trusts *structurally* valid-looking input too much. **H1 and H2 were both trivially exploitable by anonymous outsiders and are now fixed** — each was a few lines of validation. M1–M4 are also fixed; M5 remains the next tier.
 
 ### Suggested fix order
 

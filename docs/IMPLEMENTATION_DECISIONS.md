@@ -198,3 +198,7 @@ Decisions made where `docs/SPEC.md` is silent or incomplete. Append new entries;
 109. **Browser back and forward follow app views.** The landing page is the history base. Opening a channel or the network traffic page pushes one entry; moving between channels, or from traffic into a channel, replaces that entry so every non-landing view is one browser-back step from landing. The in-app back controls call `history.back()`, and `popstate` restores the matching view, closes any modal or received-photo viewer, and focuses the view's navigation control. The current entry is reset to landing on load so the first browser back never leaves RDZ.
 
 110. **Traffic navigation row.** The network traffic page's back control lives in its own labelled navigation row above the title and actions, matching the channel navigation row on desktop and mobile. It stays flush with the content edge and keeps the 44 px mobile touch target.
+
+## 2026-11-29 — Seed-only peer announcements
+
+111. **Peer announcements are seed-only and bounded.** `mesh-peers` is accepted only from the seed. Entries are capped at 512, deduplicated, and must pair a canonical 88-bit being ID with a valid raw P-256 key whose hash derives that ID. The in-memory registry stays bounded by evicting a non-live peer, the whole announcement persists in one IndexedDB transaction, and the stored registry keeps at most 512 newest entries. A non-seed peer cannot inject connection hints, arbitrary IDs, or per-entry storage writes.

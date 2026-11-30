@@ -69,6 +69,7 @@ describe('verified-only mesh signalling', () => {
     const verified = new Set<string>();
     let verifiedOnly = false;
     const budget = new ConnectionBudget();
+    const onPeers = vi.fn();
     const mesh = new MeshManager(mask, {
       budget,
       bootstrapUrl: '',
@@ -77,7 +78,7 @@ describe('verified-only mesh signalling', () => {
       isBusy: () => false,
       onEnvelope: vi.fn(),
       onStatus: vi.fn(),
-      onPeers: vi.fn(),
+      onPeers,
       onTraffic: vi.fn(),
     });
     mesh.start();
@@ -86,6 +87,7 @@ describe('verified-only mesh signalling', () => {
       budget,
       peerId,
       verified,
+      onPeers,
       setVerifiedOnly(value: boolean) {
         verifiedOnly = value;
       },
@@ -126,6 +128,34 @@ describe('verified-only mesh signalling', () => {
     await vi.advanceTimersByTimeAsync(1_500);
     expect(FakePeerConnection.instances).toBe(2);
     expect(mesh.liveConnectionCount).toBe(1);
+
+    mesh.stop();
+  });
+
+  it('accepts mesh-peers only from the seed', async () => {
+    const { mesh, onPeers } = await setup();
+    const announced = await createIdentity();
+    const message = JSON.stringify({
+      type: 'mesh-peers',
+      peers: [{ humanId: announced.humanId, publicKey: announced.publicKey }],
+    });
+    const handle = (
+      mesh as unknown as {
+        handlePeerMessage(
+          peer: { isSeed: boolean; humanId: string | null },
+          data: string,
+        ): Promise<void>;
+      }
+    ).handlePeerMessage.bind(mesh);
+
+    await handle({ isSeed: false, humanId: randomRendezvousId() }, message);
+    expect(onPeers).not.toHaveBeenCalled();
+
+    await handle({ isSeed: true, humanId: null }, message);
+    expect(onPeers).toHaveBeenCalledTimes(1);
+    expect(onPeers).toHaveBeenCalledWith([
+      { humanId: announced.humanId, publicKey: announced.publicKey },
+    ]);
 
     mesh.stop();
   });

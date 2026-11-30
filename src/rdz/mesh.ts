@@ -10,7 +10,8 @@ import {
   verifyEnvelope,
 } from './crypto';
 import { envelopeTransportKey, meshHelloBody } from './mesh-control';
-import { randomTransferId } from './ids';
+import { isCanonicalId, randomTransferId } from './ids';
+import { MAX_PEER_ANNOUNCEMENTS, parsePeerAnnouncements } from './peer-announcements';
 import type { TrafficPeer, TrafficReport } from './traffic';
 import type {
   Envelope,
@@ -171,9 +172,9 @@ export class MeshManager {
    * the outbox for the first WebRTC channel.
    */
   considerPeer(humanId: BeingId, publicKey = ''): void {
-    if (this.stopped || humanId === this.identity.humanId) return;
-    if (publicKey) this.registry.set(humanId, { humanId, publicKey });
-    else if (!this.registry.has(humanId)) this.registry.set(humanId, { humanId, publicKey });
+    if (this.stopped || humanId === this.identity.humanId || !isCanonicalId(humanId)) return;
+    if (publicKey) this.rememberPeer({ humanId, publicKey });
+    else if (!this.registry.has(humanId)) this.rememberPeer({ humanId, publicKey });
     if (!this.canSignalTo(humanId)) return;
     if (this.peers.has(humanId)) return;
     const failed = this.failedAt.get(humanId);
@@ -184,6 +185,23 @@ export class MeshManager {
       void this.connectTo(humanId);
     }, 350 + Math.floor(Math.random() * 900));
     this.retryTimers.add(timer);
+  }
+
+  /**
+   * Keep the known-peer registry bounded. Announcements are the only way to
+   * add many entries at once, so evict an unknown, non-live peer first; live
+   * peers are already bounded by the connection budget.
+   */
+  private rememberPeer(peer: MeshPeerInfo): void {
+    if (peer.humanId === this.identity.humanId) return;
+    if (!this.registry.has(peer.humanId) && this.registry.size >= MAX_PEER_ANNOUNCEMENTS) {
+      for (const humanId of this.registry.keys()) {
+        if (this.peers.has(humanId)) continue;
+        this.registry.delete(humanId);
+        break;
+      }
+    }
+    this.registry.set(peer.humanId, peer);
   }
 
   private async rememberAsync(envelope: Envelope): Promise<void> {
@@ -475,10 +493,12 @@ export class MeshManager {
       } else if (parsed.type === 'mesh-welcome' && peer.isSeed) {
         peer.seedReady = true;
         this.openPeer(peer);
-      } else if (parsed.type === 'mesh-peers') {
-        if (!Array.isArray(parsed.peers)) return;
-        const peers = parsed.peers.filter(isPeerInfo);
-        for (const peer of peers) this.registry.set(peer.humanId, peer);
+      } else if (parsed.type === 'mesh-peers' && peer.isSeed) {
+        // The seed is the only legitimate source of this unsigned control
+        // message. Validate the list before it can reach the registry or IDB.
+        const peers = await parsePeerAnnouncements(parsed.peers);
+        if (peers.length === 0) return;
+        for (const announced of peers) this.rememberPeer(announced);
         this.options.onPeers(peers);
       }
       return;
@@ -933,12 +953,6 @@ function isMeshControl(
   if (!value || typeof value !== 'object') return false;
   const record = value as { type?: unknown };
   return typeof record.type === 'string' && record.type.startsWith('mesh-');
-}
-
-function isPeerInfo(value: unknown): value is MeshPeerInfo {
-  if (!value || typeof value !== 'object') return false;
-  const record = value as { humanId?: unknown; publicKey?: unknown };
-  return typeof record.humanId === 'string' && typeof record.publicKey === 'string';
 }
 
 function isDescription(value: unknown): value is RTCSessionDescriptionInit {
