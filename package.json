@@ -1,7 +1,7 @@
 {
   "name": "rdz",
-  "version": "1.9.0",
-  "description": "A permissionless peer-to-peer rendezvous board with direct image and one-minute voice.",
+  "version": "1.12.0",
+  "description": "A permissionless peer-to-peer rendezvous board with direct image and live voice.",
   "type": "module",
   "private": true,
   "scripts": {

@@ -16,6 +16,7 @@ import {
 import { beingIdFromPublicKey, isCanonicalId } from '../src/rdz/ids';
 import { envelopeTransportKey, meshHelloBody } from '../src/rdz/mesh-control';
 import { RelayCounter, type SeedRelayStats } from '../src/rdz/relay-stats';
+import { clientAddressKey } from './client-address';
 import {
   hasOnlyKeys,
   isMeshNonce,
@@ -37,7 +38,13 @@ try {
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.RENDEZVOUS_HOST?.trim() || process.env.HOST?.trim() || '::';
 const DIST_DIR = resolve(process.cwd(), 'dist');
-const MAX_SESSIONS = 512;
+const TRUST_PROXY = process.env.RENDEZVOUS_TRUST_PROXY?.trim() === '1';
+const MAX_SESSIONS = positiveInteger(process.env.RENDEZVOUS_MAX_SESSIONS, 512);
+const MAX_SESSIONS_PER_IPV4 = positiveInteger(process.env.RENDEZVOUS_MAX_PER_IPV4, 32);
+const MAX_SESSIONS_PER_IPV6_PREFIX = positiveInteger(
+  process.env.RENDEZVOUS_MAX_PER_IPV6_PREFIX,
+  32,
+);
 const AUTH_TIMEOUT_MS = 60_000;
 const MAX_PENDING_ENVELOPES = 16;
 const MAX_PENDING_ENVELOPE_BYTES = 256_000;
@@ -56,6 +63,11 @@ const HEARTBEAT_MS = 30_000;
 const STATS_INTERVAL_MS = 60_000;
 const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
 const SEED_STARTED_AT = Date.now();
+
+function positiveInteger(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
 
 interface CachedEnvelope {
   id: string;
@@ -77,6 +89,7 @@ interface Session {
   welcomed: boolean;
   pendingEnvelopes: string[];
   pendingEnvelopeBytes: number;
+  addressKey: string | null;
   lastBootstrapOfferAt: number;
   lastPeersRequestAt: number;
   tokens: number;
@@ -88,6 +101,7 @@ interface Session {
 
 const sessions = new Set<Session>();
 const byHuman = new Map<string, Session>();
+const addressSessions = new Map<string, number>();
 const cache = new Map<string, CachedEnvelope>();
 let cacheBytes = 0;
 const inFlight = new Set<string>();
@@ -526,7 +540,20 @@ function closePeerConnection(session: Session): void {
   session.pendingEnvelopeBytes = 0;
 }
 
-wss.on('connection', (socket) => {
+wss.on('connection', (socket, request) => {
+  const client = clientAddressKey(
+    request.socket.remoteAddress,
+    request.headers['x-forwarded-for'],
+    TRUST_PROXY,
+  );
+  if (client) {
+    const limit =
+      client.family === 'ipv4' ? MAX_SESSIONS_PER_IPV4 : MAX_SESSIONS_PER_IPV6_PREFIX;
+    if ((addressSessions.get(client.key) ?? 0) >= limit) {
+      socket.close(1013, 'Busy');
+      return;
+    }
+  }
   if (sessions.size >= MAX_SESSIONS) {
     socket.close(1013, 'Busy');
     return;
@@ -544,6 +571,7 @@ wss.on('connection', (socket) => {
     welcomed: false,
     pendingEnvelopes: [],
     pendingEnvelopeBytes: 0,
+    addressKey: client?.key ?? null,
     lastBootstrapOfferAt: 0,
     lastPeersRequestAt: 0,
     tokens: SESSION_TOKEN_CAPACITY,
@@ -552,6 +580,7 @@ wss.on('connection', (socket) => {
     lastStatsSentAt: 0,
     lastStatsRequestAt: 0,
   };
+  if (client) addressSessions.set(client.key, (addressSessions.get(client.key) ?? 0) + 1);
   sessions.add(session);
   armAuthTimer(session);
 
@@ -565,6 +594,11 @@ wss.on('connection', (socket) => {
     clearAuthTimer(session);
     if (session.humanId && byHuman.get(session.humanId) === session) {
       byHuman.delete(session.humanId);
+    }
+    if (session.addressKey) {
+      const remaining = (addressSessions.get(session.addressKey) ?? 1) - 1;
+      if (remaining > 0) addressSessions.set(session.addressKey, remaining);
+      else addressSessions.delete(session.addressKey);
     }
     closePeerConnection(session);
     sessions.delete(session);
@@ -614,7 +648,7 @@ const SECURITY_HEADERS = {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' blob: data:",
     "media-src 'self' blob:",
-    "connect-src 'self' ws: wss:",
+    "connect-src 'self' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com",
     "font-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",

@@ -217,6 +217,44 @@ test('the landing traffic stream opens the full network page', async ({ browser 
   await a.context.close();
 });
 
+test('connection details check public IPv4 and IPv6 only on request', async ({ browser }) => {
+  const a = await openPage(browser);
+  const requests: string[] = [];
+  await a.page.route(/icanhazip\.com/u, async (route) => {
+    const url = route.request().url();
+    requests.push(url);
+    const ip = url.includes('ipv6.') ? '2001:db8::7' : '203.0.113.7';
+    await route.fulfill({
+      status: 200,
+      headers: { 'access-control-allow-origin': '*', 'content-type': 'text/plain' },
+      body: `${ip}\n`,
+    });
+  });
+
+  await a.page.locator('.live').click();
+  const modal = a.page.locator('.modal');
+  await expect(modal).toContainText('Connection');
+  await expect(modal).toContainText('not checked');
+  expect(requests).toHaveLength(0);
+
+  await modal.getByRole('button', { name: 'check addresses' }).click();
+  await expect(modal.locator('.address-row').filter({ hasText: 'IPv4' })).toContainText(
+    '203.0.113.7',
+  );
+  await expect(modal.locator('.address-row').filter({ hasText: 'IPv6' })).toContainText(
+    '2001:db8::7',
+  );
+  expect(requests).toHaveLength(2);
+
+  await modal.getByRole('button', { name: 'check again' }).click();
+  await expect.poll(() => requests.length).toBe(4);
+
+  await modal.locator('.modal-actions').getByRole('button', { name: 'close' }).click();
+  await expect(modal).toHaveCount(0);
+  expect(a.errors).toEqual([]);
+  await a.context.close();
+});
+
 test('the empty rendezvous panel offers a set-one button', async ({ browser }) => {
   const a = await openPage(browser, '?seed=off');
   const action = a.page.locator('[data-region="channels-panel"] [data-action="new-rendezvous"]');
@@ -278,7 +316,7 @@ test('first load introduces the active mask between the hero and the filter', as
   await expect(intro).toContainText('This is your identity.');
   await expect(intro).toContainText('Verify out loud.');
   await expect(intro).toContainText('Set a rendezvous.');
-  await expect(intro).toContainText('one minute of live voice');
+  await expect(intro).toContainText('photo or live voice');
   await expect(intro).toContainText('must accept before anything is shared');
 
   const fullWords = (await intro.locator('.mask-intro-words').innerText()).trim();
@@ -804,7 +842,7 @@ test('direct photo and voice work from a verified being without a channel', asyn
     '1 pending request',
   );
   await b.page.locator('.pending-requests').click();
-  await expect(b.page.locator('.request-row')).toContainText('voice · one minute');
+  await expect(b.page.locator('.request-row')).toContainText('voice · no time limit');
   await b.page.getByRole('button', { name: 'accept', exact: true }).click();
   await expect(a.page.locator('.audio-panel')).toBeVisible();
   await expect(b.page.locator('.audio-panel')).toBeVisible();
@@ -1113,7 +1151,7 @@ test('an Android photo transfers when native and legacy blob reading fail', asyn
   await b.context.close();
 });
 
-test('one-minute audio request, consent, live panel, and end', async ({ browser }) => {
+test('uncapped audio request, consent, live panel, and end', async ({ browser }) => {
   const { a, b, aWords, bWords } = await setupPair(browser);
   const aEmoji = (await beingRow(b.page, aWords).locator('.being-emoji').innerText()).trim();
   const bEmoji = (await beingRow(a.page, bWords).locator('.being-emoji').innerText()).trim();
@@ -1123,7 +1161,7 @@ test('one-minute audio request, consent, live panel, and end', async ({ browser 
   await expect(b.page.locator('.offer .offer-emoji')).toContainText(aEmoji);
   await expect(b.page.locator('.offer-being strong')).toContainText(aWords.split(' ').slice(0, 4).join(' '));
   await expect(b.page.locator('.offer-being .offer-verification')).toContainText('✓ verified');
-  await expect(b.page.locator('.offer-duration')).toHaveText('one minute');
+  await expect(b.page.locator('.offer-duration')).toHaveText('no time limit');
   await expect(b.page.locator('.offer-duration')).not.toContainText('verified');
   await b.page.getByRole('button', { name: 'accept', exact: true }).click();
 
@@ -1132,8 +1170,8 @@ test('one-minute audio request, consent, live panel, and end', async ({ browser 
   await expect(a.page.locator('.audio-panel .being-emoji')).toHaveText(bEmoji);
   await expect(b.page.locator('.audio-panel .being-emoji')).toHaveText(aEmoji);
   await expect(a.page.locator('.audio-panel')).toContainText('live');
-  await expect(a.page.locator('.pink-bar')).toBeVisible();
-  await expect(a.page.locator('.pink-bar')).not.toContainText(/\d/);
+  await expect(a.page.locator('.audio-panel')).toContainText('voice · no time limit');
+  await expect(a.page.locator('.pink-bar')).toHaveCount(0);
 
   await a.page.getByRole('button', { name: 'end', exact: true }).click();
   await expect(a.page.locator('.audio-panel')).toHaveCount(0);

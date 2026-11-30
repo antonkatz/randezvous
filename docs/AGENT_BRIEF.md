@@ -184,12 +184,13 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 - A request can be started from a verified online being's panel or a channel participant row. Direct voice needs no active channel or `GOING`.
 - Only between beings who have verified each other locally.
 - Receiver must accept and grant microphone permission.
-- Each conversation lasts one minute.
+- A conversation has no time limit by default. `AUDIO_LIMIT_MS` is `null`; a local duration setting can cap future conversations without renegotiating the call.
 - Unlimited reconnections.
-- Gentle pink progress bar, no numbers.
+- Gentle pink progress bar only while a duration cap applies, no numbers. Uncapped calls show no bar.
+- Request copy and the live panel show `no time limit` when uncapped and the configured duration otherwise.
 - Mute and end controls. Either side can end early.
 - Live only. Never record, transcribe, buffer, or upload.
-- Ends at the one-minute cap or on disconnect.
+- Ends at the configured cap, when either side ends it, or on disconnect.
 - No audio bytes pass through relays.
 
 ### Circles
@@ -285,8 +286,9 @@ Work in this order and keep the build green as often as practical:
    - Channel: time-grouped beings, presence, `send photo`, `open voice`, incoming offer list, audio bar, verification.
    - Incoming request surface: top toast on every screen, pending count, origin labels for direct and pinned circles, accept/decline from the list.
    - Image flow: file pick, reuse last, one outgoing at a time, receiver consent, size-only offer, display, save, dismiss deletes.
-   - Audio flow: request, consent, one-minute pink bar, mute/end, unlimited restarts.
+   - Audio flow: request, consent, pink bar only when a cap applies, mute/end, unlimited restarts.
    - Circles: pinned IDs and local labels.
+   - Connection: the live status opens a panel with an on-demand public IPv4/IPv6 check. It never runs automatically, keeps results in memory only, and never shows peer, local, SDP, or ICE addresses; the traffic view stays IP-free.
    - No wall, gallery, or persistent image surface.
 
 8. **Tests**

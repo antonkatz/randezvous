@@ -122,7 +122,7 @@ Unlimited WS sessions, one werift `RTCPeerConnection` per `bootstrap-offer` with
 
 **Fix:** cap sessions and authenticated pending bytes, add authentication and message-rate deadlines, cap the cache by entries and bytes, rate-limit bootstrap offers and peer-list requests, and debounce peer broadcasts.
 
-**Resolution:** Sessions are capped at 512, with a 60-second authentication deadline. Each session has a token bucket (100 capacity, 30/s refill, size-weighted), pre-auth envelopes are capped at 16 frames/256 KiB, bootstrap offers at one per 500 ms, ICE at 100 candidates, and peer-list requests at one per second. The forward cache is capped at 1,024 entries/4 MiB with oldest-first eviction, peer broadcasts are debounced by 250 ms, and only authenticated sessions receive broadcasts. No per-IP limit is implemented; the global session cap and per-session buckets are the current boundary.
+**Resolution:** Sessions are capped at 512 globally, 32 per IPv4 address, and 32 per IPv6 `/64` prefix. Addresses are normalized (IPv4-mapped IPv6 becomes IPv4) and `X-Forwarded-For` is used only when `RENDEZVOUS_TRUST_PROXY=1`. Each session has a 60-second authentication deadline and a token bucket (100 capacity, 30/s refill, size-weighted); pre-auth envelopes are capped at 16 frames/256 KiB, bootstrap offers at one per 500 ms, ICE at 100 candidates, and peer-list requests at one per second. The forward cache is capped at 1,024 entries/4 MiB with oldest-first eviction, peer broadcasts are debounced by 250 ms, and only authenticated sessions receive broadcasts. The limits are configurable with `RENDEZVOUS_MAX_SESSIONS`, `RENDEZVOUS_MAX_PER_IPV4`, and `RENDEZVOUS_MAX_PER_IPV6_PREFIX`.
 
 ---
 
@@ -137,6 +137,58 @@ A malicious *verified* being who saw a relayed `SIGNAL` could answer, cancel, en
 M1 capped `scheduledAt` but not volume. Every valid `GOING` was kept in `announcements`/`goingEnvelopes`/`seen`, written to IndexedDB, and replayed on load. An anonymous peer could publish many distinct 200 KB GOINGs from throwaway identities, fill the profile's quota, and inflate rendering. `beings` was also never pruned. Strict payload validation now rejects padding fields, but an unbounded count of small envelopes was still enough to exhaust storage.
 
 **Resolution:** strict payload validation removes the 200 KB padding path. The board caps announcements at 512 (evicting non-own, soonest-expiring first), dedup IDs at 4,096, known beings at 2,048 (pruning unverified entries older than 24 hours), the mesh cache at 512 and its dedup map at 4,096, and IndexedDB at 512 stored GOINGs/32 KiB per row. Startup re-verifies and purges invalid rows.
+
+---
+
+## 2026-11-30 — Relay-counter and validation review
+
+Review date: 2026-11-30. Scope: the current working tree, including the uncommitted relay-counter and strict-validation work. `npm test` is 118/118 and `npm run typecheck` is clean at review time. The e2e suite was not rerun because another Playwright process owned port 8799.
+
+### N1. Malicious seed stats timestamp can crash every client render — **FIXED**
+
+`parseSeedRelayStats` accepts any positive safe integer for `startedAt` and `observedAt` (`src/rdz/relay-stats.ts:181-215`; `asTimestamp` at `:230`). `renderSeedRelayCard` passes those values to `formatTrafficDate` (`src/rdz/app.ts:1991`), which calls `Intl.DateTimeFormat.format` without a guard (`src/rdz/app.ts:3098`). Values above the `Date` maximum (`8.64e15`) throw `RangeError: Invalid time value`.
+
+**Probe result:** `parseSeedRelayStats({ observedAt: 9007199254740991, ... })` returns a snapshot; formatting that timestamp throws. A malicious or compromised seed, or an attacker-controlled `?seed=` link (L7), can send such a snapshot. The app stores it in `seedStats`; opening the traffic page throws inside `render()`, and every later render keeps throwing. Reloading clears the stored snapshot, but the seed can resend it.
+
+**Fix:** reject timestamps outside the `Date` range (and ideally `observedAt <= Date.now() + clock skew`) in `parseSeedRelayStats`, and guard `formatTrafficDate` with a fallback.
+
+**Resolution:** `asTimestamp` rejects values above `MAX_RELAY_TIMESTAMP_MS` (`8.64e15`), and `parseSeedRelayStats` rejects observations more than five minutes ahead of the client clock. `formatTrafficDate` now catches formatter errors and returns `unknown`. Regressions in `tests/unit/relay-stats.test.ts` cover both the `Date`-range and future-observation paths.
+
+### N2. Persistent relay dedup state was unbounded — **FIXED**
+
+The in-memory `RelayCounter.seen` map was capped at 10,000 entries, but persistence was not: `recordRelay` called `saveRelaySeen` and rewrote the whole totals/day map on every relay, the store had no count cap, and `loadRelayCounterState` used `fresh.includes()` (O(n²)). A peer could sign many distinct `PING`s or week-long `GOING`s and force unbounded IndexedDB growth and expensive reloads.
+
+**Resolution:** relay dedup writes are now batched. The app queues pending digests and totals and flushes at most every 250 ms or 64 entries (`src/rdz/app.ts:361-395`), not once per relay. `saveRelaySeenEntries` writes one IDB transaction and enforces `MAX_STORED_RELAY_SEEN` (`src/rdz/store.ts:534`); `selectRelaySeenEntries` keeps the longest-lived valid digests and deletes expired, invalid, and excess rows on load and prune (`src/rdz/relay-stats.ts:184`). The five-minute tick still reclaims expired state (`src/rdz/app.ts:808-812`). Regressions cover the bounded selector and the timestamp paths in `tests/unit/relay-stats.test.ts`.
+
+**Residual:** the batch queue is process-memory only; an immediate page close can lose the last few dedup digests, which may allow those specific messages to be counted again after reload.
+
+### N3. Seed-stat snapshots can force expensive client rendering — **CONFIRMED**
+
+`parseSeedRelayStats` accepts up to 4,096 day entries (`src/rdz/relay-stats.ts:26,198`). `renderRelayDays` creates a fresh `Intl.DateTimeFormat` for every row (`src/rdz/app.ts:2002-2018`; `formatRelayDay` at `:3079`). The client accepts `mesh-stats` from the seed without a client-side rate limit (the `mesh-stats` branch in `src/rdz/mesh.ts`). A malicious seed can repeatedly send 4,096-day snapshots; each animation frame rebuilds thousands of rows and formatters, freezing the page even when the timestamps are valid.
+
+**Fix:** throttle accepted stats, use one shared formatter, and consider lazy or virtualized day rendering.
+
+### N4. ECDSA signature malleability defeats envelope dedup — **CONFIRMED (pre-existing)**
+
+`verifyText` accepts both `(r, s)` and `(r, n−s)` for P-256. `envelopeId` hashes the whole envelope including the signature, and `envelopeTransportKey` also includes the signature.
+
+**Probe result:**
+
+```text
+original verifies: true
+malleated verifies: true
+same envelope id: false
+```
+
+Anyone who observes a valid public `PING`/`GOING` can republish the same logical message with the alternate signature and a different envelope ID, bypassing flood-once dedup. This does not bypass identity, consent, or media checks; it doubles cache, relay, and counter entries and weakens future dedup invariants. This is not introduced by the relay-counter work, but it remains in the current tree.
+
+**Fix:** canonicalise to low-S signatures (accepting both temporarily for older clients), or deduplicate relays by the signed body digest that excludes the signature.
+
+### N5. M5 residual: server limits are global, not per-IP — **FIXED**
+
+The new server bounds are real, but `MAX_SESSIONS = 512` is global and counts unauthenticated sessions (`server/index.ts:40,530`). The token bucket is per session (`:117`), not per IP. One attacker can open 512 WebSockets, wait out the 60-second authentication timers, and repeat, locking legitimate clients out. With many authenticated peers, `broadcastPeers` is also O(sessions²). M5 is improved but not fully closed; per-IP limits and authenticated-session reservation/eviction are still missing.
+
+**Resolution:** admission is now capped at 32 live sessions per IPv4 address and 32 per IPv6 `/64` prefix, alongside the global 512. IPv4-mapped IPv6 addresses normalize to IPv4, and IPv6 is grouped by `/64` because one host can bind many `/128` privacy addresses. `X-Forwarded-For` is honoured only with `RENDEZVOUS_TRUST_PROXY=1`; the limits are configurable. Authenticated-session reservation/eviction remains a possible future refinement, but one address or prefix can no longer consume the whole global budget by itself.
 
 ## 🟡 Low severity / hardening
 
@@ -157,19 +209,19 @@ M1 capped `scheduledAt` but not volume. Every valid `GOING` was kept in `announc
 
 - **Internal spec contradiction:** US-5/US-6/FR-13 say verification *"does not gate media"*, while FR-16/17/18 and the README require mutual verification for media. The implementation gates (correctly, per the more specific requirements) — the spec should be reconciled.
 - **FR-18 channel-naming rule** (*"accepted only when it names a channel the recipient is viewing or has announced in"*) is enforced only for `image-offer`/`audio-request`, not for follow-up `offer`/`answer`/`ice`/`accept` signals. The `transferId` binding makes this largely equivalent in practice, but it's a literal deviation.
-- Everything else checked matches: PING 3min/presence 5min, `T+3` expiry, 100-connection budget shared mesh+media, 20% jittered rotation sparing verified/busy/seed peers, one-outgoing-image rule, 1-min audio cap, mask lifecycle, traffic-view constraints.
+- Everything else checked matches: PING 3min/presence 5min, `T+3` expiry, 100-connection budget shared mesh+media, 20% jittered rotation sparing verified/busy/seed peers, one-outgoing-image rule, uncapped audio by default with an optional local cap, mask lifecycle, traffic-view constraints.
 
 ## Test infrastructure observations
 
 - **Orphaned servers:** `webServer.command: npm start` leaves the node child alive after Playwright teardown (three orphans had to be killed between runs; one run failed with `EADDRINUSE`). Use `node dist-server/index.js` directly in `playwright.config.ts:27`.
 - **Browser sensitivity:** with system Chromium 156 (`PLAYWRIGHT_CHROMIUM_PATH=/usr/bin/chromium`), 4 tests fail (CSS computed-style and timing assertions); all pass with the bundled browser. Pin the browser in CI.
-- **Coverage added during fixes:** malformed-ID envelopes (H1), far-future `GOING` (M1), `__proto__` payloads (M3), connection-drop notices (M2), malformed seed requests (H2), and hostile peer announcements (M4). The existing suite covers happy paths and many failure paths well.
+- **Coverage added during fixes:** malformed-ID envelopes (H1), far-future `GOING` (M1), `__proto__` payloads (M3), connection-drop notices (M2), malformed seed requests (H2), hostile peer announcements (M4), seed-stat timestamp bounds (N1), and relay digest bounds (N2). The existing suite covers happy paths and many failure paths well.
 
 ---
 
 ## Bottom line
 
-The cryptographic and consent architecture is sound. The input boundary is now strict at every layer: H1–H3 and M1–M6 are fixed, including the seed resource caps, author-bound follow-ups, strict per-message schemas, client-side flood bounds, request expiry, and escaping/headers hardening. L7's unmarked custom-seed link remains the only low-severity open item. No provider dependency advisories are outstanding (`npm audit --omit=dev` is clean).
+The cryptographic and consent architecture is sound. The input boundary is strict at every layer: H1–H3 and M1–M6 are fixed, including the seed resource caps and per-address admission, author-bound follow-ups, strict per-message schemas, client-side flood bounds, request expiry, and escaping/headers hardening, while L1–L6 and L8 are closed. N1 and N2 are now fixed: untrusted seed timestamps are bounded and guarded, and relay dedup persistence is batched and capped. N3 (expensive seed-stat rendering), pre-existing signature malleability (N4), and L7's unmarked custom-seed link remain open. No provider dependency advisories are outstanding (`npm audit --omit=dev` is clean).
 
 ### Suggested fix order
 
@@ -181,3 +233,6 @@ The cryptographic and consent architecture is sound. The input boundary is now s
 6. M4/M5 — seed-only `mesh-peers`, validation, caps, rate limits.
 7. H3/M6 — counterparty-bound follow-ups and client volume caps.
 8. Remaining L-tier: a visible indicator when a non-default custom seed is in use.
+9. N3 — throttle and optimize seed-stat rendering.
+10. N4 — canonical low-S signatures or body-digest relay dedup.
+11. N5 — per-IP limits and authenticated-session reservation.

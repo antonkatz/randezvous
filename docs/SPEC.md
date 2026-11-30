@@ -167,9 +167,9 @@ As a recipient, I want to accept or decline an incoming image before any bytes a
 - After removing the blur, I can save the image while it is displayed.
 - Dismissing the blurred preview or the full image removes the in-app copy.
 
-### US-12 — I can request a one-minute audio channel
+### US-12 — I can request a live audio channel
 
-As someone with a verified contact, I want to request a live audio channel with another being, so that we can speak briefly during a rendezvous or directly.
+As someone with a verified contact, I want to request a live audio channel with another being, so that we can speak during a rendezvous or directly without an arbitrary cutoff.
 
 **Acceptance criteria**
 
@@ -178,17 +178,18 @@ As someone with a verified contact, I want to request a live audio channel with 
 - I can start the request from that being's panel on the landing page or from their row inside a rendezvous channel. A direct request does not require a rendezvous announcement, channel screen, or scheduled time.
 - An accepted direct conversation remains usable after I navigate between the landing page and a channel.
 - The receiver must explicitly accept and grant microphone permission before any audio flows.
-- Each conversation lasts one minute.
-- The request shows the sender's being ID and verification status together, with the one-minute duration on a separate line.
+- A conversation has no time limit by default.
+- A local duration setting MAY cap a conversation. The cap is not negotiated, and either participant can end the call early.
+- The request shows the sender's being ID and verification status together, with the duration on a separate line. An uncapped request reads `no time limit`.
 - The pair may start another conversation afterwards, with no limit on reconnections.
-- A gentle pink progress bar shows the remaining time. It has no numbers.
+- When a duration cap applies, a gentle pink progress bar shows the remaining time. It has no numbers. An uncapped conversation shows no progress bar.
 - Either participant can mute or end the conversation early.
 - Audio is live only. It is never recorded, transcribed, or uploaded.
 - If the recipient declines, no audio starts and the rest of the rendezvous continues normally.
 - The recipient signals that they chose accept before their microphone permission prompt opens, so the initiator knows the request was seen.
 - If the request is declined, cancelled, times out, or microphone permission fails, I am told what happened instead of the voice panel disappearing silently.
 - If either device's clock is too far ahead for its signals to be accepted, the request times out with a visible message instead of staying in requesting indefinitely.
-- Audio ends at the one-minute cap or on disconnect.
+- Audio ends at the configured duration cap, when either participant ends it, or on disconnect.
 
 ### US-13 — I can keep multiple masks and activate one at a time
 
@@ -304,7 +305,7 @@ As someone who has verified a being, I want to add or change a local nickname fo
 
 ### US-20 — I can start a photo or voice request directly with a verified being
 
-As someone who has verified another being, I want to start a photo handoff or a one-minute voice conversation from that being's entry, so that I do not have to set or enter a rendezvous first.
+As someone who has verified another being, I want to start a photo handoff or a live voice conversation from that being's entry, so that I do not have to set or enter a rendezvous first.
 
 **Acceptance criteria**
 
@@ -314,7 +315,7 @@ As someone who has verified another being, I want to start a photo handoff or a 
 - I can start a direct request only with a being I have locally verified. The request is delivered only when that being has also verified me locally; otherwise it is ignored as an unverified `SIGNAL` and never becomes pending.
 - Direct actions are not offered for an offline being, a being I have not verified, or my own entry.
 - A direct photo request follows the same image consent, size limit, one-outgoing-transfer rule, cancellation, timeout, and failure rules as a channel photo request.
-- A direct voice request follows the same microphone consent, one-minute duration, mute/end controls, cancellation, timeout, and failure rules as a channel voice request.
+- A direct voice request follows the same microphone consent, duration (uncapped by default), mute/end controls, cancellation, timeout, and failure rules as a channel voice request.
 - The receiver can accept or decline a direct request from any screen without opening a rendezvous channel.
 - An accepted direct photo or voice session remains usable while I move between the landing page and a channel.
 - A direct request creates no rendezvous, channel card, participant entry, or `GOING` announcement.
@@ -348,7 +349,7 @@ As a receiver, I want a small count at the top of the page showing how many inco
 - The count is visible on the landing page, inside a rendezvous channel, and on the network traffic page, and it is hidden when no requests are pending.
 - The count has an accessible name that includes the number, and its meaning does not rely on colour alone.
 - Selecting the count opens a pending-request list. Selecting it again, or closing the list, returns to the previous screen.
-- Each list entry shows the sender's local nickname when one is set, the canonical emoji and short word identifier, the request type and its size or one-minute duration, and when it arrived.
+- Each list entry shows the sender's local nickname when one is set, the canonical emoji and short word identifier, the request type and its size or voice duration, and when it arrived.
 - Each entry shows where the request came from. A direct request is labelled `direct`. A channel request shows the channel's emoji and word identifier and, when that channel is pinned, its local gathering-circle label.
 - An entry remains answerable from the list without opening its source channel. The list offers accept and decline for each request under the same consent and cancellation rules as the channel surface.
 - Answering, declining, cancelling, expiring, or failing a request removes it from the list and decrements the count immediately.
@@ -375,6 +376,19 @@ As anyone watching the network, I want a durable count of the distinct messages 
 - Clearing the session traffic log does not reset any all-time or daily relay count.
 - The breakdown retains no message content, identity, peer, or payload data. Only aggregate counts and the opaque, expiring deduplication state needed to avoid counting the same message twice may be stored.
 - The seed section explains, in plain language, what a seed peer is: an always-on headless relay that helps browsers find each other, is not a being, never handles photographs or voice, and forgets its counts when it restarts. When no seed is connected, the section says so instead of showing zero or stale figures as current.
+
+### US-24 — I can see my public network addresses
+
+As anyone troubleshooting my connection, I want to see the public IPv4 and IPv6 addresses my network presents, so that I can tell whether my internet path is dual-stack.
+
+**Acceptance criteria**
+
+- Selecting the live status opens a connection panel that reports the current WebRTC mesh status.
+- The panel offers an explicit **check addresses** action. It contacts the address service only after that action is used.
+- The result shows the public IPv4 and IPv6 address seen from outside the network, or says that a family is not available.
+- A failed or partial check is explained in plain language and can be retried.
+- The addresses are held in memory for this session only. They are never stored, logged, uploaded, or shared with another being or the seed.
+- No peer address, local interface address, SDP body, or ICE candidate is displayed. The network traffic view remains free of IP addresses.
 
 ## Functional Requirements
 
@@ -588,22 +602,23 @@ The specification does not promise that every peer can reach every other peer. N
 - An accepted image can be saved through the browser only after the blur is removed. Dismissing the blurred preview or the full image removes the in-app copy.
 - No wall or persistent in-app gallery is created.
 
-### FR-17 — One-minute audio channel
+### FR-17 — Live audio channel
 
 - Audio is pairwise only.
 - An initiator can request a live audio channel only from a being they have verified.
 - A request can be started from a verified online being's panel without a rendezvous, or from that being's row inside a rendezvous channel.
 - A direct voice request creates no rendezvous, channel card, participant entry, or `GOING` announcement.
 - No audio flows until the receiver accepts and grants microphone permission.
-- Each conversation lasts one minute.
+- A conversation has no time limit by default.
+- A local duration setting MAY cap future conversations. The cap is not negotiated with the other being, and either participant can end the call early.
 - The pair may start another conversation afterwards, with no limit on reconnections.
-- A gentle pink progress bar shows the remaining time. It has no numbers.
+- When a duration cap applies, a gentle pink progress bar shows the remaining time. It has no numbers. An uncapped conversation shows no progress bar.
 - Either participant can mute or end the conversation early.
 - A rising cue plays once when the conversation goes live, and a falling cue plays once when it ends.
 - An incoming voice request plays a separate three-note notification cue.
 - Audio is live only. It is never recorded, transcribed, or uploaded.
 - A declined request does not consume the channel and does not affect image transfer.
-- Audio ends at the one-minute cap or on disconnect.
+- Audio ends at the configured duration cap, when either participant ends it, or on disconnect.
 - Audio uses WebRTC media over the authenticated peer connection. No audio bytes pass through any relay.
 - Audio requests and consent are connection mechanics, not `PING` or `GOING` messages.
 - Audio control signals are `audio-request`, `audio-accepting`, `audio-accept`, `audio-decline`, `audio-end`, and `audio-mute`.
@@ -706,7 +721,7 @@ The specification does not promise that every peer can reach every other peer. N
 - Direct photo and voice requests use the same size limits, consent, cancellation, timeout, one-session limits, notification cues, and no-silent-failure rules as channel requests.
 - A direct request cannot be started with myself, with an offline being, or with a being I have not verified.
 - An accepted direct session remains available while I move between the landing page, a channel, and the traffic page. Leaving a channel or opening another channel does not end it.
-- A direct session ends with the same explicit end, one-minute voice cap, disconnect, or failure rules as a channel session. Switching masks ends it like any other media session.
+- A direct session ends with the same explicit end, configured voice cap, disconnect, or failure rules as a channel session. Switching masks ends it like any other media session.
 - Pending direct requests are held in memory only and expire under the same bounds as channel requests. They are not written to IndexedDB or relayed.
 
 ### FR-25 — Incoming request notification and pending list
@@ -744,6 +759,18 @@ The specification does not promise that every peer can reach every other peer. N
 - Relay counters are independent of the FR-21 event log and its 250-event cap. Clearing the traffic log does not reset them.
 - Counter persistence is best effort: a storage failure must not break transport or produce error spam. The in-memory count continues for that session.
 
+### FR-27 — On-demand public address check
+
+- Public addresses are diagnostics, not identity or routing data. They never appear in signed envelopes, presence, rendezvous, relay counters, or the FR-21 traffic view.
+- The top-bar live status is a button that opens the connection panel. It reports the same online, connecting, or offline mesh state as the status label.
+- The check MUST be user-initiated. Opening the panel, loading the page, connecting to the mesh, or reconnecting MUST NOT contact the address service.
+- The check uses two independent HTTPS requests to a dual-stack echo service, one forced over IPv4 and one forced over IPv6, so each family is reported independently. It MUST NOT derive addresses from SDP or ICE candidates.
+- Only the address reported by the echo service is shown. Local interface addresses, peer addresses, hostnames, NAT details, and candidate metadata are never shown.
+- A family that does not complete the check is shown as **not available**. When both families fail, the panel reports the failure visibly and offers a retry.
+- The result is session-only in memory. It MUST NOT be written to IndexedDB, localStorage, sessionStorage, logs, or any network payload other than the check requests themselves.
+- The check is optional. Its failure MUST NOT change mesh status, presence, rendezvous, verification, or media behaviour.
+- The panel states plainly that IPv4 and IPv6 addresses belong to the network and that RDZ cannot assign an address.
+
 ## Visual User Stories
 
 ### VS-1 — The landing page
@@ -780,7 +807,7 @@ An incoming photo offer shows the sender's emoji and word being ID, with the sen
 
 ### VS-9 — Audio progress
 
-During a one-minute audio conversation, a gentle pink progress bar shows the remaining time without numbers.
+When an audio conversation has a configured duration cap, a gentle pink progress bar shows the remaining time without numbers. A conversation without a cap shows no progress bar.
 
 ### VS-10 — Mask switcher
 
@@ -833,7 +860,7 @@ As anyone inside a rendezvous channel, I want navigation to be distinct from the
 
 ### VS-18 — First-load mask card
 
-A new browser shows a quiet paper card between the hero and the filter input. The card labels the full active mask with **Your mask [mask symbol] is:**, followed by its 11 emoji and 8 words. A **mini-tutorial** beside or beneath the identity explains that the mask lives only in this browser, that verification means comparing the eight words out loud, and that a photo or one minute of live voice can be offered, with the other being accepting before anything is shared. A small **got it** action dismisses the card. The card never overlays the board or traps focus, and it is absent from the network traffic and rendezvous channel screens.
+A new browser shows a quiet paper card between the hero and the filter input. The card labels the full active mask with **Your mask [mask symbol] is:**, followed by its 11 emoji and 8 words. A **mini-tutorial** beside or beneath the identity explains that the mask lives only in this browser, that verification means comparing the eight words out loud, and that a photo or live voice can be offered, with the other being accepting before anything is shared. A small **got it** action dismisses the card. The card never overlays the board or traps focus, and it is absent from the network traffic and rendezvous channel screens.
 
 ### VS-19 — Being nicknames
 
@@ -841,7 +868,7 @@ A verified being with a nickname shows it as a quiet, emphasized label directly 
 
 ### VS-20 — Direct photo and voice actions
 
-A verified being's panel shows **send photo** and **open voice** as two quiet actions beside the canonical emoji and word identifier when that being is online. The panel still shows the full 8-word verification sequence, the local nickname when set, and the **unverify** action. An offline verified being keeps the panel and its identity details but does not offer either media action. Opening a direct request uses the existing image-size or one-minute-voice copy and makes clear that no rendezvous is involved; a direct request is labelled **direct** wherever its origin is shown.
+A verified being's panel shows **send photo** and **open voice** as two quiet actions beside the canonical emoji and word identifier when that being is online. The panel still shows the full 8-word verification sequence, the local nickname when set, and the **unverify** action. An offline verified being keeps the panel and its identity details but does not offer either media action. Opening a direct request uses the existing image-size or voice-duration copy and makes clear that no rendezvous is involved; a direct request is labelled **direct** wherever its origin is shown.
 
 ### VS-21 — Incoming request toast
 
@@ -881,6 +908,10 @@ As anyone looking at network traffic, I see a quiet count of relayed messages th
 - When no seed is connected, the **seed peer** section reads as unavailable and does not show zero or an old snapshot as if it were current.
 - Counts update without a reload as new messages are relayed.
 - The breakdown sits above the traffic filters and event list, never displays message bodies or per-message metadata, and does not change the session log's direction counts, cap, filters, rows, or clear action.
+
+### VS-26 — Connection panel
+
+Selecting the live status in the top bar opens a quiet connection panel. It repeats the current live, connecting, or off state in plain language, then presents **public addresses** with separate IPv4 and IPv6 rows. Before a check both rows read **not checked**; while checking they read **checking…**; afterward each shows the address or **not available**. A single **check addresses** action sits beside the heading and becomes **check again** after a successful check. The panel explains that the check runs only on request, that it uses icanhazip.com's family-specific echo, and that RDZ stores and shares nothing. A note explains that an address belongs to the network and cannot be assigned by RDZ. The panel closes with **close** and never shows peer, local, SDP, or ICE address data.
 
 ---
 

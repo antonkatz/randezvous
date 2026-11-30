@@ -14,16 +14,27 @@ export interface SeedRelayStats extends RelayStats {
   observedAt: number;
 }
 
+export interface RelaySeenEntry {
+  id: string;
+  expiresAt: number;
+}
+
 export interface RelayCounterState {
   total: number;
   days: Record<string, number>;
-  seen: Array<{ id: string; expiresAt: number }>;
+  seen: RelaySeenEntry[];
 }
 
 /** Keep a malicious flood from growing the local dedup set without bound. */
 export const MAX_TRACKED_RELAY_MESSAGES = 10_000;
+/** Bound the persisted dedup set as well as the in-memory one. */
+export const MAX_STORED_RELAY_SEEN = MAX_TRACKED_RELAY_MESSAGES;
 /** A process would have to relay for over eleven years to fill this. */
 export const MAX_RELAY_STATS_DAYS = 4_096;
+/** Largest timestamp an ECMAScript Date can format. */
+export const MAX_RELAY_TIMESTAMP_MS = 8_640_000_000_000_000;
+/** Tolerate a seed whose clock is slightly ahead, but not arbitrary futures. */
+export const MAX_RELAY_STATS_FUTURE_MS = 5 * 60_000;
 
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/u;
 
@@ -164,6 +175,32 @@ export class RelayCounter {
   }
 }
 
+/**
+ * Select the bounded, still-valid persisted dedup digests. Keeping the
+ * longest-lived entries maximises replay protection while guaranteeing that a
+ * hostile relay stream cannot grow IndexedDB without bound.
+ */
+export function selectRelaySeenEntries(
+  entries: readonly RelaySeenEntry[],
+  now = Date.now(),
+  limit = MAX_STORED_RELAY_SEEN,
+): { keep: RelaySeenEntry[]; remove: RelaySeenEntry[] } {
+  const valid = entries.filter(
+    (entry): entry is RelaySeenEntry =>
+      Boolean(entry) &&
+      typeof entry.id === 'string' &&
+      entry.id.length > 0 &&
+      typeof entry.expiresAt === 'number' &&
+      Number.isFinite(entry.expiresAt) &&
+      entry.expiresAt > now,
+  );
+  valid.sort((left, right) => right.expiresAt - left.expiresAt);
+  const keep = valid.slice(0, Math.max(0, limit));
+  const keepIds = new Set(keep.map((entry) => entry.id));
+  const remove = entries.filter((entry) => !keepIds.has(entry.id));
+  return { keep, remove };
+}
+
 /** A browser-local date key. The seed uses its own local calendar the same way. */
 export function relayDayKey(at: number): string {
   const date = new Date(at);
@@ -178,7 +215,10 @@ export function previousRelayDayKey(at: number): string {
   return relayDayKey(date.getTime());
 }
 
-export function parseSeedRelayStats(value: unknown): SeedRelayStats | null {
+export function parseSeedRelayStats(
+  value: unknown,
+  now = Date.now(),
+): SeedRelayStats | null {
   if (!value || typeof value !== 'object') return null;
   const record = value as {
     total?: unknown;
@@ -194,7 +234,8 @@ export function parseSeedRelayStats(value: unknown): SeedRelayStats | null {
   if (total === null || today === null || startedAt === null || observedAt === null) {
     return null;
   }
-  if (observedAt < startedAt || !Array.isArray(record.days)) return null;
+  if (observedAt < startedAt || observedAt > now + MAX_RELAY_STATS_FUTURE_MS) return null;
+  if (!Array.isArray(record.days)) return null;
   if (record.days.length > MAX_RELAY_STATS_DAYS) return null;
   const days: RelayDayCount[] = [];
   const seen = new Set<string>();
@@ -228,6 +269,13 @@ function asCount(value: unknown): number | null {
 }
 
 function asTimestamp(value: unknown): number | null {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) return null;
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value <= 0 ||
+    value > MAX_RELAY_TIMESTAMP_MS
+  ) {
+    return null;
+  }
   return value;
 }

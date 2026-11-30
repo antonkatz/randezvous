@@ -1,6 +1,7 @@
 import { readBlobArrayBuffer } from './blob';
 import { ConnectionBudget } from './connection-budget';
 import { randomTransferId } from './ids';
+import { AUDIO_LIMIT_MS } from './state';
 import { hasOnlyKeys, isRecord } from './validation';
 import type {
   AudioSession,
@@ -48,7 +49,6 @@ const IMAGE_TRANSFER_TIMEOUT_MS = 120_000;
 const IMAGE_TRANSFER_IDLE_MS = 30_000;
 const AUDIO_RESPONSE_TIMEOUT_MS = 2 * 60_000;
 const AUDIO_CONNECT_TIMEOUT_MS = 30_000;
-const AUDIO_LIMIT_MS = 60_000;
 // Keep the receiving transport alive briefly after the ack so the final SCTP
 // packet is not discarded with the peer connection.
 const ACK_FLUSH_MS = 1_000;
@@ -56,6 +56,14 @@ const ACK_FLUSH_MS = 1_000;
 // transport, and the close reaches the sender first. Wait briefly for that
 // reason so the sender reports the real cause instead of a generic close.
 const CLOSE_REASON_GRACE_MS = 1_500;
+
+export interface RtcOptions {
+  /**
+   * Maximum live-voice duration in milliseconds. `null` (the default) keeps a
+   * call live until either participant ends it.
+   */
+  audioLimitMs?: number | null;
+}
 
 interface RtcDeps {
   sendSignal: (
@@ -172,14 +180,23 @@ export class RtcManager {
   private incomingAudio = new Map<string, IncomingAudio>();
   private audioSession: AudioSession | null = null;
   private readonly connections: ConnectionBudget;
+  private readonly audioLimitValue: number | null;
   private stopped = false;
 
   constructor(
     private readonly identity: StoredIdentity,
     private readonly deps: RtcDeps,
     connections?: ConnectionBudget,
+    options: RtcOptions = {},
   ) {
     this.connections = connections ?? new ConnectionBudget();
+    this.audioLimitValue =
+      options.audioLimitMs === undefined ? AUDIO_LIMIT_MS : options.audioLimitMs;
+  }
+
+  /** Current live-voice cap. `null` means a conversation has no time limit. */
+  get audioLimitMs(): number | null {
+    return this.audioLimitValue;
   }
 
   stop(): void {
@@ -1556,6 +1573,13 @@ export class RtcManager {
     }, AUDIO_CONNECT_TIMEOUT_MS);
   }
 
+  private armAudioLimit(target: { timer: number }): void {
+    window.clearTimeout(target.timer);
+    target.timer = 0;
+    if (this.audioLimitValue === null) return;
+    target.timer = window.setTimeout(() => this.endAudio(), this.audioLimitValue);
+  }
+
   private startOutgoingAudio(outgoing: OutgoingAudio): void {
     if (outgoing.startedAt) return;
     outgoing.startedAt = Date.now();
@@ -1568,8 +1592,7 @@ export class RtcManager {
       remoteStream: outgoing.remoteStream,
       error: null,
     });
-    window.clearTimeout(outgoing.timer);
-    outgoing.timer = window.setTimeout(() => this.endAudio(), AUDIO_LIMIT_MS);
+    this.armAudioLimit(outgoing);
     outgoing.ticker = window.setInterval(() => this.publishAudio(), 250);
   }
 
@@ -1585,8 +1608,7 @@ export class RtcManager {
       remoteStream: incoming.remoteStream,
       error: null,
     });
-    window.clearTimeout(incoming.timer);
-    incoming.timer = window.setTimeout(() => this.endAudio(), AUDIO_LIMIT_MS);
+    this.armAudioLimit(incoming);
     incoming.ticker = window.setInterval(() => this.publishAudio(), 250);
   }
 

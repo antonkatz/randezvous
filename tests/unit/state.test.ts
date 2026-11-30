@@ -3,6 +3,8 @@ import { ANNOUNCEMENT_GRACE_MS } from '../../src/rdz/crypto';
 import { idToEmoji, idToWords, randomRendezvousId } from '../../src/rdz/ids';
 import {
   activeAnnouncements,
+  AUDIO_LIMIT_MS,
+  audioDurationLabel,
   audioRemaining,
   buildChannels,
   dedupeAnnouncements,
@@ -160,11 +162,20 @@ describe('search and time input', () => {
     expect(filterChannels(channels, 'moon')).toHaveLength(1);
   });
 
-  it('counts a one-minute audio window down to zero', () => {
-    expect(audioRemaining(null)).toBe(60_000);
-    expect(audioRemaining(0, 30_000)).toBe(30_000);
-    expect(audioRemaining(0, 60_000)).toBe(0);
-    expect(audioRemaining(0, 90_000)).toBe(0);
+  it('leaves audio uncapped unless a duration is configured', () => {
+    expect(AUDIO_LIMIT_MS).toBeNull();
+    expect(audioRemaining(null)).toBeNull();
+    expect(audioRemaining(0, 10 * 60_000)).toBeNull();
+    expect(audioDurationLabel()).toBe('no time limit');
+  });
+
+  it('counts a configured audio window down to zero', () => {
+    expect(audioRemaining(null, 0, 60_000)).toBe(60_000);
+    expect(audioRemaining(0, 30_000, 60_000)).toBe(30_000);
+    expect(audioRemaining(0, 60_000, 60_000)).toBe(0);
+    expect(audioRemaining(0, 90_000, 60_000)).toBe(0);
+    expect(audioDurationLabel(60_000)).toBe('1 minute');
+    expect(audioDurationLabel(90_000)).toBe('90 seconds');
   });
 
   it('parses a minute-precision time', () => {

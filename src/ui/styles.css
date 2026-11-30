@@ -307,9 +307,21 @@ h2 {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--muted);
   font-size: 0.78rem;
   text-transform: lowercase;
+}
+
+button.live:hover {
+  color: var(--ink);
+}
+
+button.live:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .live .dot {
@@ -2005,6 +2017,93 @@ h2 {
   gap: 8px;
   flex-wrap: wrap;
   align-items: center;
+}
+
+.connection-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+
+.connection-state .modal-copy {
+  min-width: 0;
+}
+
+.address-check {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+}
+
+.address-check-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.address-check-head > div {
+  min-width: 0;
+}
+
+.address-check-head h3 {
+  font-size: 1.2rem;
+}
+
+.address-check-head button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.address-check-head button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.address-list {
+  display: grid;
+  gap: 6px;
+}
+
+.address-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--paper-bright);
+}
+
+.address-row span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.address-row strong {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .address-row {
+    display: grid;
+    gap: 2px;
+  }
+
+  .address-row strong {
+    text-align: left;
+  }
 }
 
 .field {

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_RELAY_STATS_FUTURE_MS,
+  MAX_RELAY_TIMESTAMP_MS,
   parseSeedRelayStats,
   RelayCounter,
   relayDayKey,
+  selectRelaySeenEntries,
 } from '../../src/rdz/relay-stats';
 
 function at(year: number, month: number, day: number, hour = 12): number {
@@ -101,5 +104,54 @@ describe('seed relay stats', () => {
     expect(parseSeedRelayStats({ ...base, observedAt: base.startedAt - 1 })).toBeNull();
     expect(parseSeedRelayStats({ ...base, today: '1' })).toBeNull();
     expect(parseSeedRelayStats(null)).toBeNull();
+  });
+
+  it('rejects timestamps that cannot be formatted or are too far in the future', () => {
+    const now = Date.now();
+    const base = {
+      total: 1,
+      today: 1,
+      days: [{ day: '2026-11-29', count: 1 }],
+      startedAt: now - 1_000,
+      observedAt: now,
+    };
+    expect(
+      parseSeedRelayStats({ ...base, observedAt: MAX_RELAY_TIMESTAMP_MS + 1 }, now),
+    ).toBeNull();
+    expect(
+      parseSeedRelayStats(
+        { ...base, observedAt: now + MAX_RELAY_STATS_FUTURE_MS + 1 },
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      parseSeedRelayStats(
+        { ...base, observedAt: now + MAX_RELAY_STATS_FUTURE_MS },
+        now,
+      ),
+    ).not.toBeNull();
+  });
+});
+
+describe('persisted relay digests', () => {
+  it('drops invalid and expired entries and keeps the longest-lived within the cap', () => {
+    const now = 1_000;
+    const entries = [
+      { id: 'expired', expiresAt: now },
+      { id: 'invalid', expiresAt: Number.NaN },
+      { id: 'short', expiresAt: now + 10 },
+      { id: 'long', expiresAt: now + 100 },
+      { id: 'medium', expiresAt: now + 50 },
+    ];
+    const { keep, remove } = selectRelaySeenEntries(entries, now, 2);
+    expect(keep).toEqual([
+      { id: 'long', expiresAt: now + 100 },
+      { id: 'medium', expiresAt: now + 50 },
+    ]);
+    expect(remove.map((entry) => entry.id)).toEqual([
+      'expired',
+      'invalid',
+      'short',
+    ]);
   });
 });

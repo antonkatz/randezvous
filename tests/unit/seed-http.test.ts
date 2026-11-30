@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { connect, createServer } from 'node:net';
 import { resolve } from 'node:path';
+import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const STARTUP_TIMEOUT_MS = 20_000;
@@ -66,6 +67,24 @@ async function expectHealthy(): Promise<void> {
   expect(await response.json()).toMatchObject({ ok: true });
 }
 
+function openSignal(): Promise<WebSocket> {
+  return new Promise((resolveSocket, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${seedPort}/signal`);
+    socket.once('open', () => resolveSocket(socket));
+    socket.once('error', reject);
+  });
+}
+
+function waitForClose(socket: WebSocket): Promise<number> {
+  return new Promise((resolveCode, reject) => {
+    const timer = setTimeout(() => reject(new Error('socket did not close')), 5_000);
+    socket.once('close', (code) => {
+      clearTimeout(timer);
+      resolveCode(code);
+    });
+  });
+}
+
 beforeAll(async () => {
   seedPort = await freePort();
   const child = spawn(
@@ -73,7 +92,12 @@ beforeAll(async () => {
     [resolve(PROJECT_ROOT, 'node_modules/tsx/dist/cli.mjs'), resolve(PROJECT_ROOT, 'server/index.ts')],
     {
       cwd: PROJECT_ROOT,
-      env: { ...process.env, PORT: String(seedPort), RENDEZVOUS_HOST: '127.0.0.1' },
+      env: {
+        ...process.env,
+        PORT: String(seedPort),
+        RENDEZVOUS_HOST: '127.0.0.1',
+        RENDEZVOUS_MAX_PER_IPV4: '2',
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
@@ -146,5 +170,21 @@ describe('seed HTTP request parsing', () => {
     expect(response.headers.get('referrer-policy')).toBe('no-referrer');
     expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
     expect(response.headers.get('content-security-policy')).toContain("object-src 'none'");
+  });
+
+  it('closes a third WebSocket from the same IPv4 address', async () => {
+    const first = await openSignal();
+    const second = await openSignal();
+    const third = new WebSocket(`ws://127.0.0.1:${seedPort}/signal`);
+    third.on('error', () => undefined);
+    const code = await waitForClose(third);
+    expect(code).toBe(1013);
+
+    const closed = [waitForClose(first), waitForClose(second)];
+    first.on('error', () => undefined);
+    second.on('error', () => undefined);
+    first.close();
+    second.close();
+    await Promise.all(closed);
   });
 });

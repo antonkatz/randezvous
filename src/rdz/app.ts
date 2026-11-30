@@ -29,6 +29,7 @@ import { Chime } from './chime';
 import { ConnectionBudget } from './connection-budget';
 import { MeshManager, resolveBootstrapUrl, type MeshStatus } from './mesh';
 import { NICKNAME_MAX_LENGTH, normalizeNickname } from './nickname';
+import { lookupPublicAddresses, type PublicAddresses } from './public-address';
 import {
   previousRelayDayKey,
   RelayCounter,
@@ -47,6 +48,7 @@ import {
   goingCount,
   groupAnnouncementsByMinute,
   isOnline,
+  audioDurationLabel,
   audioRemaining,
   dedupeAnnouncements,
   nextAnnouncementTimes,
@@ -73,7 +75,7 @@ import {
   savePeerRegistryEntry,
   savePin,
   saveRelayCounterTotals,
-  saveRelaySeen,
+  saveRelaySeenEntries,
   setActiveMask,
   setNickname,
   setVerification,
@@ -112,11 +114,17 @@ type AppView =
   | { kind: 'traffic' }
   | { kind: 'channel'; channelId: string };
 
+type AddressCheck =
+  | { status: 'idle' }
+  | { status: 'checking' }
+  | ({ status: 'done' } & PublicAddresses);
+
 type Modal =
   | { type: 'set-time'; channelId: string | null }
   | { type: 'pin'; channelId: string }
   | { type: 'being'; humanId: string }
   | { type: 'identity' }
+  | { type: 'connection' }
   | { type: 'requests' }
   | { type: 'send-photo'; humanId: string; channelId: string; direct: boolean }
   | null;
@@ -189,9 +197,14 @@ export class RdzApp {
   private readonly expandedTraffic = new Set<number>();
   private relayCounter = new RelayCounter();
   private relaySaveChain: Promise<void> = Promise.resolve();
+  private readonly relayPendingSeen = new Map<string, number>();
+  private relayFlushTimer = 0;
+  private relayTotalsDirty = false;
   private relayPruneAt = 0;
   private seedStats: SeedRelayStats | null = null;
   private seedStatsTicker = 0;
+  private addressCheck: AddressCheck = { status: 'idle' };
+  private addressCheckGeneration = 0;
   private modal: Modal = null;
   private incomingImages = new Map<string, IncomingImageOffer>();
   private incomingAudio = new Map<string, IncomingAudioRequest>();
@@ -360,12 +373,41 @@ export class RdzApp {
 
   private recordRelay(id: string, expiresAt: number): void {
     if (!this.relayCounter.record(id, Date.now(), expiresAt)) return;
-    const totals = this.relayCounter.exportTotals();
-    this.relaySaveChain = this.relaySaveChain
-      .then(() => saveRelayCounterTotals(totals.total, totals.days))
-      .catch(() => undefined);
-    void saveRelaySeen(id, expiresAt).catch(() => undefined);
+    this.relayPendingSeen.set(id, expiresAt);
+    this.relayTotalsDirty = true;
+    if (this.relayPendingSeen.size >= 64) this.flushRelayPersistence();
+    else this.scheduleRelayFlush();
     this.scheduleRender();
+  }
+
+  /** Coalesce relay writes so a message flood cannot become one IDB write each. */
+  private scheduleRelayFlush(): void {
+    if (this.relayFlushTimer) return;
+    this.relayFlushTimer = window.setTimeout(() => {
+      this.relayFlushTimer = 0;
+      this.flushRelayPersistence();
+    }, 250);
+  }
+
+  private flushRelayPersistence(): void {
+    if (this.relayFlushTimer) {
+      window.clearTimeout(this.relayFlushTimer);
+      this.relayFlushTimer = 0;
+    }
+    const seen = [...this.relayPendingSeen].map(([id, expiresAt]) => ({ id, expiresAt }));
+    this.relayPendingSeen.clear();
+    const saveTotals = this.relayTotalsDirty;
+    this.relayTotalsDirty = false;
+    if (seen.length === 0 && !saveTotals) return;
+    const totals = saveTotals ? this.relayCounter.exportTotals() : null;
+    this.relaySaveChain = this.relaySaveChain
+      .then(async () => {
+        await Promise.all([
+          totals ? saveRelayCounterTotals(totals.total, totals.days) : Promise.resolve(),
+          seen.length > 0 ? saveRelaySeenEntries(seen) : Promise.resolve(),
+        ]);
+      })
+      .catch(() => undefined);
   }
 
   private addSelfBeing(): void {
@@ -656,6 +698,20 @@ export class RdzApp {
     this.scheduleRender();
   }
 
+  private async checkPublicAddresses(): Promise<void> {
+    if (this.addressCheck.status === 'checking') return;
+    const generation = ++this.addressCheckGeneration;
+    this.addressCheck = { status: 'checking' };
+    this.render();
+    const addresses = await lookupPublicAddresses();
+    if (generation !== this.addressCheckGeneration) return;
+    this.addressCheck = { status: 'done', ...addresses };
+    this.render();
+    if (!addresses.v4 && !addresses.v6) {
+      this.showToast('Could not check your public addresses. Try again.');
+    }
+  }
+
   private sendPing(): void {
     void this.buildAndSend({ kind: 'PING' }).then((envelope) => {
       if (!envelope) return;
@@ -784,6 +840,7 @@ export class RdzApp {
     this.pruneBeings();
     if (this.now - this.relayPruneAt >= 5 * 60_000) {
       this.relayPruneAt = this.now;
+      this.flushRelayPersistence();
       this.relayCounter.prune(this.now);
       void pruneRelaySeen(this.now).catch(() => undefined);
     }
@@ -1032,6 +1089,15 @@ export class RdzApp {
     if (action === 'identity') {
       this.modal = { type: 'identity' };
       this.render();
+      return;
+    }
+    if (action === 'connection') {
+      this.modal = { type: 'connection' };
+      this.render();
+      return;
+    }
+    if (action === 'check-addresses') {
+      await this.checkPublicAddresses();
       return;
     }
     if (action === 'dismiss-mask-intro') {
@@ -1380,6 +1446,7 @@ export class RdzApp {
   }
 
   private teardownForMaskSwitch(): void {
+    this.flushRelayPersistence();
     this.runtimeGeneration += 1;
     this.mesh?.stop();
     this.mesh = null;
@@ -1705,12 +1772,47 @@ export class RdzApp {
               </button>`
             : ''
         }
-        <span class="live ${statusClass}" title="WebRTC mesh"><span class="dot"></span>${statusLabel}</span>
+        <button class="live ${statusClass}" data-action="connection" type="button" title="Connection details" aria-haspopup="dialog" aria-label="Connection details. Current status: ${statusLabel}.">
+          <span class="dot" aria-hidden="true"></span>${statusLabel}
+        </button>
         <button class="identity-chip" data-action="identity" type="button">
           <span class="identity-emoji">${escapeHtml(ownShortEmoji)}</span>
           <span class="identity-words">${escapeHtml(ownShortWords)}</span>
         </button>
       </div>
+    `;
+  }
+
+  private renderAddressCheck(): string {
+    const state = this.addressCheck;
+    const checking = state.status === 'checking';
+    const display = (family: 'v4' | 'v6'): string => {
+      if (state.status === 'idle') return 'not checked';
+      if (state.status === 'checking') return 'checking…';
+      return state[family] ?? 'not available';
+    };
+    return `
+      <section class="address-check" aria-labelledby="address-check-title">
+        <div class="address-check-head">
+          <div>
+            <p class="eyebrow">public addresses</p>
+            <h3 id="address-check-title">How the internet sees this network</h3>
+          </div>
+          <button class="small" data-action="check-addresses" type="button" ${checking ? 'disabled' : ''}>
+            ${checking ? 'checking…' : state.status === 'done' ? 'check again' : 'check addresses'}
+          </button>
+        </div>
+        <div class="address-list" role="status" aria-live="polite">
+          <div class="address-row"><span>IPv4</span><strong class="mono">${escapeHtml(display('v4'))}</strong></div>
+          <div class="address-row"><span>IPv6</span><strong class="mono">${escapeHtml(display('v6'))}</strong></div>
+        </div>
+        <p class="modal-copy">
+          The check contacts icanhazip.com's family-specific echo services only when you press it. RDZ does not store these addresses or send them to anyone.
+        </p>
+        <p class="modal-copy">
+          An address belongs to your network. If a family is unavailable, RDZ cannot create one for you.
+        </p>
+      </section>
     `;
   }
 
@@ -1825,7 +1927,7 @@ export class RdzApp {
           <ol>
             <li><strong>This is your identity.</strong> It lives in this browser. There is no account and no recovery; the mask chip at the top shows these words again.</li>
             <li><strong>Verify out loud.</strong> Compare a being's eight words through another app or in person, then mark them verified here.</li>
-            <li><strong>Set a rendezvous.</strong> Offer a photo or one minute of live voice; the other being must accept before anything is shared.</li>
+            <li><strong>Set a rendezvous.</strong> Offer a photo or live voice; the other being must accept before anything is shared.</li>
           </ol>
         </div>
       </section>
@@ -2406,6 +2508,7 @@ export class RdzApp {
   }
 
   private renderAudioRequests(requests: IncomingAudioRequest[]): string {
+    const duration = audioDurationLabel(this.rtc.audioLimitMs);
     return `
       <section class="offers panel">
         <div class="panel-head"><h2>Voice requests</h2><span>${requests.length}</span></div>
@@ -2422,7 +2525,7 @@ export class RdzApp {
                     ${nickname ? `<span class="offer-words">${escapeHtml(words)}</span>` : ''}
                     <span class="offer-verification${request.verified ? '' : ' is-unverified'}">${verifiedLabel(request.verified)}</span>
                   </span>
-                  <span class="offer-duration">one minute</span>
+                  <span class="offer-duration">${duration}</span>
                 </div>
                 <div class="row-actions">
                   <button class="small" data-action="accept-audio" data-transfer="${escapeAttr(request.transferId)}" type="button">accept</button>
@@ -2441,6 +2544,7 @@ export class RdzApp {
     if (requests.length === 0) {
       return '<p class="empty">No pending requests.</p>';
     }
+    const duration = audioDurationLabel(this.rtc.audioLimitMs);
     return `
       <div class="requests-list">
         ${requests
@@ -2452,7 +2556,7 @@ export class RdzApp {
             const kind =
               request.kind === 'photo'
                 ? `photo · ${formatMb(request.sizeMb ?? 0)}`
-                : 'voice · one minute';
+                : `voice · ${duration}`;
             return `
               <div class="request-row">
                 <div class="request-identity">
@@ -2505,19 +2609,24 @@ export class RdzApp {
   private renderAudioPanel(): string {
     const session = this.audioSession;
     if (!session) return '';
-    const remaining = audioRemaining(session.startedAt, this.now);
+    const limit = this.rtc.audioLimitMs;
+    const remaining = audioRemaining(session.startedAt, this.now, limit);
     const words = formatWords(shortWords(idToWords(session.peer)));
     const emoji = formatEmoji(shortEmoji(idToEmoji(session.peer)));
     const nickname = this.nicknameFor(session.peer);
+    const progress =
+      remaining === null || limit === null
+        ? ''
+        : `<div class="pink-bar"><span style="width:${(remaining / limit) * 100}%"></span></div>`;
     return `
       <section class="audio-panel panel">
-        <div class="panel-head"><h2>voice · one minute</h2><span>${session.phase}</span></div>
+        <div class="panel-head"><h2>voice · ${audioDurationLabel(limit)}</h2><span>${session.phase}</span></div>
         <div class="audio-being">
           <span class="being-emoji">${escapeHtml(emoji)}</span>
           <strong>${escapeHtml(nickname ?? words)}</strong>
           ${nickname ? `<span class="audio-being-words">${escapeHtml(words)}</span>` : ''}
         </div>
-        <div class="pink-bar"><span style="width:${(remaining / 60_000) * 100}%"></span></div>
+        ${progress}
         <div class="row-actions">
           <button class="small ghost" data-action="mute-audio" type="button">${session.muted ? 'unmute' : 'mute'}</button>
           <button class="small" data-action="end-audio" type="button">end</button>
@@ -2641,6 +2750,30 @@ export class RdzApp {
                 ? `<button class="small" data-action="unverify-being" data-id="${escapeAttr(being.id)}" type="button">unverify</button>`
                 : `<button class="primary" data-action="verify-being" data-id="${escapeAttr(being.id)}" type="button">mark as verified</button>`
             }
+            <button class="small ghost" data-action="close-modal" type="button">close</button>
+          </div>
+        `,
+      );
+    }
+    if (this.modal.type === 'connection') {
+      const statusLabel =
+        this.meshStatus === 'online' ? 'live' : this.meshStatus === 'connecting' ? 'connecting' : 'off';
+      const statusClass = this.meshStatus === 'online' ? 'is-live' : '';
+      const statusCopy =
+        this.meshStatus === 'online'
+          ? 'Connected to the WebRTC mesh.'
+          : this.meshStatus === 'connecting'
+            ? 'Looking for a route into the mesh.'
+            : 'No mesh connection right now. Check your network or try again.';
+      return this.modalShell(
+        'Connection',
+        `
+          <div class="connection-state">
+            <span class="live ${statusClass}"><span class="dot" aria-hidden="true"></span>${statusLabel}</span>
+            <p class="modal-copy">${escapeHtml(statusCopy)}</p>
+          </div>
+          ${this.renderAddressCheck()}
+          <div class="modal-actions">
             <button class="small ghost" data-action="close-modal" type="button">close</button>
           </div>
         `,
@@ -3096,10 +3229,14 @@ function formatTrafficTime(at: number): string {
 }
 
 function formatTrafficDate(at: number): string {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'medium',
-  }).format(at);
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+    }).format(at);
+  } catch {
+    return 'unknown';
+  }
 }
 
 function envelopeExpiry(envelope: Envelope): number {

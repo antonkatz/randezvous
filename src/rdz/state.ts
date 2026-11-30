@@ -207,11 +207,32 @@ export function isVerified(
   return Boolean(verifications.get(beingId)?.verifiedAt);
 }
 
-export const AUDIO_LIMIT_MS = 60_000;
+/**
+ * App-wide live-voice cap in milliseconds. `null` leaves a call open until
+ * either participant ends it. A later control can replace this default.
+ */
+export const AUDIO_LIMIT_MS: number | null = null;
 
-export function audioRemaining(startedAt: number | null, now = Date.now()): number {
-  if (startedAt === null) return AUDIO_LIMIT_MS;
-  return Math.max(0, AUDIO_LIMIT_MS - (now - startedAt));
+/** Remaining live-voice time, or `null` when the call has no time cap. */
+export function audioRemaining(
+  startedAt: number | null,
+  now = Date.now(),
+  limitMs: number | null = AUDIO_LIMIT_MS,
+): number | null {
+  if (limitMs === null) return null;
+  if (startedAt === null) return limitMs;
+  return Math.max(0, limitMs - (now - startedAt));
+}
+
+/** Human-readable duration for request copy and the live panel heading. */
+export function audioDurationLabel(limitMs: number | null = AUDIO_LIMIT_MS): string {
+  if (limitMs === null) return 'no time limit';
+  const seconds = Math.max(1, Math.round(limitMs / 1000));
+  if (seconds % 60 === 0) {
+    const minutes = seconds / 60;
+    return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  }
+  return `${seconds} second${seconds === 1 ? '' : 's'}`;
 }
 
 export function beingDisplay(being: Being): string {

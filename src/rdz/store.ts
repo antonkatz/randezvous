@@ -1,7 +1,12 @@
 import { createIdentity } from './crypto';
 import { randomTransferId } from './ids';
 import { NICKNAME_MAX_LENGTH, normalizeNickname } from './nickname';
-import type { RelayCounterState } from './relay-stats';
+import {
+  MAX_STORED_RELAY_SEEN,
+  selectRelaySeenEntries,
+  type RelayCounterState,
+  type RelaySeenEntry,
+} from './relay-stats';
 import type {
   Envelope,
   MaskRecord,
@@ -495,25 +500,17 @@ export async function loadRelayCounterState(now = Date.now()): Promise<RelayCoun
   const seen = (await request(
     db.transaction(RELAY_SEEN_STORE, 'readonly').objectStore(RELAY_SEEN_STORE).getAll(),
   )) as StoredRelaySeen[];
-  const fresh = seen.filter(
-    (entry) =>
-      typeof entry.id === 'string' &&
-      Boolean(entry.id) &&
-      typeof entry.expiresAt === 'number' &&
-      entry.expiresAt > now,
-  );
-  const freshIds = new Set(fresh.map((entry) => entry.id));
-  const expired = seen.filter((entry) => !freshIds.has(entry.id));
-  if (expired.length > 0) {
+  const selected = selectRelaySeenEntries(seen, now);
+  if (selected.remove.length > 0) {
     const tx = db.transaction(RELAY_SEEN_STORE, 'readwrite');
     const store = tx.objectStore(RELAY_SEEN_STORE);
-    for (const entry of expired) store.delete(entry.id);
+    for (const entry of selected.remove) store.delete(entry.id);
     await transactionDone(tx);
   }
   return {
     total: typeof counter?.total === 'number' ? counter.total : 0,
     days: counter?.days && typeof counter.days === 'object' ? counter.days : {},
-    seen: fresh.map((entry) => ({ id: entry.id, expiresAt: entry.expiresAt })),
+    seen: selected.keep,
   };
 }
 
@@ -531,25 +528,42 @@ export async function saveRelayCounterTotals(
   await transactionDone(tx);
 }
 
-export async function saveRelaySeen(id: string, expiresAt: number): Promise<void> {
+/**
+ * Persist a relay batch in one transaction. The store is bounded by
+ * MAX_STORED_RELAY_SEEN so a relay flood cannot grow IndexedDB indefinitely.
+ */
+export async function saveRelaySeenEntries(
+  entries: readonly RelaySeenEntry[],
+): Promise<void> {
+  if (entries.length === 0) return;
   const db = await openDb();
   const tx = db.transaction(RELAY_SEEN_STORE, 'readwrite');
-  tx.objectStore(RELAY_SEEN_STORE).put({ id, expiresAt } satisfies StoredRelaySeen);
+  const store = tx.objectStore(RELAY_SEEN_STORE);
+  for (const entry of entries) store.put({ id: entry.id, expiresAt: entry.expiresAt });
   await transactionDone(tx);
+  const count = await request(
+    db.transaction(RELAY_SEEN_STORE, 'readonly').objectStore(RELAY_SEEN_STORE).count(),
+  );
+  if (count > MAX_STORED_RELAY_SEEN) await pruneRelaySeenStore(db, Date.now());
 }
 
-/** Expired digests no longer prevent or belong to any relay. */
+export async function saveRelaySeen(id: string, expiresAt: number): Promise<void> {
+  await saveRelaySeenEntries([{ id, expiresAt }]);
+}
+
+/** Expired and excess digests no longer prevent or belong to any relay. */
 export async function pruneRelaySeen(now = Date.now()): Promise<void> {
-  const db = await openDb();
+  await pruneRelaySeenStore(await openDb(), now);
+}
+
+async function pruneRelaySeenStore(db: IDBDatabase, now: number): Promise<void> {
   const seen = (await request(
     db.transaction(RELAY_SEEN_STORE, 'readonly').objectStore(RELAY_SEEN_STORE).getAll(),
   )) as StoredRelaySeen[];
-  const expired = seen.filter(
-    (entry) => typeof entry.expiresAt !== 'number' || entry.expiresAt <= now,
-  );
-  if (expired.length === 0) return;
+  const selected = selectRelaySeenEntries(seen, now);
+  if (selected.remove.length === 0) return;
   const tx = db.transaction(RELAY_SEEN_STORE, 'readwrite');
   const store = tx.objectStore(RELAY_SEEN_STORE);
-  for (const entry of expired) store.delete(entry.id);
+  for (const entry of selected.remove) store.delete(entry.id);
   await transactionDone(tx);
 }

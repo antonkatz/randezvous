@@ -6,7 +6,7 @@ A permissionless, peer-to-peer rendezvous board.
 - No stored media.
 - Presence is announced with signed `PING` messages.
 - A rendezvous is just beings announcing `GOING` to a channel at a time.
-- Images and one-minute voice travel directly between browsers over WebRTC.
+- Images and live voice travel directly between browsers over WebRTC.
 - Local audio cues distinguish incoming media requests, voice start, and voice end.
 - The seed is a headless WebRTC peer. It can replay `PING`/`GOING` and relay `SIGNAL` over WebRTC, but has no being identity and cannot receive images or audio.
 
@@ -79,7 +79,7 @@ peer-assisted signalling; connected peers relay `SIGNAL` for other peers.
 8. `T + 3` removes the announcement from the channel. The being remains online and reachable.
 9. Images and voice can be requested directly from a verified being or inside a channel, and only between beings who have verified each other.
 10. An image offer shows the sender and a numeric size in MB only. The recipient must accept before any bytes move. Accepted images open heavily blurred until the recipient chooses **remove blur**.
-11. Audio is pairwise, lasts one minute, can be restarted, and never records or uploads.
+11. Audio is pairwise, has no time limit by default, can be restarted, and never records or uploads.
 12. A new request from a verified contact shows a toast at the top of the viewport and updates a pending-request count. The count opens a list with the sender, request type, and whether it came from a channel or directly.
 
 ## Network traffic
@@ -104,6 +104,10 @@ A request from a verified contact shows a toast at the top of the screen, whiche
 
 Each request can be accepted or declined from the list without opening its source channel. Requests from unverified beings remain ignored and are never counted or listed. Pending requests are session-only and are never uploaded or shared.
 
+## Public addresses
+
+Selecting the **live** status in the top bar opens a connection panel. **Check addresses** asks icanhazip.com's family-specific echo services for the public IPv4 and IPv6 address this network presents. The check runs only when pressed, reports a family the network cannot reach as **not available**, and never stores or shares the result. The traffic page never shows IP addresses or ICE candidates.
+
 ## Signalling privacy
 
 The **verified only** switch beneath the landing network traffic feed limits direct WebRTC mesh links and `SIGNAL` traffic to beings verified by the active mask. It is also available in the mask switcher, where the privacy card explains the policy. Enabling it closes existing unverified direct links; verifying a being makes that being eligible immediately. Turning it off restores the permissionless mesh.
@@ -124,9 +128,9 @@ The preference is off by default and persists separately for each mask. The head
 ## Voice
 
 - Pairwise only.
-- One minute per conversation, unlimited reconnections.
+- No time limit by default, unlimited reconnections.
 - Both sides consent and grant microphone permission.
-- Gentle pink progress bar, no numeric countdown.
+- Gentle pink progress bar only while a local duration cap applies, no numeric countdown.
 - Live only: no recording, transcription, or upload.
 
 ## Seed peer
@@ -155,7 +159,17 @@ Environment:
 | --- | --- | --- |
 | `PORT` | `8787` | HTTP + WebSocket port |
 | `HOST` / `RENDEZVOUS_HOST` | `::` | Listen address |
+| `RENDEZVOUS_MAX_SESSIONS` | `512` | Global live WebSocket sessions |
+| `RENDEZVOUS_MAX_PER_IPV4` | `32` | Live sessions per IPv4 address |
+| `RENDEZVOUS_MAX_PER_IPV6_PREFIX` | `32` | Live sessions per IPv6 `/64` |
+| `RENDEZVOUS_TRUST_PROXY` | unset | Set to `1` only behind a reverse proxy that supplies `X-Forwarded-For` |
 | `VITE_SEED_URL` | same-origin `/signal` | Build-time seed override |
+
+IPv6 is limited by `/64`, not `/128`, because one host can bind many privacy
+addresses. If the seed sits behind a reverse proxy, set
+`RENDEZVOUS_TRUST_PROXY=1` only when that proxy replaces the incoming
+`X-Forwarded-For`; without it every user counts as the proxy's address and the
+per-IPv4 limit will be reached by the thirty-third live session.
 
 ## Limitations
 

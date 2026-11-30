@@ -143,6 +143,7 @@ async function manager(): Promise<RtcManager> {
 
 async function audioManager(
   getUserMedia: () => Promise<MediaStream> = () => new Promise<MediaStream>(() => undefined),
+  options: { audioLimitMs?: number | null } = {},
 ) {
   vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: vi.fn(getUserMedia) } });
   const identity = await createIdentity();
@@ -175,7 +176,7 @@ async function audioManager(
     onAudioRequest: () => undefined,
     onAudioState: (session) => states.push(session),
     onAudioNotice: (message) => notices.push(message),
-  });
+  }, undefined, options);
   return { rtc, identity, peer, signals, states, notices };
 }
 
@@ -211,6 +212,29 @@ async function directSignalEnvelope(
     transferId,
     ...(data === undefined ? {} : { data }),
   });
+}
+
+async function makeIncomingAudioLive(
+  rtc: RtcManager,
+  identity: Awaited<ReturnType<typeof createIdentity>>,
+  peer: Awaited<ReturnType<typeof createIdentity>>,
+  transferId = 'incoming-voice',
+): Promise<FakePeerConnection> {
+  await rtc.handleSignal(
+    await signalEnvelope(peer, identity.humanId, 'audio-request', transferId),
+  );
+  await rtc.acceptAudio(transferId);
+  await vi.advanceTimersByTimeAsync(0);
+  await rtc.handleSignal(
+    await signalEnvelope(peer, identity.humanId, 'offer', transferId, {
+      sdp: { type: 'offer', sdp: 'v=0' },
+    }),
+  );
+  const pc = FakePeerConnection.instances.at(-1)!;
+  const event = new Event('track') as Event & { streams: MediaStream[] };
+  Object.defineProperty(event, 'streams', { value: [{} as MediaStream] });
+  pc.dispatchEvent(event);
+  return pc;
 }
 
 describe('image validation', () => {
@@ -1014,6 +1038,44 @@ describe('audio permission timing', () => {
 
     expect(notices).toEqual(['The voice request ended.']);
     expect(states.at(-1)).toBeNull();
+  });
+
+  it('keeps a voice conversation live past one minute when uncapped', async () => {
+    vi.stubGlobal('RTCPeerConnection', FakePeerConnection);
+    FakePeerConnection.instances = [];
+    const stream = { getTracks: () => [] } as unknown as MediaStream;
+    const { rtc, identity, peer, states } = await audioManager(() =>
+      Promise.resolve(stream),
+    );
+    await makeIncomingAudioLive(rtc, identity, peer);
+    expect(states.at(-1)?.phase).toBe('live');
+    expect(rtc.audioLimitMs).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(61_000);
+
+    expect(states.at(-1)?.phase).toBe('live');
+    rtc.stop();
+  });
+
+  it('ends a live voice conversation at a configured cap', async () => {
+    vi.stubGlobal('RTCPeerConnection', FakePeerConnection);
+    FakePeerConnection.instances = [];
+    const stream = { getTracks: () => [] } as unknown as MediaStream;
+    const { rtc, identity, peer, signals, states } = await audioManager(
+      () => Promise.resolve(stream),
+      { audioLimitMs: 60_000 },
+    );
+    await makeIncomingAudioLive(rtc, identity, peer);
+    expect(states.at(-1)?.phase).toBe('live');
+    expect(rtc.audioLimitMs).toBe(60_000);
+
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(states.at(-1)?.phase).toBe('live');
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(states.at(-1)).toBeNull();
+    expect(signals.some((entry) => entry.signal === 'audio-end')).toBe(true);
+    rtc.stop();
   });
 
   it('reports a lost outgoing voice connection instead of removing the panel silently', async () => {
