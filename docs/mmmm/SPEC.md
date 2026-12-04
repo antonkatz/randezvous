@@ -33,10 +33,14 @@ leaderboard, or protection against a modified client.
 - MMMM reuses the base's P-256 being identity, 88-bit word and emoji identifiers, signed
   envelopes, WebRTC mesh, peer-assisted signalling, flood-once relay, deduplication,
   clock-skew tolerance, seed bootstrap, verified-being display, and local nicknames.
+- Local being bans are browser-level and apply to the game. A banned being is never a room
+  peer, roster member, audio peer, witness, or score participant for this client.
 - MMMM adds the `MMMM` game envelope family defined by this spec. The base relay carries it
   as opaque signed game traffic. The base board, channel screens, request surfaces, and
   traffic view never display it, but relay counters count forwarded `MMMM` envelopes like
   any other valid signed application envelope.
+- The seed is a regular relay peer with an ephemeral being identity. It declares itself
+  untrustable, is never verified or pinned, and never joins a game.
 - MMMM does not use photographs or stored media. A room may opt into a live audio channel,
   but audio is always off by default and never starts automatically.
 - The base must not depend on MMMM. Removing `src/mmmm/` and the `/mmmm/` entry leaves the
@@ -51,7 +55,9 @@ leaderboard, or protection against a modified client.
 - No stored media, chat, teams, tournaments, or global leaderboard.
 - No always-on or recorded audio. Room audio is opt-in, live-only, and never transcribed,
   stored, or sent to a relay as media bytes.
-- No moderation authority. Words are UGC and are rendered as escaped text.
+- No moderation authority at play time. The dictionary is a fixed shared vocabulary, not a
+  reporting, blocking, or runtime moderation service, and it does not promise content
+  safety. Words are UGC and are rendered as escaped text.
 
 ---
 
@@ -64,6 +70,7 @@ leaderboard, or protection against a modified client.
 | **Full room** | A room whose confirmed roster has reached `maxPlayers`. |
 | **Game** | One run in a room, from a confirmed roster of 2+ to the points target or room death. |
 | **Round** | One seal, reveal, and score cycle. |
+| **Dictionary** | The content-addressed, immutable list of words a room accepts. |
 | **Seal** | A private commitment to one normalized word. |
 | **Reveal** | The word and nonce that open a seal. |
 | **Match** | Another player who revealed the same normalized word. |
@@ -75,6 +82,7 @@ leaderboard, or protection against a modified client.
 | **Event** | A seed-authored flash mob with a time window. |
 | **Audio room** | A room whose immutable configuration offers an optional live audio channel. |
 | **Audio channel** | A session-only, opt-in live voice mesh among confirmed players in an audio room. It is always off until each player enables it. |
+| **Banned being** | A being banned on this browser under the base's local ban policy. |
 
 ---
 
@@ -127,8 +135,11 @@ form around my rules.
 - The creator chooses `maxPlayers` and `pointsTarget` within the allowed bounds.
 - The creator chooses whether the room offers an audio channel. The choice is immutable
   like the rest of the configuration; changing it requires a new room.
-- Configuration is immutable. Changing capacity, target, or audio availability requires a
-  new room.
+- Every room pins the creator's current dictionary in its immutable configuration. The
+  creator does not edit the list or choose individual entries; a different dictionary
+  requires a new room.
+- Configuration is immutable. Changing capacity, target, audio availability, or dictionary
+  requires a new room.
 - The creator is not a host after creation. It has no special join, start, end, or record
   authority, including over audio.
 - The room appears in the graph as waiting until 2+ players are confirmed.
@@ -196,11 +207,14 @@ pressure me before the round ends.
 **Acceptance criteria**
 
 - On submission, I send a commitment to my normalized word and a random nonce.
+- Before a seal is published, the client checks the word against the room's dictionary and
+  refuses an unknown word with a visible explanation.
 - The word itself is not sent until the reveal phase.
 - One valid seal per player per round is accepted.
-- At reveal, I send the word and nonce. Every peer verifies that the hash matches.
-- A reveal without a matching seal, a wrong nonce, a wrong room, a wrong game, or a wrong
-  round is ignored.
+- At reveal, I send the word and nonce. Every peer verifies that the hash matches and that
+  the word is in the same dictionary.
+- A reveal without a matching seal, a wrong nonce, a wrong room, a wrong game, a wrong
+  round, or a word outside the dictionary is ignored.
 - A seal or reveal that arrives too late is dropped and, when local, explained.
 - Words render as escaped plain text, never markup.
 
@@ -212,6 +226,7 @@ more, so that the game rewards both agreement and expressive words.
 **Acceptance criteria**
 
 - Words are normalized before comparison.
+- Only words in the room's dictionary can match or score.
 - A player in a group of `n` players earns `(n - 1) × characters` points for the round.
 - A 3-way match on a 5-character word gives each player 10 points.
 - A solo word scores 0.
@@ -272,7 +287,7 @@ spamming every participant, so that records become more trustworthy over time.
 - A peer that cannot verify the record does not sign it and does not forward it.
 - A record never becomes globally authoritative. It is a locally held transcript with a
   growing set of witness signatures.
-- The seed may relay record traffic over WebRTC but is not a being and cannot sign a record.
+- The seed has an ephemeral being identity but never joins a game. It may relay record traffic over WebRTC; it never signs a record as a witness.
 - The force graph uses records, including an in-progress game's recorded participants, to
   link rooms.
 
@@ -376,15 +391,19 @@ that audio is never forced on me.
 - A room ID is 88 random bits rendered as 8 words and 11 emoji, using the base identifier
   encoding.
 - A room announcement is a signed `MMMM` envelope with payload kind `room`.
-- The payload carries `roomId`, `maxPlayers`, `pointsTarget`, and `audio`.
+- The payload carries `roomId`, `maxPlayers`, `pointsTarget`, `audio`, and `dictionary`.
 - `maxPlayers` is an integer from 2 to 16 inclusive. The default is 4. It counts the
   creator and every other player.
 - `pointsTarget` is an integer from 1 to 1,000 inclusive. The default is 25.
 - `audio` is a boolean that says whether the room offers an optional live audio channel.
   The default is `false`. It never means audio is on: an audio room still starts silent for
   every player.
-- Configuration is immutable. A different capacity, target, or audio availability requires
-  a new room ID.
+- `dictionary` is the ID of the immutable word list the room accepts. A creating client
+  pins its current dictionary; there is no separate creator choice.
+- Configuration is immutable. A different capacity, target, audio availability, or
+  dictionary requires a new room ID.
+- A client that does not have and cannot verify the pinned dictionary does not join the
+  room, seal, reveal, or verify its records. It may still show the room as unsupported.
 - A room announcement is valid for fifteen minutes from its signed `createdAt`.
 - Any player in the room may re-announce the exact same configuration with a fresh
   timestamp to keep the room discoverable.
@@ -429,6 +448,10 @@ that audio is never forced on me.
   game with its own game ID. Split games are valid records. They do not merge
   retroactively.
 - A roster claim from a peer outside the confirmed set never expands the set by itself.
+- A banned being is never confirmed, included in a round roster, or counted toward
+  capacity, even when another peer's claim lists it.
+- If excluding a banned being leaves fewer than 2 local confirmed players, the existing
+  split and abandonment rules apply.
 - Room audio follows the confirmed roster. A player outside the confirmed set is ignored by
   audio signalling and is not an audio peer.
 - A confirmed roster change is applied at the next round boundary:
@@ -510,20 +533,32 @@ that audio is never forced on me.
 - During the reveal grace, a sealed player publishes the `reveal` payload with its word and
   nonce.
 - A reveal is accepted only when a canonical seal exists, the commitment matches, the word
-  is valid, and the reveal belongs to the same room, game, and round.
+  is a valid dictionary entry under FR-8, and the reveal belongs to the same room, game,
+  and round.
 - A reveal that arrives while the local client is still in its think phase is held and not
   shown until the reveal phase. This keeps clock skew from rejecting a faster peer's valid
   reveal.
 - A reveal without a seal, a wrong nonce, a wrong word, a wrong round, or a duplicate is
   ignored.
 - Every peer verifies every accepted reveal against its seal.
+- A seal or reveal authored by a banned being is dropped by the base mesh and never enters
+  the local game state.
 - A player may not replace a seal or reveal after submission.
 - Missing reveals are **lost in thought** and score 0 for the round.
 - Words are rendered as escaped plain text. Markup, control characters, bidi overrides, and
   remote content are never rendered as active content.
 
-## FR-8 — Word normalization and scoring
+## FR-8 — Word normalization, dictionary, and scoring
 
+- Every room accepts only words that are entries in its pinned dictionary. A word outside
+  the dictionary is not a valid submission.
+- Membership is a validity rule, not a content policy. A broad dictionary still contains
+  slurs and explicit words; excluding them requires a filtered dictionary artifact.
+- The client normalizes the input, looks up the result in the pinned dictionary, and
+  rejects a miss locally before publishing a seal. The word field stays editable and the
+  rejection is visible.
+- A peer re-checks every revealed word against the same dictionary. A reveal outside the
+  dictionary is invalid even when its commitment opens the seal.
 - The submitted value is NFKC-normalized, trimmed, and converted with Unicode default
   lowercasing.
 - Internal whitespace is not allowed. The result must be a single token.
@@ -533,23 +568,51 @@ that audio is never forced on me.
   hyphen, and line breaks are rejected.
 - The token must contain 1–32 Unicode code points. The character count for scoring is the
   number of Unicode code points in the normalized token.
+- Dictionary entries are stored in the same normalized form. Membership is exact string
+  equality after normalization; no stemming, plural folding, accent folding, or spell
+  correction applies.
+- Entries are lowercase words and may include inflected forms, regional spellings,
+  apostrophes, and hyphens. Proper nouns, abbreviations, and entries containing digits are
+  excluded.
 - Two submissions match when their normalized forms are identical.
 - Groups are keyed by normalized word.
 - A player in a group of `n` players scores `(n - 1) × characterCount` for the round.
 - A solo group scores 0.
-- A player who did not both seal and reveal scores 0 for the round.
+- A player who did not both seal and reveal a valid dictionary word scores 0 for the round.
 - Round scores accumulate for the game. Scores never go negative.
 - There is no prompt, seed word, category, or chain between rounds. Every round is an
   independent free choice of one word. Words may repeat across rounds.
 - There is no bonus for the most-matched word. The target check happens after all scores
   for the round are applied.
-- An invalid word is rejected locally before a seal is published.
+
+### Dictionary artifact
+
+- A dictionary ID is `<language>-<digest>`, where `<language>` is a lowercase BCP 47
+  primary language subtag and `<digest>` is the unpadded base64url SHA-256 of the
+  canonical artifact bytes.
+- The canonical artifact is UTF-8, one normalized entry per line, LF line endings, sorted
+  by Unicode code point, with no byte-order mark, no empty lines, no duplicates, and a
+  final LF.
+- The artifact is immutable. Any change to its entries produces a new ID.
+- A client may bundle the artifact or fetch it by ID. Bytes must hash to the ID before the
+  dictionary is used. Any source is acceptable: the app bundle, HTTP, a seed, or a peer.
+- A release bundles a current dictionary for one or more languages. A room pins the ID
+  that was current when the room was created, so different releases can play together only
+  when both hold that artifact.
+- A client retains every verified artifact it has loaded and every artifact referenced by
+  a record it stores. A client that lacks the pinned artifact does not join, seal, reveal,
+  verify, or witness for that room or record.
+- The seal form stays disabled until the pinned dictionary is loaded and verified. If it
+  cannot be loaded, the room is read-only.
+- A dictionary artifact must be at most 8 MiB uncompressed and 2 MiB compressed per
+  language.
 
 ## FR-9 — Game and room records
 
 - Each peer builds its own record of each game from the signed envelopes it received.
 - A record contains:
   - the room announcement and immutable configuration;
+  - the pinned dictionary ID;
   - the game-start envelope, game ID, and starting roster;
   - every accepted roster change and the round boundary where it applied;
   - every round's canonical round start, round roster, seals, reveals, normalized words,
@@ -566,6 +629,8 @@ that audio is never forced on me.
   peer verified it.
 - The force graph uses recorded participants, including the in-progress game's recorded
   roster, to link rooms.
+- A ban never deletes or rewrites an existing stored record. Records created after the ban
+  never include the banned being.
 
 ## FR-10 — Lazy record witnesses
 
@@ -578,7 +643,8 @@ that audio is never forced on me.
 - A recipient that needs the body requests it in bounded chunks. Each chunk and the offer
   are signed by their sender.
 - The recipient verifies every signed envelope, every commitment, every reveal, the roster
-  changes, the round rules, the scores, and the final result.
+  changes, the round rules, the dictionary membership of every revealed word, the scores,
+  and the final result.
 - If the record is valid, the recipient adds a witness signature over the domain-separated
   record digest and stores the record.
 - After signing, the recipient forwards the offer to one other eligible peer that has not
@@ -589,10 +655,12 @@ that audio is never forced on me.
   same digest; their envelope authorship is authenticated separately.
 - Witness signatures accumulate. A record with more witnesses is displayed as more
   corroborated, never as globally authoritative.
-- The seed may relay record envelopes over WebRTC, but it cannot sign as a being and never
-  becomes a witness.
+- The seed may relay record envelopes over WebRTC. It has an ephemeral being identity, but
+  it never joins a game and never becomes a witness.
 - A record body must be at most 512 KiB. An oversized record is not offered or accepted.
 - Witness requests are rate-limited and bounded by the game's participant count.
+- A banned being is never offered a record, and its witness signature is not accepted or
+  counted as corroboration.
 
 ## FR-11 — Force-graph landing
 
@@ -672,8 +740,8 @@ that audio is never forced on me.
 - Audio media travels directly between browsers over WebRTC. `audio-state` and
   `audio-signal` carry only presence and SDP/ICE connection mechanics; they never carry
   audio bytes.
-- The seed is a headless relay for `MMMM` like any other envelope. It never joins a room,
-  seals, reveals, scores, or signs a record.
+- The seed is a headless relay for `MMMM` like any other envelope. It has an ephemeral
+  being identity, but it never joins a room, seals, reveals, scores, or signs a record.
 - Base WebSocket, HTTP, and bootstrap traffic never carry `MMMM`.
 - The base relay cache carries `MMMM` envelopes with these TTLs:
   - `room`: fifteen minutes from `createdAt`;
@@ -692,6 +760,8 @@ that audio is never forced on me.
 - The game displays no IP addresses, SDP, ICE candidates, signatures, or public keys except
   the local witness identity needed for record verification.
 - Seed event snapshots use the separate unsigned `mesh-events` control frame, not `MMMM`.
+- The base mesh drops every `MMMM` envelope authored by or addressed to a banned being
+  under the base's FR-28. The game never receives, stores, relays, or scores it.
 
 ## FR-14 — Bounds and abuse resistance
 
@@ -709,7 +779,8 @@ that audio is never forced on me.
 - A client accepts at most one current `audio-state` per author per room and at most one
   audio peer connection per other player. Audio signaling is bounded by room capacity and
   dropped when the author is not in the confirmed roster.
-- Words are limited by FR-8. Control, bidi, markup, URL, and oversized input is rejected.
+- Words are limited by FR-8: they must be short dictionary entries. Control, bidi, markup,
+  URL, and oversized input is rejected.
 - A client renders no arbitrary HTML, remote image, link, or media embedded in game traffic.
   Room audio arrives as a WebRTC media track, never as a game payload.
 - Room announcements and rosters are memory-only. Records are persistent. Game state is
@@ -771,10 +842,35 @@ that audio is never forced on me.
   receives this closes the corresponding audio connection immediately.
 - Only confirmed room players may publish audio state or audio signals, or accept an audio
   connection. A peer outside the confirmed roster is ignored.
+- A banned being is never an audio peer. Banning a player while audio is live closes that
+  audio connection immediately.
 - Audio is live only. It is never recorded, transcribed, uploaded, or included in a game
   record. Game records include the room's immutable `audio` flag but no audio envelopes.
 - The room UI shows audio as off, starting, on, or muted; shows how many other audio peers
   are connected; and always explains that enabling audio uses the microphone.
+
+## FR-18 — Local being bans
+
+- The game inherits the base's browser-level ban list. A banned being is absent from this
+  client's room panels, room rosters, round participants, scores, audio, and witness chains.
+- A banned being is never a room peer, confirmed roster member, starter, seal or reveal
+  author, score row, audio peer, or witness.
+- If the banned being is in this client's active room when the ban is created, the client
+  leaves the room immediately and shows a notice that names the ban. The room remains
+  available to everyone else.
+- If a banned being attempts to join a room this client is in, this client ignores it.
+  Other players may still confirm it, and the room may split under FR-4 rather than admit
+  the banned being to this client's roster.
+- A ban never deletes or rewrites an existing record. That record remains readable evidence
+  with its signed content. A participant row in a stored record may start a ban, but the
+  record itself is not rewritten or hidden.
+- New records and new witness chains never include a banned being. A record signed by a
+  banned witness is not counted as corroborated by that witness for this client.
+- The ban list is local. The game never transmits it, never includes it in a room payload,
+  record, or witness offer, and never learns another peer's ban list.
+- The game does not send or forward a targeted record offer, request, chunk, or signature
+  to a banned being. The base cannot inspect opaque `MMMM` payloads, so the game applies
+  this target check before publishing or relaying targeted record traffic.
 
 ---
 
@@ -795,10 +891,10 @@ information as a keyboard- and screen-reader-friendly list.
 When no open room is known after discovery, a quiet modal appears over the graph: **start a
 room**. It asks for **players** (default 4, 2–16) and **points to win** (default 25,
 1–1,000), plus an unchecked **offer a live audio channel** toggle. A short line explains
-that the creator is not a host, that configuration cannot change, and that audio never
-starts automatically. **create room** publishes the room and opens it. **not now** dismisses
-the dialog and reveals the graph and event panel. The dialog does not trap focus, and Escape
-dismisses it. It appears automatically at most once per landing load.
+that the creator is not a host, that configuration cannot change including the word list,
+and that audio never starts automatically. **create room** publishes the room and opens it.
+**not now** dismisses the dialog and reveals the graph and event panel. The dialog does not
+trap focus, and Escape dismisses it. It appears automatically at most once per landing load.
 
 ## VS-3 — The events panel
 
@@ -844,10 +940,11 @@ says **locally verified** and **witnessed by**.
 ## VS-8 — Failures
 
 Failures use the base's bottom-centre status notice: **This room is full.**, **This room is
-dead and cannot be joined.**, **The thinking window closed before your word arrived.**,
-**Your seal did not reveal. The round scored you zero.**, **This record did not verify.**,
-and **The seed event list is unavailable.** Each explains the cause and the next step. They
-never cover the word field or block the next round.
+dead and cannot be joined.**, **That word is not in the room's word list.**, **This room
+uses a word list this release does not have.**, **The thinking window closed before your
+word arrived.**, **Your seal did not reveal. The round scored you zero.**, **This record
+did not verify.**, and **The seed event list is unavailable.** Each explains the cause and
+the next step. They never cover the word field or block the next round.
 
 ## VS-9 — Phone and reduced motion
 
@@ -865,6 +962,15 @@ connected, a **mute** action, and **turn off**. Muting reads **audio on · muted
 the action to **unmute**; playback continues. Turning audio off returns the strip to **audio
 off** and stops every microphone track. When a text-only room is selected, the panel says
 **text only** and no audio strip appears.
+
+## VS-11 — Banning in a room
+
+A player's row in the room panel and the being panel offer **ban being** with the same
+confirmation as the base. Confirming removes the player from the room view immediately. If
+the banned player was in this client's active room, the client returns to the landing page
+with the notice **Banned. You left the room.** The room stays in the graph for everyone
+else. A banned player who tries to join later is never shown in this client's roster, and
+the room may split rather than include them.
 
 ---
 

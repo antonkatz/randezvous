@@ -117,3 +117,72 @@ not rewrite history without a reason.
     distinct-envelope, deduplication, and day-bucket rules as `PING`, `GOING`, and
     `SIGNAL`. The base traffic log still does not list MMMM envelopes. This supersedes the
     "never counts them" clause in decision 20.
+
+## 2026-12-03 — Dictionary-gated words
+
+27. **Words must be dictionary entries.** A room pins a content-addressed dictionary and
+    rejects any submission that is not an entry. This is a gameplay rule, not moderation:
+    the list is fixed by the artifact and is never judged at play time. The rule removes
+    keyboard mash and private spelling conventions from scoring.
+28. **Room config gains `dictionary`.** `room`, room announcements, records, and dead-room
+    rows carry the dictionary ID. The creator does not choose it; the room pins the
+    client's current dictionary. A client without that artifact shows the room as
+    unsupported and cannot join or verify. Adding the required field is a breaking
+    protocol change, so implementation lands under a major version bump.
+29. **Reference size.** Measured candidates: ENABLE is 172,823 words, 1.67 MiB raw,
+    454 KiB gzip -9, and 370 KiB brotli. The larger dwyl `words_alpha` list is 370,105
+    words, 4.04 MiB raw, and 1.05 MiB gzip. The smaller `popular.txt` list is 25,322 words,
+    206 KiB raw, and 69 KiB gzip. The target is ENABLE-sized: about 1.7 MiB raw and
+    450 KiB compressed, well under the spec's 8 MiB / 2 MiB cap. The popular list is the
+    fallback if the long tail proves too obscure; it fits in about 70 KiB compressed. The
+    first artifact is English (`en`). The final source and license must be confirmed
+    before vendoring; ENABLE is the current candidate.
+30. **Storage and lookup.** Ship the artifact as a static asset, gzip or brotli compressed,
+    decompress with `DecompressionStream`, and keep one sorted newline-delimited string in
+    memory. Membership is binary search; do not build a `Set` of 173k strings and do not
+    stem. Entries are pre-normalized with the same NFKC and lowercase transform as
+    submissions. Load lazily at first room join, but finish before the seal form enables.
+31. **Artifact retention and updates.** The current artifact is bundled. The client caches
+    verified artifacts in IndexedDB and retains artifacts referenced by stored records. A
+    dictionary update is a new ID and never rewrites an existing room. An artifact is
+    dropped only when no stored room announcement or record references it.
+32. **Content policy.** Exclude proper nouns, abbreviations, entries containing digits, and
+    possessives; include inflections. ENABLE has no apostrophe or hyphen entries, so
+    contractions and hyphenated compounds are rejected unless a later artifact adds them.
+    ENABLE also contains slurs and explicit sexual terms, so it is a validity list, not a
+    safety-filtered list. Offensive entries are not filtered at runtime and the list makes
+    no content-safety promise.
+33. **Legacy records and dead rooms.** Records and dead-room rows written before the
+    dictionary rule have no dictionary ID. They remain readable and display their stored
+    words, but are not revalidated against a dictionary and cannot gain new witnesses under
+    the dictionary rule.
+
+## 2026-12-03 — Seed identity
+
+34. **The seed has an ephemeral being identity.** The seed generates a fresh P-256 keypair
+    per process and appears as a regular relay peer with a being ID. It is labelled
+    `seed: <domain>`, declares itself untrustable, and is never verified or pinned; the
+    being ID rotates on restart. It never joins a room, seals, reveals, scores, or witnesses
+    a record. It may relay `MMMM` and serve cached envelopes, but it is not a game
+    participant.
+
+## 2026-12-03 — Local bans in the game
+
+35. **The base ban list is the game's ban list.** Bans are browser-level, shared across
+    masks, and read by MMMM through the base. The game adds no ban payload, no room rule,
+    and no new envelope kind. A ban is never transmitted or learned from peers.
+36. **Banning an active-room player leaves the room immediately.** The client removes the
+    player from its view and returns to the landing page with a notice. This avoids a
+    confirmed roster that still contains a banned being and avoids waiting out a room that
+    can no longer converge from this client's side. The room remains live for everyone else.
+37. **A banned joiner is ignored, not evicted.** If a banned being joins a room this client
+    is already in, the client does not auto-leave, because that would let a ban trigger a
+    kick by joining. It ignores the being and lets the existing split rules handle the
+    roster. Other players may still play with them.
+38. **Records are evidence, not editable state.** A ban does not rewrite an existing record
+    or its signatures. Records created after the ban never include the banned being, and a
+    banned witness signature is not counted as corroboration for this client.
+39. **Ban UI surfaces.** The being panel and room player rows offer **ban being** with the
+    base confirmation. The banned-beings list and unban action live in the base's local
+    safety surface, not in a room. A ban made in a room and a ban made from the base share
+    one list and take effect immediately in both products.

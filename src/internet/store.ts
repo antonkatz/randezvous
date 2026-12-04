@@ -133,10 +133,12 @@ export async function createMaskRecord(): Promise<MaskRecord> {
 export async function loadMaskState(): Promise<MaskState> {
   if (!persistenceRequested) {
     persistenceRequested = true;
+    // Persistence is best effort. Firefox can leave this request pending until
+    // the user answers a permission prompt, so never gate startup on it.
     try {
-      await navigator.storage?.persist?.();
+      void Promise.resolve(navigator.storage?.persist?.()).catch(() => undefined);
     } catch {
-      // Persistence is best effort.
+      // A synchronous storage failure is also non-fatal.
     }
   }
   const db = await openDb();

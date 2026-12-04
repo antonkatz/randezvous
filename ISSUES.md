@@ -190,6 +190,93 @@ The new server bounds are real, but `MAX_SESSIONS = 512` is global and counts un
 
 **Resolution:** admission is now capped at 32 live sessions per IPv4 address and 32 per IPv6 `/64` prefix, alongside the global 512. IPv4-mapped IPv6 addresses normalize to IPv4, and IPv6 is grouped by `/64` because one host can bind many `/128` privacy addresses. `X-Forwarded-For` is honoured only with `RENDEZVOUS_TRUST_PROXY=1`; the limits are configurable. Authenticated-session reservation/eviction remains a possible future refinement, but one address or prefix can no longer consume the whole global budget by itself.
 
+## 2026-12-03 — Seed identity and archive replication (design)
+
+Review date: 2026-12-03. Scope: planned ephemeral seed identity, 200 MB MMMM relay cache,
+manifest records, generic envelope fetch, background archive replication, and peer-side
+record pinning. These controls are implementation requirements, not verified fixes; none of
+this work is in the current tree yet.
+
+### S1. Seed identity rotates and is not a trust anchor — **PLANNED**
+
+- The seed generates a fresh P-256 keypair at process start and keeps it in memory only. No
+  private key is written to disk, and the being ID rotates on restart or redeploy.
+- The stable deployment address is the configured origin/domain plus TLS. Clients label the
+  connected seed `seed: <domain>` and treat it as untrusted infrastructure. There is no seed
+  verification, pinning, or “trusted seed” state.
+- The seed declares `untrustable: true` in its signed `PING`. Clients must not offer
+  verification or pinning for it and must clear any existing pin when they observe the
+  declaration. The flag is self-signed, so another peer cannot set it on the seed’s behalf,
+  and it grants no privileges.
+- The seed may sign its own `PING` and fetched-envelope responses. Clients verify every
+  signature and ID; the seed still cannot author messages as another being.
+- Deployment policy forbids the seed from joining an MMMM game, sealing, revealing, scoring,
+  witnessing a record, or acting as an image/audio endpoint. Its verified-only signalling
+  exemption is by connection role.
+- Residual: the domain/TLS still identifies the deployment, but a rotating seed ID provides
+  no long-term authenticity by itself. Untrustable is a self-declaration, not a security
+  boundary.
+
+### S2. The 200 MB archive cache is a memory/eviction DoS target — **PLANNED**
+
+- Keep the existing global session cap, per-IPv4 and per-IPv6-`/64` caps, 60-second auth
+  deadline, and size-weighted per-session token bucket.
+- Add a global MMMM byte budget, a per-record maximum, and per-game/per-publisher fair-share
+  quotas so one identity cannot fill the whole cache.
+- Evict by least-recently-used order; there is no time-based expiry. Live and complete
+  entries compete for the same budget. Never replay the whole 200 MB at connection time.
+- Background archive replication must use a per-peer queue with a low byte-rate cap, a
+  global egress cap, deduplication/acknowledgement, and a pause whenever live game traffic is
+  pending, the peer is in a game, the tab is hidden, or the data channel is backed up.
+- Account serialized bytes separately from V8 heap overhead and leave deployment headroom.
+- Residual: permissionless identities can churn LRU; the seed cache is process-memory only
+  and is lost on restart.
+
+### S3. Generic envelope fetch can be abused for amplification or enumeration — **PLANNED**
+
+- Accept fetch requests only from authenticated mesh sessions. Rate-limit requests per
+  session and cap both the number of requested IDs and the response bytes.
+- Respond only to the requester, never broadcast a response. If wants are broadcast, add
+  random jitter and deduplicate responses.
+- Serve only envelopes already validated on ingest; verify the ID and signature, and never
+  serve malformed, expired, or unvalidated rows.
+- Do not offer a general cache listing. Envelope IDs are SHA-256 content hashes; a peer may
+  fetch only IDs it already knows from a manifest or message.
+- Apply the same limits to the seed and browser peers; the seed is not a privileged source.
+- Residual: anyone with a manifest can fetch its envelopes while a holder retains them.
+
+### S4. Record compaction must not be attacker-controlled — **PLANNED**
+
+- Do not delete round envelopes merely because a `record-offer` or `record-chunk` claims a
+  `gameId`. Verify the complete chunk set, decoded `bodySize`, SHA-256 digest, and
+  `roomId`/`gameId` first.
+- Delete only envelopes actually covered by the verified record. Do not delete unrelated
+  rounds, live games, or another record variant for the same game.
+- Cap manifest IDs and record bodies, reject duplicates/malformed IDs, and rate-limit record
+  traffic.
+- If records become manifests, the seed needs no compaction and must not interpret game
+  bodies beyond the minimum needed for fetch/caching.
+- Residual: a record with a valid digest is still only evidence; clients must verify the
+  signed envelopes, commitments, and scores.
+
+### S5. Peer record storage can exhaust quota — **PLANNED**
+
+- Enforce a byte budget of 200 MB or less, with a 512 KiB per-record maximum. Remove the
+  arbitrary 512-record count cap; evict by oldest `endedAt` when over budget.
+- Pin records for games played by any local mask. The 200 MB budget then applies to archive
+  records only, or the app stops saving new records when owned records alone exceed it;
+  never silently evict owned games.
+- Use `navigator.storage.estimate()` to adapt downward and surface whether
+  `navigator.storage.persist()` was granted. Persistence is best-effort: private browsing,
+  quota pressure, or clearing site data can still remove records.
+- Keep a lightweight metadata index for lazy loading. Do not load the full 200 MB into memory
+  at startup, and do not render unverified or malformed stored records.
+- When the last record for a dead room is removed, remove the dead-room entry and its graph
+  node. If a manifest remains but envelopes are missing, show the record as missing data
+  rather than verified.
+- Residual: owned records can grow past the archive budget up to the browser quota; export
+  and explicit user deletion are the only hard guarantees.
+
 ## 🟡 Low severity / hardening
 
 | # | Issue | Location |

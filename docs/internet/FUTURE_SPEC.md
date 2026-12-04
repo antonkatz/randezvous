@@ -18,8 +18,36 @@ The owner of a photograph eventually sees which beings received a copy through R
 
 - Per-message-type sharing scopes, for example sharing `GOING` only with beings I am connected to.
 - Shareable links.
-- Local automatic banning of peers that send invalid `PING` messages. Bans are not gossiped or network-wide.
+- Local automatic banning of peers that send invalid `PING` messages. This is separate from
+  the personal being ban in the main spec; bans are not gossiped or network-wide.
 - Richer circle behavior beyond pinning a rendezvous ID.
+
+## Roadmap — on-device speech-to-text
+
+Speculative technology notes, not current requirements.
+
+Measured in 2026, local English speech-to-text is small enough to revisit:
+
+- **Moonshine Tiny (streaming):** about **34 MB** of weights, a streaming encoder, and
+  roughly 0.1–0.8 s to first output depending on device. Confirm the model license before
+  shipping.
+- **Whisper Tiny:** about 39 MB as uint8/WebAssembly or 73 MB as fp16/WebGPU.
+- **Whisper Base:** about 85 MB.
+
+Potential future uses:
+
+- **Optional voice input for one word.** Transcribe locally, show the candidate, require
+  confirmation, then run the normal dictionary lookup. It must not leak the sealed word
+  when room audio is active.
+- **Optional local captions** for accessibility. This would require explicit opt-in and a
+  change to the current promise that room audio is never transcribed.
+- **Local audio-level controls**, such as per-player mute or ducking, without any
+  transcription.
+
+Not a fit for moderation or shared game rules: on-device transcripts differ, accents and
+crosstalk create false positives and misses, multi-stream inference scales with room size,
+and live bleeping adds latency. A speech-to-text model can help curate a word list offline,
+but the shipped list and every rule that affects scoring must stay deterministic.
 
 ## Legacy code archive
 

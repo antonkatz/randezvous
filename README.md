@@ -85,8 +85,10 @@ The base is a permissionless, peer-to-peer rendezvous board.
 - A rendezvous is just beings announcing `GOING` to a channel at a time.
 - Images and live voice travel directly between browsers over WebRTC.
 - Local audio cues distinguish incoming media requests, voice start, and voice end.
-- The seed is a headless WebRTC peer. It can replay `PING`/`GOING` and relay `SIGNAL` over
-  WebRTC, but has no being identity and cannot receive images or audio.
+- The seed is a headless WebRTC peer with an ephemeral being identity. It appears as
+  `seed: <domain>`, declares itself untrustable, is never verified or pinned, can replay
+  `PING`/`GOING` and relay `SIGNAL`/`MMMM` over WebRTC, and never joins a game or receives
+  images or audio.
 
 The canonical specification is [`docs/internet/SPEC.md`](docs/internet/SPEC.md). Deferred
 features are in [`docs/internet/FUTURE_SPEC.md`](docs/internet/FUTURE_SPEC.md). The old spec
@@ -148,12 +150,13 @@ remains available for bootstrap, and public `PING`/`GOING` discovery stays open.
 MMMM is a real-time one-word matching game built on the same mesh and identity as the
 internet base.
 
-- A **room** is a public, channel-like entity with an immutable capacity and points target.
-  Defaults are 4 players and 25 points. A room may also offer an optional live audio
-  channel; audio is always off by default and each player opts in after joining.
+- A **room** is a public, channel-like entity with an immutable capacity, points target, and
+  word list. Defaults are 4 players and 25 points. A room may also offer an optional live
+  audio channel; audio is always off by default and each player opts in after joining.
 - A game starts automatically with 2+ confirmed players. Players can join until the room is
   full; late joiners enter the next round.
-- Every round, each player seals one word. Only the hash is exchanged at first.
+- Every round, each player seals one word from the room's word list. Only the hash is
+  exchanged at first.
 - The think clock starts at 20 seconds. Each submission adds 10 seconds up to 60 seconds,
   and a round ends immediately when every player has submitted.
 - Words reveal together and every peer verifies every hash.
@@ -262,7 +265,8 @@ Alternatively use the production TLS deployment.
 - Messages dated more than one minute in the future are rejected. Ordinary phone/desktop
   clock skew up to one minute is tolerated; larger skew makes the affected request time out
   with a visible notice instead of hanging.
-- Auto-banning peers that send invalid `PING` timestamps is deferred.
+- Personal being bans are specified in the base spec but not implemented yet. Auto-banning
+  peers that send invalid `PING` timestamps is a separate deferred feature.
 - MMMM rooms are live, but there is no global leaderboard or authoritative record store.
   Records are local transcripts with witness signatures. The room graph is local to the
   records and announcements a peer has seen.

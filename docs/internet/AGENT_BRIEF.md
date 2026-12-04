@@ -18,6 +18,7 @@ This file is the compact handoff from the specification conversation. It is cont
 - Multiple masks are implemented with one active identity, per-mask verification, and a mask switcher.
 - `README.md` describes the current app.
 - Local being nicknames and direct verified-being photo and voice requests are implemented. The top request toast and pending-request count and list are implemented for both direct and channel requests.
+- Local being bans are specified by US-25 and FR-28 but are not implemented yet. The implementation todo is below.
 - Network traffic includes durable count-only relay totals for this browser and in-memory totals for the connected seed, broken down by local day. Neither surface stores message content or peer metadata.
 - Remaining deviations: no TURN, no universal reachability, seedless first contact is out of scope, and the peer registry only helps when a signalling path exists.
 
@@ -77,6 +78,16 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 - Pending request state is session-only and never persisted or shared.
 - Request toasts are distinct from the bottom failure notices.
 
+### Local safety
+
+- Any being can be banned locally from a surface that shows its canonical identity. A ban is browser-level, shared across masks, stored in IndexedDB, and bounded to 1,024 entries.
+- A ban is silent and never gossiped. The banned being is not notified, no other peer or the seed learns about it, and the ban does not hide this browser from the banned being.
+- Banned traffic is dropped after signature and author-key verification, before state, relay, replay, counters, storage, or rendering. A `SIGNAL` authored by or addressed to a banned being is dropped.
+- A ban tears down existing connections, image transfers, audio sessions, pending requests, and toasts. It hides the being from presence, channels, search, requests, and both products.
+- A ban overrides verification without deleting it. Unbanning restores the verification and nickname, but does not replay traffic dropped during the ban.
+- The connected seed is exempt by connection role. Local masks cannot be banned.
+- The banned-beings list and unban action live in the local safety surface, never in a room payload or record.
+
 ### Identity and IDs
 
 - Persistent P-256 keypair in IndexedDB; private key as a non-extractable `CryptoKey`.
@@ -98,7 +109,8 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 - Presence expires locally after 5 minutes without a fresh `PING`.
 - Bounded time rule: a message may be up to one minute ahead of the receiver's clock. Farther-future messages are invalid. This tolerates ordinary network and phone/desktop clock skew.
 - `PING` uses flood-once relay.
-- Local auto-ban for invalid `PING` creators is deferred. The current build rejects the message.
+- A signed `PING` may declare `untrustable: true`. That peer is never verified or pinned, and any existing verification/pin is cleared. The seed uses this declaration.
+- Local auto-ban for invalid `PING` creators is deferred; it is separate from the personal ban in FR-28. The current build rejects the message.
 
 ### Rendezvous announcements
 
@@ -142,9 +154,9 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 - Default seed: `randezvous.instanthero.ca`.
 - The seed is optional. Everything must work with zero configured seeds if at least one known peer exists.
 - The seed is a long-running, in-memory-only headless WebRTC peer.
-- It is not a being: no being ID, no being `PING`, never in the being list.
-- It may receive, cache, replay, and forward `PING`, `GOING`, and `SIGNAL` only over WebRTC data channels.
-- It never accepts, stores, or relays images or audio.
+- It creates a fresh P-256 keypair per process, derives an ephemeral being ID, and appears in the being list as `seed: <domain>`. It declares itself untrustable, is never verified or pinned, and its being ID rotates on restart.
+- It may receive, cache, replay, and forward `PING`, `GOING`, `SIGNAL`, and `MMMM` only over WebRTC data channels.
+- It never joins an MMMM game, witnesses a record, or accepts/stores/relays images or audio.
 - It has no durable state.
 - It follows the same signature, dedup, expiry, and relay rules.
 - The first connection to the seed may use one HTTPS/WebSocket SDP/ICE exchange, then WebRTC. Bootstrap messages are not application messages.
@@ -264,8 +276,9 @@ Work in this order and keep the build green as often as practical:
    - Search/filter.
 
 4. **Seed peer**
-   - In-memory peer with no being identity and no media.
-   - Relay and replay `PING`, `GOING`, `SIGNAL`.
+   - In-memory peer with an ephemeral being identity and no media.
+   - Appears as `seed: <domain>`, declares itself untrustable, and is never verified or pinned.
+   - Relay and replay `PING`, `GOING`, `SIGNAL`, `MMMM`; never joins a game.
    - HTTPS bootstrap SDP/ICE exchange, then WebRTC.
    - Optional seed configuration and default seed address.
    - Tests proving the network works with the seed removed.
@@ -305,6 +318,20 @@ Work in this order and keep the build green as often as practical:
    - Update `package.json`, scripts, metadata, and deployment notes.
    - Document the default seed and how to run with no seed.
    - Keep `docs/internet/SPEC.md` canonical; update it when a decision changes behavior.
+
+## Implementation todo — local being bans
+
+Specified by US-25 and FR-28. Not implemented yet.
+
+- [ ] **Store and schema.** Add a browser-level `bans` IndexedDB object store in the `rdz` database: `{ humanId, publicKey, bannedAt }`, keyed by `humanId`, with a key-binding check. Bump the database version in `onupgradeneeded` without disturbing masks, verifications, pins, registry, counters, or messages. Cap at 1,024 with a visible refusal at the bound. Load at startup and keep an in-memory `Set` for O(1) checks. Missing stores migrate to empty. Broadcast changes across open tabs and re-read before render if a broadcast is missed.
+- [ ] **Mesh gate.** After signature and author-key verification, drop envelopes whose author is banned and `SIGNAL` envelopes whose target is banned. Ensure dropped traffic is not cached, relayed, replayed, counted, stored, or rendered. Do not relay banned `PING`, `GOING`, `SIGNAL`, or `MMMM`.
+- [ ] **Peer lifecycle.** Never offer a direct mesh connection to a banned being; refuse inbound offers. Close an existing data or media connection and cancel image/audio transfers. Do not reconnect through the seed or another peer.
+- [ ] **Base state and UI.** Remove banned beings from presence, the board, channels, search, request lists, toasts, and being panels. Add **ban being** to the being panel with confirmation and a bottom notice. Add a **banned beings** list with full IDs, ban dates, and **unban** to the masks/safety surface. Explain that the ban is local, silent, not a report, and bypassable by a new mask.
+- [ ] **Verification and nicknames.** Make the ban override verification and nickname display without deleting either record. Restore both on unban. Reject verify and nickname actions for a banned being.
+- [ ] **MMMM.** Exclude banned beings from room discovery, capacity, rosters, starters, seals, reveals, scores, audio, and witness chains. Leave the active room immediately on ban with a notice. Ignore a banned joiner and let FR-4 split rather than auto-leave. Keep historical records unchanged. Drop targeted record traffic addressed to a banned being in the game layer.
+- [ ] **Seed exemption.** Exempt the connected seed by connection role, including its rotating being ID. Do not offer a ban action for the seed label.
+- [ ] **Tests.** Unit: store CRUD, cap, migration, key mismatch, self/local-mask rejection, seed exemption. Integration: drop/relay/counter behavior for each envelope type, target-side `SIGNAL` drop, teardown of media, cross-tab propagation. E2E: ban from a being panel, immediate disappearance, reload persistence, mask-switch persistence, unban restore, second-tab propagation, MMMM leave-on-ban and ignore-joiner.
+- [ ] **Docs.** Keep `docs/internet/SPEC.md` and `docs/mmmm/SPEC.md` canonical, log implementation choices in the decisions files, and update the status line in this brief when complete.
 
 ## Definition of done
 

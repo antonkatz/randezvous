@@ -33,7 +33,7 @@ As anyone arriving at RDZ, I want to see every rendezvous that has been set, so 
 
 **Acceptance criteria**
 
-- The landing page lists every unexpired rendezvous channel and the full list of beings currently online.
+- The landing page lists every unexpired rendezvous channel and every being currently online that is not banned on this browser.
 - Every rendezvous is public. There is no private or unlisted option.
 - Each rendezvous entry shows the rendezvous's emoji ID, its scheduled time as `HH:mm`, and its participants.
 - A rendezvous announcement disappears from its channel board at its scheduled time plus 3 minutes.
@@ -71,7 +71,9 @@ As anyone on the board, I want to see every being currently online, so that I kn
 **Acceptance criteria**
 
 - The online list is derived from unexpired `PING` messages.
+- A being banned on this browser never appears in the online list, search, a channel, a request, or a game surface. FR-28 overrides every visibility rule in this section.
 - The list includes the active mask, marked as me. It is not treated as another being.
+- The connected seed appears in the list while connected, labelled `seed: <domain>`. It declares itself untrustable by design, is never verified or pinned, and offers no direct media action.
 - There is no cap or allowlist on the number of online beings.
 - Presence is best effort and limited to the connected peer graph.
 - Verified beings are shown before unverified beings.
@@ -89,6 +91,7 @@ As anyone, I want to search beings who are online, select one, verify their iden
 **Acceptance criteria**
 
 - I can search the online beings by word or emoji.
+- Beings banned on this browser are excluded from search and can never be verified while banned.
 - Selecting a being opens an optional verification step.
 - After verifying, I can save that being as verified locally.
 - Verified state persists in this browser with my identity.
@@ -127,6 +130,7 @@ As anyone, I want to see the beings I have verified even when they are offline, 
 - Verified beings are stored locally with my persistent identity.
 - A verified being who is offline remains visible with an offline state.
 - A verified being returns to the online list when a fresh `PING` arrives.
+- A banned being is hidden even when previously verified. The verification record is preserved and returns if the ban is lifted.
 - No account or central contact list is involved.
 
 ### US-9 — I can save a received photo before dismissing it
@@ -283,7 +287,7 @@ As a being with a private mesh policy, I want a clear enable/disable switch that
 - Enabling the preference closes existing direct mesh links to unverified beings.
 - Verifying a being makes that being eligible for direct signalling immediately; unverifying a being removes eligibility immediately.
 - Disabling the preference restores direct mesh signalling with unverified beings.
-- The seed remains available as headless bootstrap infrastructure. Public `PING` and `GOING` discovery stays open, so unverified beings remain visible and can still be verified.
+- The seed remains available as headless bootstrap infrastructure. Public `PING` and `GOING` discovery stays open, so ordinary unverified beings remain visible and can still be verified; peers that declare themselves untrustable remain visible but are not verification targets.
 - Channel and media connections continue to require mutual verification regardless of the switch.
 
 ### US-18 — I am introduced to my mask on first load
@@ -315,6 +319,7 @@ As someone who has verified a being, I want to add or change a local nickname fo
 - The nickname is never signed, sent, or shared with any peer.
 - Changing or clearing a nickname does not change the being's ID, verification state, or verification sequence.
 - Only a verified being can be named or shown with a nickname. A nickname stored for a being who is later unverified is hidden and returns if the being is verified again.
+- A nickname stored for a banned being is hidden while the ban is active and returns on unban.
 - Saving an empty nickname clears it and restores the normal identifier display.
 - Being search and the landing filter match nicknames in addition to the word and emoji representations.
 
@@ -328,7 +333,7 @@ As someone who has verified another being, I want to start a photo handoff or a 
 - The same two actions remain available for verified online beings inside a rendezvous channel. The direct path is an addition, not a replacement.
 - A direct request does not require a `GOING` announcement, an existing rendezvous, an active channel screen, or a scheduled time.
 - I can start a direct request only with a being I have locally verified. The request is delivered only when that being has also verified me locally; otherwise it is ignored as an unverified `SIGNAL` and never becomes pending.
-- Direct actions are not offered for an offline being, a being I have not verified, or my own entry.
+- Direct actions are not offered for an offline being, a being I have not verified, my own entry, or a being banned on this browser.
 - A direct photo request follows the same image consent, size limit, one-outgoing-transfer rule, cancellation, timeout, and failure rules as a channel photo request.
 - A direct voice request follows the same microphone consent, duration (uncapped by default), mute/end controls, cancellation, timeout, and failure rules as a channel voice request.
 - The receiver can accept or decline a direct request from any screen without opening a rendezvous channel.
@@ -350,7 +355,7 @@ As a receiver, I want a toast at the top of the viewport whenever a verified con
 - Several requests arriving close together may share one toast, provided it states how many requests are pending and identifies the newest sender.
 - If the document is hidden when the request arrives, the request toast appears when the document becomes visible. The existing incoming-request cue still plays at arrival.
 - The request toast does not accept, decline, or otherwise answer the request. The request remains pending until I act on it.
-- No toast is shown for a request I initiated, for my own entry, or for an inbound `SIGNAL` from an unverified being that is ignored.
+- No toast is shown for a request I initiated, for my own entry, for a banned being, or for an inbound `SIGNAL` from an unverified being that is ignored.
 - A request toast is visually distinct from a failure notice. Failure notices remain at the bottom of the viewport.
 
 ### US-22 — I can see and open my pending connection requests
@@ -361,6 +366,7 @@ As a receiver, I want a small count at the top of the page showing how many inco
 
 - A small count at the top of the page shows the number of incoming photo and voice requests that are pending an answer. It includes both direct requests and requests received in a rendezvous channel.
 - A pending request is an unanswered request, not a request from a being whose identity is unverified. Requests from unverified beings are ignored and are never counted or listed.
+- Banning a being removes its pending requests and notifications immediately. A banned being is never counted or listed.
 - The count is visible on the landing page, inside a rendezvous channel, and on the network traffic page, and it is hidden when no requests are pending.
 - The count has an accessible name that includes the number, and its meaning does not rely on colour alone.
 - Selecting the count opens a pending-request list. Selecting it again, or closing the list, returns to the previous screen.
@@ -390,7 +396,7 @@ As anyone watching the network, I want a durable count of the distinct messages 
 - The seed reports its counters to connected peers as display-only control metadata over the WebRTC data channel. It never sends them as `PING`, `GOING`, or `SIGNAL`, over WebSocket or HTTP, or inside bootstrap traffic.
 - Clearing the session traffic log does not reset any all-time or daily relay count.
 - The breakdown retains no message content, identity, peer, or payload data. Only aggregate counts and the opaque, expiring deduplication state needed to avoid counting the same message twice may be stored.
-- The seed section explains, in plain language, what a seed peer is: an always-on headless relay that helps browsers find each other, is not a being, never handles photographs or voice, and forgets its counts when it restarts. When no seed is connected, the section says so instead of showing zero or stale figures as current.
+- The seed section explains, in plain language, what a seed peer is: an always-on headless relay that helps browsers find each other, has an ephemeral being identity that changes when it restarts, declares itself untrustable, never joins a game or handles photographs or voice, and forgets its counts when it restarts. When no seed is connected, the section says so instead of showing zero or stale figures as current.
 
 ### US-24 — I can see my public network addresses
 
@@ -405,6 +411,21 @@ As anyone troubleshooting my connection, I want to see the public IPv4 and IPv6 
 - The addresses are held in memory for this session only. They are never stored, logged, uploaded, or shared with another being or the seed.
 - No peer address, local interface address, SDP body, or ICE candidate is displayed. The network traffic view remains free of IP addresses.
 
+### US-25 — I can ban a being
+
+As anyone using the mesh, I want to ban any other being locally, so that I can refuse all interaction with them without needing a host, a report, or network-wide authority.
+
+**Acceptance criteria**
+
+- I can ban a being from a surface that shows their canonical identity, whether they are online, offline, or known from a stored game record.
+- A ban is local to this browser profile and origin. It is shared by every mask on this browser, survives reloads, and is removed only by unbanning or clearing site data.
+- Banning hides the being from the online list, board, channels, search, requests, and live game surfaces. Their traffic is dropped and is never relayed by this browser. Historical records are not rewritten.
+- A ban is not a report, does not notify the banned being, and is never sent to the seed or any peer. It gives me no authority over anyone else's view, and it does not hide me from the banned being.
+- A ban takes effect immediately. Pending requests and notifications are removed, and active media or game sessions with that being are closed with a visible notice.
+- I can see and manage banned beings in a local safety list and unban one at any time. Unbanning restores the being's previous verification and nickname state.
+- I cannot ban myself or one of this browser's other masks. The connected seed is exempt by connection role.
+- A ban is not a network identity ban. A being who presents a new mask has a new being ID and is not covered by the old ban.
+
 ## Functional Requirements
 
 ### FR-0 — WebRTC-exclusive application messages and peer-assisted signalling
@@ -414,7 +435,7 @@ This is the primary transport invariant, ahead of every other functional require
 - `PING`, `GOING`, and `SIGNAL` are application messages. They MUST travel only over WebRTC data channels between peers.
 - No `PING`, `GOING`, or `SIGNAL` may be sent, received, cached, replayed, or forwarded over WebSocket, HTTP, or any other non-WebRTC transport.
 - WebSocket or HTTPS may be used only for bootstrap discovery and the SDP/ICE exchange required to establish the first WebRTC data channel. Bootstrap messages are not `PING`, `GOING`, or `SIGNAL`, and must not carry application content.
-- The seed peer is a real headless WebRTC peer. It may receive, cache, replay, and forward `PING`, `GOING`, and `SIGNAL` only over WebRTC data channels.
+- The seed peer is a real headless WebRTC peer with an ephemeral being identity. It may receive, cache, replay, and forward `PING`, `GOING`, `SIGNAL`, and `MMMM` only over WebRTC data channels.
 - The seed cannot be an image or audio endpoint. It never accepts, stores, or relays photographs or voice memos.
 - `MMMM` game envelopes, when present, follow the same WebRTC-only transport and are relayed as opaque signed game traffic. They are never base application messages.
 - Peer-assisted signalling is a key design principle. Connected peers forward `SIGNAL` envelopes for other peers over WebRTC data channels. A new peer uses an existing peer as its introducer wherever possible.
@@ -431,14 +452,17 @@ The 24/7 RDZ peer is optional. No core function may depend on it. Presence, rend
 
 - The default seed peer is `randezvous.instanthero.ca`. A brand-new browser with no cached peers connects there first.
 - The seed address is deployment configuration, not a protocol constant. A client may have no seed (FR-1) or a different one.
-- The 24/7 peer is a long-running, in-memory-only WebRTC peer.
-- It is not a being. It has no being ID, sends no being `PING`, and never appears in the being list.
-- It is otherwise a real peer. Over WebRTC, it may receive, cache, replay, and forward `PING`, `GOING`, and `SIGNAL`.
+- The 24/7 peer is a long-running, in-memory-only WebRTC peer. It creates a fresh P-256 keypair at process start and keeps it only in memory.
+- It has its own being ID, derived from that keypair, and is a regular peer for presence, relay, cache, replay, and signalling. The being ID is stable for the process lifetime and changes when the seed restarts or is replaced.
+- The stable seed identity is its configured origin/domain. Clients identify the connected seed by its bootstrap origin and label it in the online being list as `seed: <domain>`. TLS authenticates the deployment; the ephemeral keypair authenticates the current process.
+- While connected, the seed announces its current identity with a signed `PING` carrying `untrustable: true`.
+- The seed is untrusted relay/bootstrap infrastructure. It declares itself untrustable by design. Clients MUST NOT offer verification or pinning for it, and MUST clear any existing verification or pin for its being ID when they observe the declaration. Its envelopes are still signature-verified like any peer's.
+- It may author its own signed envelopes like any peer, including `PING`. Deployment policy forbids it from joining an MMMM game, sealing, revealing, scoring, or witnessing a record, and from acting as an image or audio endpoint.
+- Over WebRTC, it may receive, cache, replay, and forward `PING`, `GOING`, `SIGNAL`, and `MMMM`.
 - It may replay every valid, unexpired `PING` and `GOING` it holds to a newly connected peer.
 - It may act as an introducer and relay `SIGNAL` envelopes between peers over WebRTC.
-- It cannot be an image or audio endpoint. It never accepts, stores, or relays photographs or voice memos.
 - Bootstrap discovery and the first SDP/ICE exchange may use WebSocket or HTTPS. All application messages use WebRTC.
-- It has no durable state. A restart loses its in-memory message set.
+- It has no durable state. A restart loses its in-memory message set and its being identity.
 - It may be disconnected after the first mesh connection. Existing peers continue without it.
 
 ### FR-3 — Transport
@@ -474,8 +498,10 @@ PING [being id] [created-at] [signature]
 - Receiving a valid `PING` marks that being online for 5 minutes.
 - Presence expires locally after 5 minutes without a fresh `PING`.
 - `PING` uses flood-once relay.
+- A `PING` payload MAY include `untrustable: true`. The declaration is signed like every other field and means the peer is not a social being. A client MUST NOT offer verification or pinning for that being, and MUST clear any existing verification or pin for it when the declaration is observed. The flag does not change signature verification, presence, relay, or discovery. A missing flag means the peer is an ordinary verifiable being.
 - A `PING` whose `created-at` is more than one minute later than the receiver's current time is invalid.
-- A local, non-gossiped auto-ban for invalid `PING` creators is recorded in `docs/internet/FUTURE_SPEC.md`.
+- A local, non-gossiped automatic ban for invalid `PING` creators is recorded in
+  `docs/internet/FUTURE_SPEC.md`. It is separate from the personal being ban in FR-28.
 
 ### FR-6 — GOING
 
@@ -573,11 +599,13 @@ GOING [rendezvous id] [scheduled time] [created-at] [signature]
 - Verification compares that being's full 8-word sequence out of band.
 - There is no pairwise comparison code.
 - A verified being is marked locally and the mark persists with the browser identity.
+- A peer that declares `untrustable: true` in its signed `PING` is not a verification target. The interface MUST NOT offer verification or pinning for it, and MUST clear any existing verification or pin for that being. It remains visible for presence, discovery, relay, and any surface that does not require verification. The seed is such a peer.
 - Verification does not gate presence or attendance. A photo or voice request requires local verification in both directions; an unverified being's request is ignored.
+- A banned being cannot be verified or nicknamed. A ban overrides an existing verification without deleting it, and unbanning restores the previous state.
 
 ### FR-14 — No universal reachability
 
-The specification does not promise that every peer can reach every other peer. NAT traversal, churn, relay availability, and local policy may prevent a connection. The interface must report failures honestly rather than claim delivery.
+The specification does not promise that every peer can reach every other peer. NAT traversal, churn, relay availability, and local policy may prevent a connection. A local ban is one such policy. The interface must report failures honestly rather than claim delivery.
 
 ### FR-15 — Photo persistence
 
@@ -590,6 +618,7 @@ The specification does not promise that every peer can reach every other peer. N
 ### FR-16 — Image offers and receiver consent
 
 - Image transfer is pairwise and consensual.
+- A being banned on this browser cannot participate in an image offer, transfer, or received-image surface. An existing transfer is cancelled when the ban is created.
 - A sender can offer an image only to a being they have verified.
 - A send can be started from a verified online being's panel without a rendezvous, or from that being's row inside a rendezvous channel.
 - Each send action targets one recipient and one image.
@@ -621,6 +650,7 @@ The specification does not promise that every peer can reach every other peer. N
 ### FR-17 — Live audio channel
 
 - Audio is pairwise only.
+- A being banned on this browser cannot request, accept, join, or remain in an audio session. An existing session is ended when the ban is created.
 - An initiator can request a live audio channel only from a being they have verified.
 - A request can be started from a verified online being's panel without a rendezvous, or from that being's row inside a rendezvous channel.
 - A direct voice request creates no rendezvous, channel card, participant entry, or `GOING` announcement.
@@ -653,6 +683,7 @@ The specification does not promise that every peer can reach every other peer. N
 - Follow-up offer, answer, and ICE signals are bound to the transfer identifier opened by that request. They do not need a separate channel authorization.
 - A media connection completes only when both beings have verified each other locally. This applies to channel and direct requests alike.
 - A channel or media `SIGNAL` from an unverified being is ignored and never appears as a pending request. Mesh signalling remains governed by FR-22.
+- A `SIGNAL` authored by or addressed to a banned being is dropped before state, relay, or counters, per FR-28.
 - Connected peers forward `SIGNAL` for other peers over WebRTC data channels. This is peer-assisted signalling.
 - Bootstrap SDP/ICE exchanges used to create the first WebRTC data channel are separate bootstrap messages, not `SIGNAL`, and may be carried by the seed over WebSocket or HTTPS.
 - The seed is a headless WebRTC peer. It may forward `SIGNAL` over WebRTC data channels like any other peer, but it never forwards `SIGNAL` over WebSocket and never accepts media.
@@ -671,6 +702,8 @@ The specification does not promise that every peer can reach every other peer. N
 - Inactive masks never send, receive, or hold live peer connections.
 - Switching masks stops the active `PING` loop, closes the relay identity, tears down active image transfers and audio, reconnects using the new mask, and sends a fresh `PING`.
 - Verification state and pinned peer keys are per mask. Pinned channels and local channel labels are browser-level preferences shared across masks.
+- The ban list is browser-level and shared across masks. A ban created by any mask applies to every mask on this browser.
+- A local mask cannot be banned. Removing a mask does not change bans created for other beings.
 - Existing single-mask data is migrated into the first mask.
 - Removing a mask deletes its private key and local verification state. Messages already signed by that mask remain valid. There is no recovery.
 - `GOING` announcements already signed by a mask are not retracted or reassigned when the active mask changes. They remain valid until `T + 3`.
@@ -687,6 +720,7 @@ The specification does not promise that every peer can reach every other peer. N
 - Malformed, duplicate, expired, or unauthorized inbound messages MUST be dropped silently for safety. They are not failures of a user action.
 - Blocked media playback MUST be reported and MUST be retryable through a user gesture.
 - Losing a peer connection, timing out a request, or leaving a channel while media is pending MUST NOT remove a media panel without a notice.
+- Closing a media session or request because of a local ban MUST produce a notice that names the ban as the cause.
 
 ### FR-21 — Network traffic observability
 
@@ -701,6 +735,7 @@ The specification does not promise that every peer can reach every other peer. N
 - Message-surface integrity: `SIGNAL` is connection mechanics and is never a user-visible message. `PING` and `GOING` remain the only user-visible application messages; the traffic view is diagnostics, not a second message reader.
 - The traffic event log MUST remain local and in-memory. It clears on reload, never uploads, and never becomes a stored log. Aggregate relay counters use the separate persistence rules in FR-26.
 - Invalid, duplicate, expired, or unauthorized traffic remains silently discarded per FR-20.
+- Traffic from a banned being, and traffic addressed to a banned being, is dropped before relay and never appears in the event log or relay counters.
 
 ### FR-22 — Optional verified-only mesh signalling
 
@@ -708,9 +743,10 @@ The specification does not promise that every peer can reach every other peer. N
 - The default permissionless mesh behaviour is unchanged when the preference is off.
 - When the preference is on, direct peer eligibility is `preference off OR being verified locally by the active mask`.
 - The policy applies to outbound and inbound mesh offers, direct-link retention, peer rotation, queued signals, `SIGNAL` publication, relay, and reception.
-- The seed is exempt because it is headless infrastructure, not a being.
+- The connected seed is exempt by connection role because it is deployment infrastructure. Its ephemeral being identity and untrustable declaration do not make it a game participant or media endpoint, and the exemption never grants game participation or media access.
 - `PING` and `GOING` remain permissionless and visible. The policy restricts direct signalling, not presence, discovery, attendance, or verification.
 - The policy is enforced locally and is not a global allowlist, account requirement, or protocol change.
+- A ban is stronger than this policy and takes precedence. A banned being is never eligible, verified or not.
 
 ### FR-23 — Local being nicknames
 
@@ -735,10 +771,11 @@ The specification does not promise that every peer can reach every other peer. N
 - A direct request is associated with the two beings and a transfer identifier, not with a rendezvous. It MUST NOT create or publish a `GOING`, appear as a channel or participant, or be described as a rendezvous.
 - The request records whether it is direct or came from a channel so the receiver can show its origin. A request's origin does not affect its consent rules.
 - Direct photo and voice requests use the same size limits, consent, cancellation, timeout, one-session limits, notification cues, and no-silent-failure rules as channel requests.
-- A direct request cannot be started with myself, with an offline being, or with a being I have not verified.
+- A direct request cannot be started with myself, with an offline being, with a being I have not verified, or with a being banned on this browser.
 - An accepted direct session remains available while I move between the landing page, a channel, and the traffic page. Leaving a channel or opening another channel does not end it.
 - A direct session ends with the same explicit end, configured voice cap, disconnect, or failure rules as a channel session. Switching masks ends it like any other media session.
 - Pending direct requests are held in memory only and expire under the same bounds as channel requests. They are not written to IndexedDB or relayed.
+- A request from a banned being is dropped and never becomes pending.
 
 ### FR-25 — Incoming request notification and pending list
 
@@ -764,7 +801,7 @@ The specification does not promise that every peer can reach every other peer. N
 - A message increments the counter only when the peer actually sends it to at least one other peer over a WebRTC data channel. A failed send, a broadcast to zero peers, and a send back to the source peer do not count.
 - The first successful relay counts the message once and assigns it to the relaying peer's local calendar day. Additional destinations, replays to new peers, duplicate receipts, and later relays do not increment the total or any day.
 - A peer never counts an envelope it authored.
-- Invalid, expired, unauthorized, non-canonical, duplicate, and otherwise rejected envelopes never count.
+- Invalid, expired, unauthorized, non-canonical, duplicate, and otherwise rejected envelopes never count. Envelopes authored by or addressed to a banned being are never forwarded and never count.
 - A browser's counters are browser-profile-local, shared across masks, and persist across reloads. Persistent counter state contains aggregate totals and, only while a counted message can still be validly relayed, an opaque expiring deduplication digest. It contains no message bodies, authors, peers, identifiers, public keys, signatures, or timestamps beyond the day bucket.
 - Clearing site data removes a browser's counters. Removing or switching a mask does not.
 - The seed's counters use the same counting rules but are in-memory only and cover the current process lifetime, per FR-2. They reset when the seed restarts.
@@ -786,6 +823,26 @@ The specification does not promise that every peer can reach every other peer. N
 - The result is session-only in memory. It MUST NOT be written to IndexedDB, localStorage, sessionStorage, logs, or any network payload other than the check requests themselves.
 - The check is optional. Its failure MUST NOT change mesh status, presence, rendezvous, verification, or media behaviour.
 - The panel states plainly that IPv4 and IPv6 addresses belong to the network and that RDZ cannot assign an address.
+
+### FR-28 — Local being bans
+
+- A ban is a browser-local reception policy. It refuses all interaction with one being. It is not a network-wide ban, a report, a reputation score, or a moderation authority, and it is never gossiped.
+- Permissionless publication remains. A banned being may still publish and be seen by others, including this browser's masks. The ban is one-way: it changes only what this browser accepts, displays, stores, and relays.
+- Every product served from this origin inherits the ban. MMMM's application of it is defined in `docs/mmmm/SPEC.md`.
+- A ban record contains the being ID, the pinned public key, and the ban time. The ID and key must match. A mismatch is ignored as an identity conflict.
+- Bans are stored in IndexedDB, scoped to the browser profile and origin, shared across every mask and every open tab, and bounded to 1,024 entries. At the bound, a new ban is refused with a visible explanation rather than silently evicting an existing ban.
+- A new ban applies to other open tabs on the origin without a reload through a local broadcast. A tab that misses the broadcast re-reads the stored list before its next render.
+- This browser's own masks cannot be banned. The active mask cannot ban itself.
+- The connected seed is exempt by connection role, matching FR-22. Its rotating identity is not a stable social identity. A different seed origin is not exempt.
+- Ban checks run after normal envelope verification and author-key binding, before state changes, relay, replay, counters, storage, or rendering. A matching envelope is dropped.
+- A `SIGNAL` is dropped when its author or its target is banned. This prevents this browser from being used as a relay to or from the banned being.
+- This browser never initiates a direct mesh connection to a banned being and refuses one from them. An existing connection is closed. Image transfers and audio sessions are cancelled, and the affected local surface reports the closure under FR-20.
+- Pending requests and notifications from a banned being are removed immediately. The being is hidden from presence, rendezvous channels, search, being panels, request lists, and every live product surface. Historical game records are unchanged.
+- Verification is subordinate to a ban. A banned being cannot be verified or nicknamed. A stored verification or nickname is hidden but preserved for an unban.
+- Unbanning restores the being to ordinary discovery and restores the hidden verification and nickname. It does not replay traffic dropped during the ban; the being reappears on its next valid announcement.
+- The ban list is local management state. It is shown only in the local safety surface and is never included in `PING`, `GOING`, `SIGNAL`, bootstrap messages, traffic data, relay counters, or any game payload.
+- A ban binds to one being ID and public key. A being who presents a new mask has a new being ID and must be banned separately. There is no IP, device, network, or human-level ban.
+- Banning does not delete or rewrite historical game records. It stops live interaction and prevents the being from entering new rosters or records from this browser.
 
 ## Visual User Stories
 
@@ -920,7 +977,7 @@ As anyone looking at network traffic, I see a quiet count of relayed messages th
 - On the network traffic page, the hero contains a breakdown with two labelled sections: **this peer** and **seed peer**.
 - Each section shows its all-time total as the primary number, today's count, and a compact row or bar for each retained day with at least one relayed message, newest first. Numbers are always rendered as text; meaning never depends on colour alone.
 - The **this peer** total is the same value shown in the landing feed header.
-- The **seed peer** section states the seed's counters cover the current seed process, shows when the snapshot was observed, and explains in plain language that a seed peer is an always-on headless relay that helps browsers find each other, is not a being, never handles photographs or voice, and forgets its counts when it restarts.
+- The **seed peer** section states the seed's counters cover the current seed process, shows when the snapshot was observed, and explains in plain language that a seed peer is an always-on headless relay that helps browsers find each other, has an ephemeral being identity that changes when it restarts, declares itself untrustable, never joins a game or handles photographs or voice, and forgets its counts when it restarts.
 - When no seed is connected, the **seed peer** section reads as unavailable and does not show zero or an old snapshot as if it were current.
 - Counts update without a reload as new messages are relayed.
 - The breakdown sits above the traffic filters and event list, never displays message bodies or per-message metadata, and does not change the session log's direction counts, cap, filters, rows, or clear action.
@@ -928,6 +985,10 @@ As anyone looking at network traffic, I see a quiet count of relayed messages th
 ### VS-26 — Connection panel
 
 Selecting the live status in the top bar opens a quiet connection panel. It repeats the current live, connecting, or off state in plain language, then presents **public addresses** with separate IPv4 and IPv6 rows. Before a check both rows read **not checked**; while checking they read **checking…**; afterward each shows the address or **not available**. A single **check addresses** action sits beside the heading and becomes **check again** after a successful check. The panel explains that the check runs only on request, that it uses icanhazip.com's family-specific echo, and that RDZ stores and shares nothing. A note explains that an address belongs to the network and cannot be assigned by RDZ. The panel closes with **close** and never shows peer, local, SDP, or ICE address data.
+
+### VS-27 — Banning a being
+
+Every being panel shows a quiet **ban being** action below verification and media actions. Selecting it opens a confirmation card with the being's nickname when set, the full emoji and word identifier, and four plain-language points: the ban stays on this browser, the being is not notified, it is one-way, and it can be undone. **ban being** confirms; **cancel** closes. After confirming, the being disappears from the board, channels, search, and requests immediately, and a bottom notice reads **Banned. This being is hidden on this browser.** A **banned beings** section in the masks and safety surface lists each banned being with its full identifier, ban date, and an **unban** action. Unbanning asks for confirmation and restores the being to ordinary discovery. The section explains that a ban is local, silent, not a report, and can be bypassed by a new mask.
 
 ---
 
