@@ -14,7 +14,8 @@ and this file should be corrected.
   in `src/internet/` in source.
 - The game is **MMMM — Massively Multiplayer Mind Meld** and lives at `/mmmm/`
   in the URL and in `src/mmmm/` in source.
-- The site root is a small product directory linking to both.
+- The site root lands on MMMM by redirecting `/` to `/mmmm/`. The base keeps its
+  direct entry at `/internet/`.
 - The game may import base modules. The base must never import game modules and
   must remain complete without `src/mmmm/`.
 - Browser-local storage names such as the IndexedDB database `rdz` stay stable

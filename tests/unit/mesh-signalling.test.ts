@@ -57,7 +57,7 @@ describe('verified-only mesh signalling', () => {
     vi.unstubAllGlobals();
   });
 
-  async function setup() {
+  async function setup(options: { acceptGameTraffic?: boolean } = {}) {
     const identity = await createIdentity();
     const mask: MaskRecord = {
       ...identity,
@@ -84,6 +84,7 @@ describe('verified-only mesh signalling', () => {
       onTraffic: vi.fn(),
       onRelay,
       onSeedStats,
+      acceptGameTraffic: options.acceptGameTraffic ?? false,
     });
     mesh.start();
     return {
@@ -242,6 +243,56 @@ describe('verified-only mesh signalling', () => {
     expect(onRelay).toHaveBeenCalledTimes(1);
     expect(onRelay.mock.calls[0]?.[0]).toMatch(/^[A-Za-z0-9_-]{43}$/u);
     expect(onRelay.mock.calls[0]?.[1]).toBeGreaterThan(Date.now());
+
+    await (
+      mesh as unknown as {
+        handleEnvelope(value: unknown, source: null): Promise<void>;
+      }
+    ).handleEnvelope(envelope, null);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(onRelay).toHaveBeenCalledTimes(1);
+
+    mesh.stop();
+  });
+
+  it('counts relayed MMMM game envelopes', async () => {
+    const { mesh, onRelay } = await setup({ acceptGameTraffic: true });
+    const author = await createIdentity();
+    const envelope = await createEnvelope(author, {
+      kind: 'MMMM',
+      game: { kind: 'record-offer' },
+    });
+    const send = vi.fn();
+    const peer = {
+      key: 'test-peer',
+      humanId: author.humanId,
+      isSeed: false,
+      outbound: true,
+      attemptId: 'attempt',
+      pc: {},
+      channel: { readyState: 'open', send },
+      state: 'open',
+      remoteDescriptionSet: true,
+      signalReady: true,
+      seedReady: false,
+      pendingIce: [],
+      localCandidates: [],
+      connectTimer: 0,
+      openedAt: Date.now(),
+    };
+    (
+      mesh as unknown as {
+        peers: Map<string, typeof peer>;
+      }
+    ).peers.set(peer.key, peer);
+
+    await (
+      mesh as unknown as {
+        handleEnvelope(value: unknown, source: null): Promise<void>;
+      }
+    ).handleEnvelope(envelope, null);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(onRelay).toHaveBeenCalledTimes(1);
 
     await (
       mesh as unknown as {

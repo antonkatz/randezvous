@@ -239,3 +239,11 @@ Decisions made where `docs/internet/SPEC.md` is silent or incomplete. Append new
 125. **Game envelope extension implemented.** The base accepts `type: "MMMM"` as an opaque signed envelope, verifies its outer shape and signature, and relays it over WebRTC. The base UI drops MMMM before identity, traffic, or storage handling. The seed keeps a separate bounded game cache so game traffic cannot evict `PING`/`GOING` discovery traffic. MMMM never increments the base relay counters.
 126. **MMMM is playable.** `/mmmm/` now connects to the same mesh and identity, implements rooms, the force-graph landing, automatic games, sealed rounds, scoring, records, witness signatures, seed events, and dead rooms. The base remains complete without it.
 127. **Seed flash-mob events.** The seed loads `MMMM_EVENTS_FILE` (default `events.json`) at startup and sends a validated `mesh-events` snapshot over WebRTC after authentication and on a rate-limited request. The base app ignores the snapshot. The game shows the events and keeps registration local.
+
+## 2026-12-03 — MMMM as the landing page
+
+128. **The site root lands on MMMM.** `/` responds with a 308 redirect to `/mmmm/` and preserves the query string. `index.html` is a small client-side redirect entry for Vite development and preview, and the production server answers `/` before static serving. MMMM stays canonical at `/mmmm/`, the base stays at `/internet/`, and the product directory is removed. This is a routing fix rather than a product feature, so it carries a patch version bump; it changes neither product's canonical URL nor stored data.
+
+## 2026-12-03 — MMMM counts as relayed traffic
+
+129. **MMMM envelopes count toward relay totals.** `MMMM` is a valid signed application envelope and follows the same FR-26 counting rule as `PING`, `GOING`, and `SIGNAL`. The seed counts a live broadcast or replay once it reaches at least one other peer, and the browser mesh no longer filters MMMM out of `onRelay`. The base traffic event log still ignores MMMM content and the base UI still does not list game events. This supersedes the last sentence of decision 125.

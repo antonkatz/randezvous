@@ -7,7 +7,8 @@ Two products share one permissionless, peer-to-peer base.
 | **internet** | `/internet/` | `src/internet/` | [`docs/internet/SPEC.md`](docs/internet/SPEC.md) |
 | **MMMM** | `/mmmm/` | `src/mmmm/` | [`docs/mmmm/SPEC.md`](docs/mmmm/SPEC.md) |
 
-The site root is a small product directory that links to both.
+The site root lands on MMMM: `/` redirects to `/mmmm/`. The base keeps its direct entry
+at `/internet/`, and both products remain on the same origin.
 
 **internet** is the full RDZ base: a peer-to-peer board for rendezvous, presence,
 photographs, and live voice. **MMMM** (Massively Multiplayer Mind Meld) is the game built
@@ -23,9 +24,8 @@ npm install
 npm run dev
 ```
 
-- Product directory: `http://localhost:5173/`
+- MMMM landing page: `http://localhost:5173/mmmm/` (the root `/` redirects here)
 - internet base: `http://localhost:5173/internet/`
-- MMMM: `http://localhost:5173/mmmm/`
 
 Vite proxies `/signal` to the local seed peer on `:8787`.
 
@@ -62,7 +62,7 @@ PLAYWRIGHT_CHROMIUM_PATH=/usr/bin/chromium npm run test:e2e
 ```text
 internet/index.html      internet product entry
 mmmm/index.html          MMMM product entry
-index.html               root product directory
+index.html               root redirect entry for /mmmm/
 src/internet/            base protocol, app, and UI
 src/mmmm/                game entry and UI
 server/index.ts          static server + headless seed peer
@@ -149,7 +149,8 @@ MMMM is a real-time one-word matching game built on the same mesh and identity a
 internet base.
 
 - A **room** is a public, channel-like entity with an immutable capacity and points target.
-  Defaults are 4 players and 25 points.
+  Defaults are 4 players and 25 points. A room may also offer an optional live audio
+  channel; audio is always off by default and each player opts in after joining.
 - A game starts automatically with 2+ confirmed players. Players can join until the room is
   full; late joiners enter the next round.
 - Every round, each player seals one word. Only the hash is exchanged at first.
@@ -198,8 +199,9 @@ signatures, public keys, SDP/ICE bodies, media bytes, or IP addresses.
 
 The traffic feed header shows this browser's all-time total of distinct relayed messages.
 The traffic page breaks that total down by day and shows the connected seed peer's
-in-memory counters. The aggregate counters are local, count-only observability and are never
-uploaded or shared.
+in-memory counters. MMMM game envelopes count toward these totals when forwarded but are
+never listed in the base traffic log. The aggregate counters are local, count-only
+observability and are never uploaded or shared.
 
 Selecting the **live** status opens a connection panel. **Check addresses** asks
 icanhazip.com's family-specific echo services for the public IPv4 and IPv6 address this
@@ -216,8 +218,8 @@ HOST=:: PORT=8787 npm start
 
 Put the server behind TLS. The public origin must be HTTPS because Web Crypto and WebRTC
 require a secure context. The server serves `dist/` and WebSocket upgrades at `/signal`.
-The built entries are `dist/index.html`, `dist/internet/index.html`, and
-`dist/mmmm/index.html`.
+The built entries are `dist/index.html` (a redirect to `/mmmm/`),
+`dist/internet/index.html`, and `dist/mmmm/index.html`.
 
 Environment:
 

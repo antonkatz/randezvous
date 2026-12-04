@@ -3,12 +3,18 @@ import { readFileSync } from 'node:fs';
 
 const VERSION = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version;
 
-test('the root directory links to both products', async ({ page }) => {
+test('the site root lands on MMMM', async ({ page }) => {
   await page.goto('/');
 
-  await expect(page.getByRole('heading', { name: /two doors/i })).toBeVisible();
-  await expect(page.locator('a[href="/internet/"]').first()).toContainText('internet');
-  await expect(page.locator('a[href="/mmmm/"]').first()).toContainText('MMMM');
+  await expect(page).toHaveURL(/\/mmmm\/$/);
+  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every room');
+  await expect(page.locator('.mmmm-version')).toHaveText(`v${VERSION}`);
+});
+
+test('the site root redirects to MMMM and preserves the query string', async ({ request }) => {
+  const root = await request.get('/?seed=off', { maxRedirects: 0 });
+  expect(root.status()).toBe(308);
+  expect(root.headers()['location']).toBe('/mmmm/?seed=off');
 });
 
 test('the internet base is served at /internet/', async ({ page }) => {

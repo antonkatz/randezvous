@@ -27,14 +27,18 @@ leaderboard, or protection against a modified client.
 
 - The base product is served at `/internet/` and its source lives in `src/internet/`.
 - The game is served at `/mmmm/` and its source lives in `src/mmmm/`.
+- The site root lands on the game: `/` redirects to `/mmmm/`, which stays the game's
+  canonical URL.
 - Both products share one origin, one browser profile, one IndexedDB, and one active mask.
 - MMMM reuses the base's P-256 being identity, 88-bit word and emoji identifiers, signed
   envelopes, WebRTC mesh, peer-assisted signalling, flood-once relay, deduplication,
   clock-skew tolerance, seed bootstrap, verified-being display, and local nicknames.
 - MMMM adds the `MMMM` game envelope family defined by this spec. The base relay carries it
-  as opaque signed game traffic. The base board, channel screens, request surfaces, traffic
-  view, and relay counters never display or count it as an application message.
-- MMMM does not use photographs, live voice, or any media transport in this version.
+  as opaque signed game traffic. The base board, channel screens, request surfaces, and
+  traffic view never display it, but relay counters count forwarded `MMMM` envelopes like
+  any other valid signed application envelope.
+- MMMM does not use photographs or stored media. A room may opt into a live audio channel,
+  but audio is always off by default and never starts automatically.
 - The base must not depend on MMMM. Removing `src/mmmm/` and the `/mmmm/` entry leaves the
   base complete.
 - MMMM source may import base modules. Base source must not import game modules.
@@ -45,6 +49,8 @@ leaderboard, or protection against a modified client.
 - No central game server, authoritative clock, or database.
 - No private-room guarantee. Rooms are public.
 - No stored media, chat, teams, tournaments, or global leaderboard.
+- No always-on or recorded audio. Room audio is opt-in, live-only, and never transcribed,
+  stored, or sent to a relay as media bytes.
 - No moderation authority. Words are UGC and are rendered as escaped text.
 
 ---
@@ -67,6 +73,8 @@ leaderboard, or protection against a modified client.
 | **Record** | A peer's local transcript of a game, assembled from signed envelopes. |
 | **Witness signature** | A peer's signature approving a record after verification. |
 | **Event** | A seed-authored flash mob with a time window. |
+| **Audio room** | A room whose immutable configuration offers an optional live audio channel. |
+| **Audio channel** | A session-only, opt-in live voice mesh among confirmed players in an audio room. It is always off until each player enables it. |
 
 ---
 
@@ -103,7 +111,8 @@ not left on an empty graph with no next step.
 - A persistent **create a room** action remains available after dismissal.
 - A room is open when it is not dead and not full.
 - Full rooms, dead rooms, and rooms with no valid announcement do not suppress the dialog.
-- The dialog lets the creator choose `maxPlayers` and `pointsTarget` before creating.
+- The dialog lets the creator choose `maxPlayers`, `pointsTarget`, and whether the room
+  offers a live audio channel before creating.
 - Creating a room publishes its signed announcement and opens the room as its first player.
 
 ## US-3 — I create a room
@@ -114,11 +123,14 @@ form around my rules.
 **Acceptance criteria**
 
 - Creating a room generates a fresh 88-bit room ID and a signed room announcement.
-- Defaults are 4 players and 25 points.
+- Defaults are 4 players and 25 points, with room audio disabled.
 - The creator chooses `maxPlayers` and `pointsTarget` within the allowed bounds.
-- Configuration is immutable. Changing capacity or target requires a new room.
+- The creator chooses whether the room offers an audio channel. The choice is immutable
+  like the rest of the configuration; changing it requires a new room.
+- Configuration is immutable. Changing capacity, target, or audio availability requires a
+  new room.
 - The creator is not a host after creation. It has no special join, start, end, or record
-  authority.
+  authority, including over audio.
 - The room appears in the graph as waiting until 2+ players are confirmed.
 - No account, image, voice note, or profile is involved.
 
@@ -137,6 +149,8 @@ play without juggling membership.
 - A peer may advertise that it is in a full room. Honest peers do not confirm it, do not
   count it toward capacity, and do not add it to the game roster.
 - Joining a full or dead room is refused with a visible explanation.
+- Joining an audio room never enables audio. Neither playback nor microphone capture starts
+  until the player explicitly enables the room audio channel.
 - Joining a room does not create a base rendezvous, channel, `PING`, or `GOING`.
 
 ## US-5 — A game starts automatically
@@ -318,6 +332,28 @@ reader, so that the game is not limited to a desktop pointer.
 - Reduced-motion preferences stop graph motion and non-essential animation.
 - The word field has a visible label and preserves input composition.
 
+## US-15 — I opt into room audio
+
+As a player in an audio room, I want to choose whether to hear and speak with the room, so
+that audio is never forced on me.
+
+**Acceptance criteria**
+
+- An audio room starts completely silent on every join and reload. No remote audio plays
+  and no microphone is captured before I act.
+- The room shows an **enable audio** action. Enabling it requests microphone permission,
+  connects me to the other enabled players, plays their audio, and shares my microphone.
+- I can mute my microphone while staying connected and hearing everyone else. Mute is an
+  action, not a room setting, and is unavailable while audio is off.
+- I can turn audio off at any time. Turning it off or leaving the room stops my microphone
+  and tears down every audio connection.
+- If microphone permission is denied or the microphone is unavailable, audio stays off and
+  I see a plain-language notice.
+- The room shows whether my audio is on or muted and how many other players are connected.
+- Only confirmed players in the room may participate in its audio channel.
+- Audio is live only. Nothing is recorded, transcribed, or stored, and no audio bytes pass
+  through the seed.
+
 ---
 
 # Functional Requirements
@@ -328,9 +364,9 @@ reader, so that the game is not limited to a desktop pointer.
   from `src/mmmm/`.
 - Both use the same origin, active mask, IndexedDB, and P-256 identity. There is no game
   account.
-- Exactly one mask is active. Only the active mask joins a room, seals, reveals, or appears
-  in a roster.
-- Switching masks leaves the active room and rejoins as the new mask.
+- Exactly one mask is active. Only the active mask joins a room, seals, reveals, joins room
+  audio, or appears in a roster.
+- Switching masks leaves the active room and rejoins as the new mask. Room audio stops.
 - A being is an active player in at most one room at a time.
 - The game does not create a base rendezvous, channel, `PING`, or `GOING` announcement.
 - The base ignores `MMMM` envelopes and keeps its own surfaces unchanged.
@@ -340,11 +376,15 @@ reader, so that the game is not limited to a desktop pointer.
 - A room ID is 88 random bits rendered as 8 words and 11 emoji, using the base identifier
   encoding.
 - A room announcement is a signed `MMMM` envelope with payload kind `room`.
-- The payload carries `roomId`, `maxPlayers`, and `pointsTarget`.
+- The payload carries `roomId`, `maxPlayers`, `pointsTarget`, and `audio`.
 - `maxPlayers` is an integer from 2 to 16 inclusive. The default is 4. It counts the
   creator and every other player.
 - `pointsTarget` is an integer from 1 to 1,000 inclusive. The default is 25.
-- Configuration is immutable. A different capacity or target requires a new room ID.
+- `audio` is a boolean that says whether the room offers an optional live audio channel.
+  The default is `false`. It never means audio is on: an audio room still starts silent for
+  every player.
+- Configuration is immutable. A different capacity, target, or audio availability requires
+  a new room ID.
 - A room announcement is valid for fifteen minutes from its signed `createdAt`.
 - Any player in the room may re-announce the exact same configuration with a fresh
   timestamp to keep the room discoverable.
@@ -389,6 +429,8 @@ reader, so that the game is not limited to a desktop pointer.
   game with its own game ID. Split games are valid records. They do not merge
   retroactively.
 - A roster claim from a peer outside the confirmed set never expands the set by itself.
+- Room audio follows the confirmed roster. A player outside the confirmed set is ignored by
+  audio signalling and is not an audio peer.
 - A confirmed roster change is applied at the next round boundary:
   - a joiner enters the next round at 0 points;
   - a leaver is removed after the current round;
@@ -621,10 +663,15 @@ reader, so that the game is not limited to a desktop pointer.
   - `record-chunk`
   - `record-sign`
   - `record-decline`
+  - `audio-state`
+  - `audio-signal`
 - Every game envelope is signed by its creator, carries the creator's public key, and is
   verified before use.
 - Game envelopes travel only over WebRTC data channels, flood-once, with the base
   deduplication, replay, clock-skew, and expiry rules.
+- Audio media travels directly between browsers over WebRTC. `audio-state` and
+  `audio-signal` carry only presence and SDP/ICE connection mechanics; they never carry
+  audio bytes.
 - The seed is a headless relay for `MMMM` like any other envelope. It never joins a room,
   seals, reveals, scores, or signs a record.
 - Base WebSocket, HTTP, and bootstrap traffic never carry `MMMM`.
@@ -634,11 +681,14 @@ reader, so that the game is not limited to a desktop pointer.
   - `game-start`: until the game ends, plus ten minutes;
   - `round-start`, `seal`, `reveal`, `game-end`: until the round or game ends, plus five
     minutes;
-  - record offers, requests, chunks, and signatures: ten minutes.
+  - record offers, requests, chunks, and signatures: ten minutes;
+  - `audio-state` and `audio-signal`: the same MMMM relay window, with clients treating a
+    state as stale after fifteen seconds.
 - A large record is transferred in at most 64 KiB chunks and at most 512 KiB total. Every
   chunk is signed and addressed to the same record digest.
-- `MMMM` traffic never increments the base relay counters and never appears in the base
-  traffic log. Game diagnostics are separate and session-only.
+- `MMMM` traffic increments the base relay counters when forwarded, like any other valid
+  signed envelope, but never appears in the base traffic log. Game diagnostics are separate
+  and session-only.
 - The game displays no IP addresses, SDP, ICE candidates, signatures, or public keys except
   the local witness identity needed for record verification.
 - Seed event snapshots use the separate unsigned `mesh-events` control frame, not `MMMM`.
@@ -656,8 +706,12 @@ reader, so that the game is not limited to a desktop pointer.
 - A client accepts at most one witness signature per author per record.
 - A client accepts at most one `game-start` per room and game ID, and one `round-start` per
   room, game, and round, under the canonical tie-break.
+- A client accepts at most one current `audio-state` per author per room and at most one
+  audio peer connection per other player. Audio signaling is bounded by room capacity and
+  dropped when the author is not in the confirmed roster.
 - Words are limited by FR-8. Control, bidi, markup, URL, and oversized input is rejected.
-- A client renders no arbitrary HTML, remote image, link, or media from game traffic.
+- A client renders no arbitrary HTML, remote image, link, or media embedded in game traffic.
+  Room audio arrives as a WebRTC media track, never as a game payload.
 - Room announcements and rosters are memory-only. Records are persistent. Game state is
   session-only.
 - Duplicate, expired, malformed, or unauthorized game envelopes are dropped silently.
@@ -668,8 +722,9 @@ reader, so that the game is not limited to a desktop pointer.
 
 - The room always shows whether the mesh is live, connecting, or offline.
 - A full room, a dead room, an unreachable room, a rejected seal, a missed reveal, a
-  record verification failure, a clock-skew warning, and an unavailable seed event list
-  each produce a visible, plain-language notice.
+  record verification failure, a clock-skew warning, an unavailable seed event list,
+  microphone permission denial, a missing microphone, blocked audio playback, and an audio
+  connection failure each produce a visible, plain-language notice.
 - A local cancellation or an explicit leave does not produce an error.
 - Invalid inbound traffic never produces user-facing error spam.
 - Notices use the base's bottom-centre status surface and never block the game.
@@ -689,6 +744,38 @@ reader, so that the game is not limited to a desktop pointer.
 - Game records are local transcripts. Sharing a record to a peer is explicit, bounded, and
   limited to the witness chain.
 
+## FR-17 — Room audio
+
+- Room audio exists only when the room announcement's `audio` field is `true`.
+- It is off by default, completely and separately for every player, on every join and
+  reload. An audio room starts no playback and captures no microphone until the player
+  invokes **enable audio**.
+- Enabling audio is an explicit user gesture. It requests microphone permission, adds the
+  local microphone to a room audio mesh, plays every connected audio peer, and shares the
+  local microphone. If permission or the microphone fails, audio stays off.
+- Mute is an action, not a setting. It disables the local microphone track while keeping
+  the audio connections and playback live. The mute control is unavailable while audio is
+  off.
+- Turning audio off stops every local audio track, closes every audio peer connection, and
+  removes all remote audio playback. Leaving the room, joining another room, switching
+  masks, or room death does the same.
+- Audio uses one WebRTC peer connection per pair of confirmed audio-enabled players. SDP and
+  ICE exchange uses targeted, signed `audio-signal` envelopes. No audio media is sent to
+  the seed or through any relay.
+- A player publishes signed `audio-state` with `enabled` and `muted` when its state changes
+  and at least once every five seconds while enabled. A state older than fifteen seconds is
+  stale and does not keep a player in the audio list.
+- The player with the lower canonical being ID offers the audio connection; the higher ID
+  answers. A live offer also proves the sender has audio enabled.
+- Turning audio off publishes `enabled: false` when the room is still reachable. A peer that
+  receives this closes the corresponding audio connection immediately.
+- Only confirmed room players may publish audio state or audio signals, or accept an audio
+  connection. A peer outside the confirmed roster is ignored.
+- Audio is live only. It is never recorded, transcribed, uploaded, or included in a game
+  record. Game records include the room's immutable `audio` flag but no audio envelopes.
+- The room UI shows audio as off, starting, on, or muted; shows how many other audio peers
+  are connected; and always explains that enabling audio uses the microphone.
+
 ---
 
 # Visual User Stories
@@ -707,9 +794,10 @@ information as a keyboard- and screen-reader-friendly list.
 
 When no open room is known after discovery, a quiet modal appears over the graph: **start a
 room**. It asks for **players** (default 4, 2–16) and **points to win** (default 25,
-1–1,000). A short line explains that the creator is not a host and that configuration
-cannot change. **create room** publishes the room and opens it. **not now** dismisses the
-dialog and reveals the graph and event panel. The dialog does not trap focus, and Escape
+1–1,000), plus an unchecked **offer a live audio channel** toggle. A short line explains
+that the creator is not a host, that configuration cannot change, and that audio never
+starts automatically. **create room** publishes the room and opens it. **not now** dismisses
+the dialog and reveals the graph and event panel. The dialog does not trap focus, and Escape
 dismisses it. It appears automatically at most once per landing load.
 
 ## VS-3 — The events panel
@@ -723,10 +811,11 @@ and offers no stale events. On a phone the panel becomes a bottom sheet.
 ## VS-4 — The room panel
 
 Selecting a room opens a quiet paper panel. It shows the room's emoji and words, state,
-capacity, points target, and current players. An open room offers **join**. A full room says
-**full** and offers no join action. A dead room shows **dead** and opens its records. A
-waiting room explains that a game starts automatically at 2+ players. Current game rounds
-and witness-signed records are linked from the panel.
+capacity, points target, audio availability, and current players. An open room offers
+**join**. A full room says **full** and offers no join action. A dead room shows **dead** and
+opens its records. An audio room explains that audio stays off until the player enables it
+after joining. A waiting room explains that a game starts automatically at 2+ players.
+Current game rounds and witness-signed records are linked from the panel.
 
 ## VS-5 — The round
 
@@ -767,6 +856,16 @@ sheets, and the round view stacks vertically. The word field stays reachable abo
 keyboard. Dead rooms and full rooms remain distinguishable by shape, label, and opacity.
 Reduced-motion preferences place the graph at rest and remove the drift.
 
+## VS-10 — Room audio
+
+In an audio room, a quiet strip above the waiting or round view reads **audio off** with an
+**enable audio** button and the line "Hear and speak with the room. Nothing starts until you
+enable audio." Enabling shows **audio on** in the room's accent, how many audio peers are
+connected, a **mute** action, and **turn off**. Muting reads **audio on · muted** and changes
+the action to **unmute**; playback continues. Turning audio off returns the strip to **audio
+off** and stops every microphone track. When a text-only room is selected, the panel says
+**text only** and no audio strip appears.
+
 ---
 
 # Wire Format
@@ -796,9 +895,13 @@ game: {
   kind: "room",
   roomId: <canonical id>,
   maxPlayers: <integer 2..16>,
-  pointsTarget: <integer 1..1000>
+  pointsTarget: <integer 1..1000>,
+  audio: <boolean>
 }
 ```
+
+`audio` is an immutable room capability, not a live state. `false` means text-only; `true`
+means the room offers an audio channel that every player must still enable explicitly.
 
 ## Roster
 
@@ -934,6 +1037,40 @@ game: {
 }
 ```
 
+## Audio state and signalling
+
+```text
+game: {
+  kind: "audio-state",
+  roomId: <canonical id>,
+  enabled: <boolean>,
+  muted: <boolean>
+}
+
+game: {
+  kind: "audio-signal",
+  roomId: <canonical id>,
+  target: <canonical being id>,
+  transferId: <1..64 URL-safe characters>,
+  signal: "offer" | "answer",
+  sdp: { type: "offer" | "answer", sdp: <bounded SDP text> }
+}
+
+game: {
+  kind: "audio-signal",
+  roomId: <canonical id>,
+  target: <canonical being id>,
+  transferId: <1..64 URL-safe characters>,
+  signal: "ice",
+  candidate: { candidate: <bounded ICE text>, sdpMid?, sdpMLineIndex?, usernameFragment? }
+}
+```
+
+`audio-state` is broadcast at most once per five seconds per enabled player and is stale
+after fifteen seconds. `audio-signal` is addressed to one confirmed player and is ignored by
+every other recipient. The lower canonical being ID of an audio-enabled pair creates the
+offer; the higher ID answers. SDP and ICE are connection mechanics, never media bytes.
+
 ## Seed event snapshot
 
 The seed sends this as a `mesh-events` control frame over WebRTC, not as an `MMMM` envelope:
@@ -959,8 +1096,9 @@ The seed sends this as a `mesh-events` control frame over WebRTC, not as an `MMM
 # Implementation Status
 
 - `/internet/` serves the complete base.
-- `/mmmm/` serves the playable game: force-graph landing, create/join room flow, automatic
-  games, sealed rounds, scoring, records, witness signatures, seed events, and dead rooms.
+- `/mmmm/` serves the playable game: force-graph landing, create/join room flow, optional
+  opt-in room audio, automatic games, sealed rounds, scoring, records, witness signatures,
+  seed events, and dead rooms.
 - `docs/mmmm/IMPLEMENTATION_DECISIONS.md` records the implemented constants and protocol
   decisions.
 

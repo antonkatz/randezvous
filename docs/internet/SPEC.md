@@ -14,8 +14,10 @@ and seed bootstrap.
 
 The base relay MAY carry the game's `MMMM` envelope family as opaque signed game traffic
 over WebRTC. `MMMM` envelopes are not `PING`, `GOING`, or `SIGNAL`, are never displayed by
-the base UI, and never increment the base relay counters. MMMM adds no media endpoint and
-does not change base presence, rendezvous, verification, or media behavior.
+the base UI, and count toward relay totals when forwarded like any other valid signed
+application envelope. They remain absent from the base traffic event log. MMMM adds no
+media endpoint and does not change base presence, rendezvous, verification, or media
+behavior.
 
 ---
 
@@ -381,7 +383,7 @@ As anyone watching the network, I want a durable count of the distinct messages 
 - The network traffic page's hero shows a relay breakdown for this browser and for the connected seed peer.
 - Each breakdown shows an all-time total, today's count, and a row for every retained day with at least one relayed message, newest first.
 - A message counts once per relaying peer when that peer first forwards it to at least one other peer. The same message relayed to many peers, replayed to a newly connected peer, or received again does not count again.
-- Only valid `PING`, `GOING`, and `SIGNAL` envelopes count. A peer's own envelopes, inbound messages it does not forward, invalid or expired messages, and bootstrap or mesh-control traffic never count.
+- Only valid `PING`, `GOING`, `SIGNAL`, and `MMMM` envelopes count. A peer's own envelopes, inbound messages it does not forward, invalid or expired messages, and bootstrap or mesh-control traffic never count. `MMMM` envelopes count toward the totals but are not listed in the base traffic event log.
 - Counts are aggregated by the relaying peer's local calendar day on which the message was first forwarded.
 - This browser's counters belong to the browser profile, persist across reloads and mask switches, and reset only when site data is cleared. They are never uploaded or shared with any being or the seed.
 - The seed has the same counting behaviour. Its counters live only in its process memory, cover the current process lifetime, and reset when the seed restarts; the interface labels the seed total accordingly.
@@ -757,7 +759,7 @@ The specification does not promise that every peer can reach every other peer. N
 ### FR-26 — Distinct relay counters
 
 - Every peer, including the seed peer, maintains a relay counter: an all-time total and per-day totals of the distinct signed application envelopes it has relayed to at least one other peer.
-- The counted envelope types are exactly `PING`, `GOING`, and `SIGNAL`. Mesh-control, bootstrap, and media payload bytes never count.
+- The counted envelope types are exactly `PING`, `GOING`, `SIGNAL`, and `MMMM`. `MMMM` envelopes count when relayed but remain absent from the base traffic event log. Mesh-control, bootstrap, and media payload bytes never count.
 - Message identity for counting is the same canonical signed-bytes digest used by flood-once deduplication.
 - A message increments the counter only when the peer actually sends it to at least one other peer over a WebRTC data channel. A failed send, a broadcast to zero peers, and a send back to the source peer do not count.
 - The first successful relay counts the message once and assigns it to the relaying peer's local calendar day. Additional destinations, replays to new peers, duplicate receipts, and later relays do not increment the total or any day.

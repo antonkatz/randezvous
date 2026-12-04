@@ -3,6 +3,8 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   server: {
+    // Bind dual-stack so localhost, 127.0.0.1, and LAN clients all connect.
+    host: '::',
     port: 5173,
     strictPort: true,
     allowedHosts: ['.trycloudflare.com', '.ngrok-free.app', '.ngrok.app', '.loca.lt'],
@@ -19,7 +21,7 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       input: {
-        hub: resolve(import.meta.dirname, 'index.html'),
+        root: resolve(import.meta.dirname, 'index.html'),
         internet: resolve(import.meta.dirname, 'internet/index.html'),
         mmmm: resolve(import.meta.dirname, 'mmmm/index.html'),
       },

@@ -78,3 +78,42 @@ not rewrite history without a reason.
 20. **Base relay.** The base seed caches and replays MMMM envelopes for fifteen minutes and
     never counts them in relay statistics. The base UI ignores MMMM. The game page uses its
     own mesh and requests events through the same connection.
+
+## 2026-12-03 — MMMM is the landing page
+
+21. **The site root lands on MMMM.** `/` redirects to `/mmmm/` with the query string
+    intact, so the force-graph landing is the first view. `index.html` is a small
+    client-side redirect entry for Vite development and preview, while the production
+    server answers `/` with a 308. MMMM's canonical URL remains `/mmmm/`, and `/internet/`
+    remains the base entry.
+
+## 2026-12-03 — Optional room audio
+
+22. **The room carries an immutable audio flag.** `room` payloads add `audio: boolean`,
+    default `false` and chosen in the create-room dialog. Records and dead-room rows prefer
+    `audio: false` when reading older stored records that predate the field.
+23. **Audio is a separate opt-in WebRTC mesh.** `src/mmmm/audio.ts` creates one audio
+    `RTCPeerConnection` per enabled pair, independent of the data mesh. Enabling requires a
+    user gesture and microphone permission. The class starts disabled, attaches no remote
+    audio and calls no `getUserMedia` until enabled. Disabling or leaving stops every track,
+    closes every audio connection, and removes every remote audio element.
+24. **Audio signalling is part of the MMMM envelope family.** `audio-state` broadcasts
+    `enabled` and `muted`; `audio-signal` carries targeted SDP/ICE with a transfer ID. The
+    lower canonical being ID offers, the higher answers. States heartbeat every five
+    seconds and go stale after fifteen. Audio media never passes through the seed or the
+    data-channel relay.
+25. **Mute is a microphone action.** When audio is on, mute toggles the local audio track's
+    `enabled` flag without renegotiating or leaving the channel, so the player keeps
+    hearing everyone else. The mute control is hidden behind the enable action and cannot
+    be used while audio is off.
+26. **Audio is outside records and scoring.** Game records include the room's audio flag in
+    their immutable configuration but never audio-state or audio-signal envelopes. No
+    audio is recorded, transcribed, stored, or displayed.
+
+## 2026-12-03 — MMMM counts as relayed traffic
+
+22. **MMMM counts in relay totals.** MMMM envelopes now increment the base relay counters
+    when a peer forwards them to at least one other peer, following the same
+    distinct-envelope, deduplication, and day-bucket rules as `PING`, `GOING`, and
+    `SIGNAL`. The base traffic log still does not list MMMM envelopes. This supersedes the
+    "never counts them" clause in decision 20.

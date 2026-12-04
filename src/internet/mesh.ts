@@ -1022,8 +1022,6 @@ export class MeshManager {
 
   private reportRelayCount(id: string, envelope: Envelope, expiresAt: number): void {
     if (envelope.author === this.identity.humanId) return;
-    // MMMM game traffic never contributes to the base relay counters.
-    if (envelope.type === 'MMMM') return;
     try {
       this.options.onRelay?.(id, expiresAt);
     } catch {

@@ -141,13 +141,83 @@ describe('MMMM game payload validation', () => {
         roomId,
         maxPlayers: DEFAULT_MAX_PLAYERS,
         pointsTarget: DEFAULT_POINTS_TARGET,
+        audio: false,
       }),
-    ).toMatchObject({ kind: 'room', roomId });
+    ).toMatchObject({ kind: 'room', roomId, audio: false });
     expect(
-      parseGamePayload({ kind: 'room', roomId, maxPlayers: 1, pointsTarget: 25 }),
+      parseGamePayload({
+        kind: 'room',
+        roomId,
+        maxPlayers: DEFAULT_MAX_PLAYERS,
+        pointsTarget: DEFAULT_POINTS_TARGET,
+      }),
     ).toBeNull();
     expect(
-      parseGamePayload({ kind: 'room', roomId, maxPlayers: 4, pointsTarget: 0 }),
+      parseGamePayload({
+        kind: 'room',
+        roomId,
+        maxPlayers: 1,
+        pointsTarget: 25,
+        audio: true,
+      }),
+    ).toBeNull();
+    expect(
+      parseGamePayload({
+        kind: 'room',
+        roomId,
+        maxPlayers: 4,
+        pointsTarget: 0,
+        audio: false,
+      }),
+    ).toBeNull();
+  });
+
+  it('accepts bounded audio state and signalling payloads', () => {
+    const roomId = randomRendezvousId();
+    const target = randomRendezvousId();
+    expect(
+      parseGamePayload({ kind: 'audio-state', roomId, enabled: true, muted: false }),
+    ).toMatchObject({ kind: 'audio-state', enabled: true, muted: false });
+    expect(
+      parseGamePayload({
+        kind: 'audio-signal',
+        roomId,
+        target,
+        transferId: 'audio_1',
+        signal: 'offer',
+        sdp: { type: 'offer', sdp: 'v=0' },
+      }),
+    ).toMatchObject({ kind: 'audio-signal', signal: 'offer', target });
+    expect(
+      parseGamePayload({
+        kind: 'audio-signal',
+        roomId,
+        target,
+        transferId: 'audio_1',
+        signal: 'ice',
+        candidate: { candidate: 'candidate:1 1 udp 1 127.0.0.1 5000 typ host' },
+      }),
+    ).toMatchObject({ kind: 'audio-signal', signal: 'ice' });
+    expect(
+      parseGamePayload({
+        kind: 'audio-signal',
+        roomId,
+        target,
+        transferId: 'audio_1',
+        signal: 'offer',
+        sdp: { type: 'answer', sdp: 'v=0' },
+      }),
+    ).toBeNull();
+    expect(
+      parseGamePayload({
+        kind: 'audio-signal',
+        roomId,
+        target,
+        transferId: 'audio_1',
+        signal: 'ice',
+        candidate: { candidate: 'candidate:1' },
+        sdp: { type: 'offer', sdp: 'v=0' },
+      }),
     ).toBeNull();
   });
 

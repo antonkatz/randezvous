@@ -13,6 +13,7 @@ import {
 import { MeshManager, resolveBootstrapUrl, type MeshStatus } from '../internet/mesh';
 import { loadMaskState, loadVerifications } from '../internet/store';
 import type { Envelope, MaskRecord, VerificationRecord } from '../internet/types';
+import { AudioChannel, type AudioChannelState } from './audio';
 import {
   formatEventCountdown,
   isEventLive,
@@ -194,6 +195,7 @@ export class MmmmApp {
   private pendingRecords = new Map<string, PendingRecord>();
   private playerCountCache = new Map<string, { key: string; count: number }>();
   private graph: ForceGraph | null = null;
+  private audio: AudioChannel | null = null;
   private graphDirty = true;
   private dirty = true;
   private now = Date.now();
@@ -227,6 +229,23 @@ export class MmmmApp {
     this.records = await loadRecords();
     this.deadRooms = new Map((await loadDeadRooms()).map((row) => [row.roomId, row]));
     this.registrations = await loadRegistrations();
+    this.audio = new AudioChannel(this.mask.humanId, {
+      roomId: () => this.active?.config.roomId ?? null,
+      isAudioRoom: () =>
+        Boolean(this.active && !this.active.dead && this.active.config.audio),
+      roster: () => this.active?.confirmed ?? [],
+      sendState: (roomId, enabled, muted) => {
+        void this.sendGame({ kind: 'audio-state', roomId, enabled, muted }, false);
+      },
+      sendSignal: (payload) => {
+        void this.sendGame(payload, false);
+      },
+      onChange: () => {
+        this.dirty = true;
+        this.render();
+      },
+      onNotice: (text) => this.showNotice(text),
+    });
     this.discoveryAt = Date.now();
     this.renderShell();
     this.startMesh();
@@ -237,6 +256,7 @@ export class MmmmApp {
   stop(): void {
     window.clearInterval(this.tickTimer);
     window.clearInterval(this.noticeTimer);
+    this.audio?.disable(false);
     this.graph?.destroy();
     this.mesh?.stop();
   }
@@ -341,6 +361,7 @@ export class MmmmApp {
       this.advanceGame();
       this.maybeRefreshRoom();
     }
+    this.audio?.tick();
     if (this.now - this.lastRosterTick >= ROSTER_INTERVAL_MS && this.active && !this.active.dead) {
       this.lastRosterTick = this.now;
       void this.publishRoster();
@@ -460,6 +481,14 @@ export class MmmmApp {
       return;
     }
     if (!this.active || this.active.config.roomId !== game.roomId) return;
+    if (game.kind === 'audio-state') {
+      this.audio?.handleState(envelope.author, game, envelope.createdAt);
+      return;
+    }
+    if (game.kind === 'audio-signal') {
+      this.audio?.handleSignal(envelope.author, game);
+      return;
+    }
     if (game.kind === 'game-start') {
       await this.handleGameStart(envelope, game, local);
       return;
@@ -486,7 +515,8 @@ export class MmmmApp {
     if (
       existing &&
       (existing.maxPlayers !== payload.maxPlayers ||
-        existing.pointsTarget !== payload.pointsTarget)
+        existing.pointsTarget !== payload.pointsTarget ||
+        existing.audio !== payload.audio)
     ) {
       return;
     }
@@ -942,6 +972,7 @@ export class MmmmApp {
   ): Promise<void> {
     const room = this.active;
     if (!room || room.dead) return;
+    this.audio?.disable();
     room.dead = true;
     room.game = game;
     game.phase = 'final';
@@ -950,22 +981,20 @@ export class MmmmApp {
     }
     game.finalUntil = this.now;
     await this.saveGameRecordIfNeeded(game.final.reason);
+    const config = {
+      roomId: room.config.roomId,
+      maxPlayers: room.config.maxPlayers,
+      pointsTarget: room.config.pointsTarget,
+      audio: room.config.audio === true,
+    };
     await saveDeadRoom({
       roomId: room.config.roomId,
-      config: {
-        roomId: room.config.roomId,
-        maxPlayers: room.config.maxPlayers,
-        pointsTarget: room.config.pointsTarget,
-      },
+      config,
       deadAt: this.now,
     });
     this.deadRooms.set(room.config.roomId, {
       roomId: room.config.roomId,
-      config: {
-        roomId: room.config.roomId,
-        maxPlayers: room.config.maxPlayers,
-        pointsTarget: room.config.pointsTarget,
-      },
+      config,
       deadAt: this.now,
     });
     this.graphDirty = true;
@@ -995,6 +1024,7 @@ export class MmmmApp {
         roomId: room.config.roomId,
         maxPlayers: room.config.maxPlayers,
         pointsTarget: room.config.pointsTarget,
+        audio: room.config.audio === true,
       },
       startedAt: game.startedAt,
       endedAt: game.endedAt ?? this.now,
@@ -1349,6 +1379,7 @@ export class MmmmApp {
         // Roster changes are applied when the next round starts.
       }
     }
+    this.audio?.setRoster(confirmed);
     if (!room.game && confirmed.length >= 2) this.maybeStartGame();
   }
 
@@ -1394,6 +1425,7 @@ export class MmmmApp {
       roomId: room.config.roomId,
       maxPlayers: room.config.maxPlayers,
       pointsTarget: room.config.pointsTarget,
+      audio: room.config.audio === true,
     }, true);
   }
 
@@ -1522,6 +1554,7 @@ export class MmmmApp {
       return;
     }
     if (this.active) this.leaveRoom(false);
+    this.audio?.disable(false);
     this.active = {
       config,
       roomEnvelope: envelope,
@@ -1547,6 +1580,7 @@ export class MmmmApp {
   }
 
   private leaveRoom(render = true): void {
+    this.audio?.disable();
     this.active = null;
     this.selectedRoomId = null;
     this.modal = null;
@@ -1630,6 +1664,18 @@ export class MmmmApp {
       this.toggleEvent(id);
       return;
     }
+    if (action === 'enable-audio') {
+      void this.audio?.enable();
+      return;
+    }
+    if (action === 'disable-audio') {
+      this.audio?.disable();
+      return;
+    }
+    if (action === 'toggle-mute') {
+      this.audio?.toggleMute();
+      return;
+    }
     if (action === 'open-record') {
       const record = this.records.find((entry) => entry.digest === id);
       if (record) {
@@ -1650,9 +1696,11 @@ export class MmmmApp {
     const form = event.target as HTMLFormElement;
     event.preventDefault();
     if (form.dataset.form === 'create-room') {
-      const maxPlayers = Number(new FormData(form).get('maxPlayers'));
-      const pointsTarget = Number(new FormData(form).get('pointsTarget'));
-      void this.createRoom(maxPlayers, pointsTarget);
+      const data = new FormData(form);
+      const maxPlayers = Number(data.get('maxPlayers'));
+      const pointsTarget = Number(data.get('pointsTarget'));
+      const audio = data.get('audio') !== null;
+      void this.createRoom(maxPlayers, pointsTarget, audio);
       return;
     }
     if (form.dataset.form === 'seal-word') {
@@ -1669,7 +1717,11 @@ export class MmmmApp {
     this.render();
   };
 
-  private async createRoom(maxPlayers: number, pointsTarget: number): Promise<void> {
+  private async createRoom(
+    maxPlayers: number,
+    pointsTarget: number,
+    audio: boolean,
+  ): Promise<void> {
     if (
       !Number.isInteger(maxPlayers) ||
       maxPlayers < 2 ||
@@ -1681,12 +1733,13 @@ export class MmmmApp {
       this.showNotice('Choose 2–16 players and 1–1000 points.');
       return;
     }
-    const config = createRoomConfig(maxPlayers, pointsTarget);
+    const config = createRoomConfig(maxPlayers, pointsTarget, audio === true);
     const envelope = await this.sendGame({
       kind: 'room',
       roomId: config.roomId,
       maxPlayers: config.maxPlayers,
       pointsTarget: config.pointsTarget,
+      audio: config.audio === true,
     }, true);
     if (!envelope) return;
     this.createDismissed = true;
@@ -1907,7 +1960,7 @@ export class MmmmApp {
       <button class="mmmm-room-row" type="button" data-action="select-room" data-id="${escapeAttr(room.roomId)}">
         <span class="mmmm-room-label">${escapeHtml(roomLabel(room.roomId))}</span>
         <span class="mmmm-room-meta"><span>${escapeHtml(state)}</span><span>${claims}/${room.maxPlayers}</span></span>
-        <span class="mmmm-room-points">${room.pointsTarget} pts</span>
+        <span class="mmmm-room-points">${room.pointsTarget} pts${room.audio ? ' · audio' : ''}</span>
       </button>
     `;
   }
@@ -1925,7 +1978,7 @@ export class MmmmApp {
     if (!container || !this.active) return;
     const room = this.active;
     const game = room.game;
-    const rules = `${room.config.maxPlayers} players · ${room.config.pointsTarget} points`;
+    const rules = `${room.config.maxPlayers} players · ${room.config.pointsTarget} points${room.config.audio ? ' · live audio' : ''}`;
     container.innerHTML = `
       <div class="mmmm-room-head" data-room-id="${escapeAttr(room.config.roomId)}">
         <button class="mmmm-back" type="button" data-action="leave-room">← leave room</button>
@@ -1939,8 +1992,10 @@ export class MmmmApp {
   }
 
   private renderLiveRoom(room: ActiveRoomState): string {
+    const audio = this.renderAudio(room);
     if (!room.game) {
       return `
+        ${audio}
         <div class="mmmm-waiting">
           <p>${room.confirmed.length < 2 ? 'Waiting for at least one more mind.' : 'A game starts automatically when the room settles.'}</p>
           <p class="mmmm-muted">Stay connected. The first two confirmed players start the game. Late players enter the next round.</p>
@@ -1951,6 +2006,7 @@ export class MmmmApp {
     const game = room.game;
     const timer = this.phaseTimer(game);
     return `
+      ${audio}
       <div class="mmmm-round-head">
         <div>
           <p class="mmmm-eyebrow">round ${game.round || 1} · game ${shortId(game.gameId)}</p>
@@ -1961,6 +2017,47 @@ export class MmmmApp {
       ${this.renderRoundBody(room, game)}
       ${this.renderPlayers(game.players, game.totals)}
     `;
+  }
+
+  private renderAudio(room: ActiveRoomState): string {
+    if (!room.config.audio || room.dead || !this.audio) return '';
+    const state = this.audio.getState();
+    if (!state.enabled) {
+      return `
+        <section class="mmmm-audio ${state.starting ? 'is-connecting' : ''}" aria-label="room audio">
+          <div class="mmmm-audio-copy">
+            <strong>${state.starting ? 'starting audio…' : 'audio off'}</strong>
+            <span>Hear and speak with the room. Nothing starts until you enable audio.</span>
+          </div>
+          <button class="mmmm-button" type="button" data-action="enable-audio" ${state.starting ? 'disabled' : ''}>
+            enable audio
+          </button>
+        </section>
+      `;
+    }
+    const listening = this.audioStateLabel(state);
+    return `
+      <section class="mmmm-audio is-on" aria-label="room audio">
+        <div class="mmmm-audio-copy">
+          <strong>${state.muted ? 'audio on · muted' : 'audio on'}</strong>
+          <span>${escapeHtml(listening)}</span>
+        </div>
+        <div class="mmmm-audio-actions">
+          <button class="mmmm-chip ${state.muted ? 'is-on' : ''}" type="button" data-action="toggle-mute" aria-pressed="${state.muted ? 'true' : 'false'}">
+            ${state.muted ? 'unmute' : 'mute'}
+          </button>
+          <button class="mmmm-chip" type="button" data-action="disable-audio">turn off</button>
+        </div>
+      </section>
+    `;
+  }
+
+  private audioStateLabel(state: AudioChannelState): string {
+    const live = state.live.length;
+    const heard = state.heard.length;
+    if (live > 0) return `${live} audio ${live === 1 ? 'peer' : 'peers'} connected${state.muted ? ' · you are muted' : ''}`;
+    if (heard > 0) return `${heard} ${heard === 1 ? 'player has' : 'players have'} audio on · connecting`;
+    return 'Waiting for another player to enable audio.';
   }
 
   private renderRoundBody(room: ActiveRoomState, game: LiveGame): string {
@@ -2144,6 +2241,11 @@ export class MmmmApp {
             <p class="mmmm-muted">A game starts automatically with 2+ players. You are not a host, and these rules cannot change after creation.</p>
             <label>players <input name="maxPlayers" type="number" min="2" max="16" value="${DEFAULT_MAX_PLAYERS}" required /></label>
             <label>points to win <input name="pointsTarget" type="number" min="1" max="1000" value="${DEFAULT_POINTS_TARGET}" required /></label>
+            <label class="mmmm-check">
+              <input name="audio" type="checkbox" />
+              <span>offer a live audio channel</span>
+            </label>
+            <p class="mmmm-muted mmmm-audio-note">Audio is off by default. Players opt in after joining, and nothing is recorded.</p>
             <div class="mmmm-dialog-actions">
               <button class="mmmm-button" type="submit">create room</button>
               <button class="mmmm-chip" type="button" data-action="dismiss-create">not now</button>
@@ -2164,7 +2266,8 @@ export class MmmmApp {
             <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
             <p class="mmmm-eyebrow">${dead ? 'dead room' : 'room'}</p>
             <h2 id="mmmm-room-title">${escapeHtml(roomLabel(roomId))}</h2>
-            <p class="mmmm-muted">${dead ? 'Read-only record. This room cannot be joined.' : room ? `${claims}/${room.maxPlayers} players · ${room.pointsTarget} points` : 'This room is no longer announced.'}</p>
+            <p class="mmmm-muted">${dead ? 'Read-only record. This room cannot be joined.' : room ? `${claims}/${room.maxPlayers} players · ${room.pointsTarget} points · ${room.audio ? 'live audio' : 'text only'}` : 'This room is no longer announced.'}</p>
+            ${room?.audio && !dead ? '<p class="mmmm-audio-note">Audio stays off until you enable it. Enabling uses your microphone; mute keeps you listening.</p>' : ''}
             ${room && !dead && !full ? `<button class="mmmm-button" type="button" data-action="join-room" data-id="${escapeAttr(roomId)}">join room</button>` : ''}
             ${full && !dead ? '<p class="mmmm-notice-inline">This room is full. Honest peers will not add another player.</p>' : ''}
             ${dead || room ? this.renderDialogRecords(roomId) : ''}

@@ -270,7 +270,7 @@ function replay(session: Session): void {
   for (const map of [cache, gameCache]) {
     for (const { id, envelope, expiresAt } of map.values()) {
       if (!sendChannel(session, envelope)) continue;
-      if (envelope.type !== 'MMMM' && session.humanId !== envelope.author) {
+      if (session.humanId !== envelope.author) {
         relayCounter.record(id, now, expiresAt);
       }
     }
@@ -388,15 +388,17 @@ async function processEnvelopeData(session: Session, parsed: unknown): Promise<v
 
   const id = await envelopeId(envelope);
   if (envelope.type === 'MMMM') {
-    // Opaque game traffic. The seed relays and replays it but never counts it
-    // in the base relay totals and never interprets the game body.
+    // Opaque game traffic. The seed relays and replays it and counts a
+    // successful relay like any other signed envelope, but never interprets
+    // the game body.
     if (hasCached(id)) return;
     const expiresAt = envelope.createdAt + MMMM_TTL_MS;
     if (expiresAt <= Date.now()) return;
     const bytes = Buffer.byteLength(JSON.stringify(envelope));
     if (bytes > MAX_MESSAGE_BYTES) return;
     rememberCached(id, envelope, expiresAt, bytes);
-    broadcast(envelope, session);
+    const destinations = broadcast(envelope, session);
+    if (destinations > 0) relayCounter.record(id, Date.now(), expiresAt);
     return;
   }
   if (envelope.type === 'SIGNAL') {
@@ -734,6 +736,7 @@ const SECURITY_HEADERS = {
 async function serveStatic(pathname: string, response: ServerResponse): Promise<void> {
   // Each product is a Vite multi-page entry. Directories resolve to their own
   // index.html so /internet/ and /mmmm/ never fall back to another product.
+  // The site root itself redirects to /mmmm/ before this function runs.
   const requested =
     pathname === '/'
       ? '/index.html'
@@ -800,6 +803,14 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
   }
   if (url.pathname === '/signal') {
     response.writeHead(426).end('Upgrade required');
+    return;
+  }
+  if (url.pathname === '/') {
+    response.writeHead(308, {
+      ...SECURITY_HEADERS,
+      location: `/mmmm/${url.search}`,
+    });
+    response.end();
     return;
   }
   if (url.pathname === '/internet' || url.pathname === '/mmmm') {

@@ -526,6 +526,64 @@ button {
   color: var(--accent);
 }
 
+.mmmm-audio {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: rgb(255 255 255 / 16%);
+}
+
+.mmmm-audio.is-on {
+  border-color: rgb(232 72 34 / 32%);
+  background: var(--accent-soft);
+}
+
+.mmmm-audio-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.mmmm-audio-copy strong {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 1.35rem;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.mmmm-audio-copy span {
+  color: var(--ink-quiet);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.mmmm-audio-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.mmmm-audio-note {
+  color: var(--ink-quiet);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.mmmm-check {
+  justify-content: flex-start !important;
+  gap: 0.55rem !important;
+}
+
+.mmmm-check input {
+  width: auto !important;
+}
+
 .mmmm-waiting,
 .mmmm-final,
 .mmmm-sealed,
@@ -956,6 +1014,11 @@ button {
     flex-direction: column;
   }
 
+  .mmmm-audio {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
   .mmmm-dialog label {
     align-items: flex-start;
     flex-direction: column;
@@ -965,6 +1028,10 @@ button {
   .mmmm-dialog input {
     width: 100%;
     text-align: left;
+  }
+
+  .mmmm-dialog .mmmm-check input {
+    width: auto;
   }
 }
 

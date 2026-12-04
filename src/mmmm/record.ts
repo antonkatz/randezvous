@@ -165,6 +165,9 @@ export async function verifyRecordBody(
   ) {
     return { ok: false, reason: 'Invalid room configuration.' };
   }
+  if (body.config.audio !== undefined && typeof body.config.audio !== 'boolean') {
+    return { ok: false, reason: 'Invalid room audio setting.' };
+  }
   if (body.endedAt < body.startedAt) return { ok: false, reason: 'Invalid record time.' };
   if (body.players.length < 2) return { ok: false, reason: 'A game needs two players.' };
   const players = new Set(body.players);

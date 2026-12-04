@@ -1,7 +1,16 @@
 import { base64UrlToBytes, bytesToBase64Url, canonicalJson } from '../internet/bytes';
 import { createEnvelope, sha256Base64Url } from '../internet/crypto';
 import { isCanonicalId, randomRendezvousId } from '../internet/ids';
-import { hasOnlyKeys, isRecord, type JsonRecord } from '../internet/validation';
+import {
+  hasOnlyKeys,
+  isRecord,
+  isTransferId,
+  parseCandidate,
+  parseSdp,
+  type IceCandidateData,
+  type JsonRecord,
+  type SdpDescription,
+} from '../internet/validation';
 import type { Envelope, MaskRecord } from '../internet/types';
 
 export const DEFAULT_MAX_PLAYERS = 4;
@@ -10,6 +19,11 @@ export const MAX_MAX_PLAYERS = 16;
 export const DEFAULT_POINTS_TARGET = 25;
 export const MIN_POINTS_TARGET = 1;
 export const MAX_POINTS_TARGET = 1000;
+export const DEFAULT_ROOM_AUDIO = false;
+
+export const AUDIO_STATE_HEARTBEAT_MS = 5_000;
+export const AUDIO_STATE_STALE_MS = 15_000;
+export const AUDIO_CONNECT_TIMEOUT_MS = 20_000;
 
 export const THINK_BASE_MS = 20_000;
 export const SEAL_EXTENSION_MS = 10_000;
@@ -36,9 +50,12 @@ export interface RoomConfig {
   roomId: string;
   maxPlayers: number;
   pointsTarget: number;
+  /** Absent only in records written before audio-enabled rooms existed. */
+  audio?: boolean;
 }
 
 export interface RoomAnnouncement extends RoomConfig {
+  audio: boolean;
   author: string;
   publicKey: string;
   createdAt: number;
@@ -56,6 +73,7 @@ export interface RosterClaim {
 
 export interface RoomPayload extends RoomConfig {
   kind: 'room';
+  audio: boolean;
 }
 
 export interface GameStartPayload {
@@ -162,6 +180,25 @@ export interface RecordDeclinePayload {
   target: string;
 }
 
+export interface AudioStatePayload {
+  kind: 'audio-state';
+  roomId: string;
+  enabled: boolean;
+  muted: boolean;
+}
+
+export type AudioSignalKind = 'offer' | 'answer' | 'ice';
+
+export interface AudioSignalPayload {
+  kind: 'audio-signal';
+  roomId: string;
+  target: string;
+  transferId: string;
+  signal: AudioSignalKind;
+  sdp?: SdpDescription;
+  candidate?: IceCandidateData;
+}
+
 export type MmmmGamePayload =
   | RoomPayload
   | RosterClaim
@@ -174,7 +211,9 @@ export type MmmmGamePayload =
   | RecordRequestPayload
   | RecordChunkPayload
   | RecordSignPayload
-  | RecordDeclinePayload;
+  | RecordDeclinePayload
+  | AudioStatePayload
+  | AudioSignalPayload;
 
 export interface WordScore {
   word: string;
@@ -197,11 +236,13 @@ export interface ThinkTiming {
 export function createRoomConfig(
   maxPlayers = DEFAULT_MAX_PLAYERS,
   pointsTarget = DEFAULT_POINTS_TARGET,
+  audio = DEFAULT_ROOM_AUDIO,
 ): RoomConfig {
   return {
     roomId: randomRendezvousId(),
     maxPlayers,
     pointsTarget,
+    audio,
   };
 }
 
@@ -439,7 +480,9 @@ export function parseGamePayload(value: unknown): MmmmGamePayload | null {
   if (!isRecord(value)) return null;
   const kind = value.kind;
   if (kind === 'room') {
-    if (!hasOnlyKeys(value, ['kind', 'roomId', 'maxPlayers', 'pointsTarget'])) return null;
+    if (!hasOnlyKeys(value, ['kind', 'roomId', 'maxPlayers', 'pointsTarget', 'audio'])) {
+      return null;
+    }
     if (typeof value.roomId !== 'string' || !isCanonicalId(value.roomId)) return null;
     if (
       typeof value.maxPlayers !== 'number' ||
@@ -457,11 +500,13 @@ export function parseGamePayload(value: unknown): MmmmGamePayload | null {
     ) {
       return null;
     }
+    if (typeof value.audio !== 'boolean') return null;
     return {
       kind: 'room',
       roomId: value.roomId,
       maxPlayers: value.maxPlayers,
       pointsTarget: value.pointsTarget,
+      audio: value.audio,
     };
   }
   if (kind === 'roster') {
@@ -723,6 +768,62 @@ export function parseGamePayload(value: unknown): MmmmGamePayload | null {
       reason: value.reason,
       target: value.target,
     };
+  }
+  if (kind === 'audio-state') {
+    if (!hasOnlyKeys(value, ['kind', 'roomId', 'enabled', 'muted'])) return null;
+    if (typeof value.roomId !== 'string' || !isCanonicalId(value.roomId)) return null;
+    if (typeof value.enabled !== 'boolean' || typeof value.muted !== 'boolean') return null;
+    return {
+      kind: 'audio-state',
+      roomId: value.roomId,
+      enabled: value.enabled,
+      muted: value.muted,
+    };
+  }
+  if (kind === 'audio-signal') {
+    if (
+      !hasOnlyKeys(value, [
+        'kind',
+        'roomId',
+        'target',
+        'transferId',
+        'signal',
+        'sdp',
+        'candidate',
+      ])
+    ) {
+      return null;
+    }
+    if (typeof value.roomId !== 'string' || !isCanonicalId(value.roomId)) return null;
+    if (typeof value.target !== 'string' || !isCanonicalId(value.target)) return null;
+    if (!isTransferId(value.transferId)) return null;
+    if (value.signal === 'offer' || value.signal === 'answer') {
+      if ('candidate' in value) return null;
+      const sdp = parseSdp(value.sdp, value.signal);
+      if (!sdp) return null;
+      return {
+        kind: 'audio-signal',
+        roomId: value.roomId,
+        target: value.target,
+        transferId: value.transferId,
+        signal: value.signal,
+        sdp,
+      };
+    }
+    if (value.signal === 'ice') {
+      if ('sdp' in value) return null;
+      const candidate = parseCandidate(value.candidate);
+      if (!candidate) return null;
+      return {
+        kind: 'audio-signal',
+        roomId: value.roomId,
+        target: value.target,
+        transferId: value.transferId,
+        signal: 'ice',
+        candidate,
+      };
+    }
+    return null;
   }
   return null;
 }

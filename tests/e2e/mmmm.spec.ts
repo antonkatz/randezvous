@@ -13,7 +13,7 @@ async function waitForRoomRow(page: Page, roomId: string): Promise<void> {
   await expect(row).toBeVisible({ timeout: 20_000 });
 }
 
-async function createRoom(page: Page): Promise<string> {
+async function createRoom(page: Page, audio = false): Promise<string> {
   await expect(page.locator('.mmmm-graph-head')).toBeVisible();
   const form = page.locator('form[data-form="create-room"]');
   if (!(await form.isVisible().catch(() => false))) {
@@ -22,6 +22,7 @@ async function createRoom(page: Page): Promise<string> {
   await expect(form).toBeVisible();
   await form.locator('input[name="maxPlayers"]').fill('2');
   await form.locator('input[name="pointsTarget"]').fill('1');
+  if (audio) await form.locator('input[name="audio"]').check();
   await form.locator('button[type="submit"]').click();
   const room = page.locator('.mmmm-room-head[data-room-id]');
   await expect(room).toBeVisible();
@@ -66,6 +67,52 @@ test('seed events are visible and registration survives a reload', async ({ page
     'aria-pressed',
     'true',
   );
+});
+
+test('an audio room stays silent until each player enables audio', async ({ browser }) => {
+  const a = await browser.newContext();
+  const b = await browser.newContext();
+  const aPage = await a.newPage();
+  const bPage = await b.newPage();
+  const errors: string[] = [];
+  for (const page of [aPage, bPage]) {
+    page.on('pageerror', (error) => errors.push(error.message));
+  }
+
+  await aPage.goto('/mmmm/');
+  const roomId = await createRoom(aPage, true);
+  const audioA = aPage.locator('.mmmm-audio');
+  await expect(audioA).toContainText('audio off');
+  await expect(aPage.locator('audio[data-audio-peer]')).toHaveCount(0);
+
+  await bPage.goto('/mmmm/');
+  await dismissAutoDialog(bPage);
+  await waitForRoomRow(bPage, roomId);
+  await bPage.locator(`.mmmm-room-row[data-id="${roomId}"]`).click();
+  await expect(bPage.locator('.mmmm-dialog')).toContainText('live audio');
+  await bPage.getByRole('button', { name: 'join room' }).click();
+  await expect(bPage.locator('.mmmm-audio')).toContainText('audio off');
+
+  await aPage.getByRole('button', { name: 'enable audio' }).click();
+  await expect(audioA).toContainText('audio on');
+  await bPage.getByRole('button', { name: 'enable audio' }).click();
+  await expect(bPage.locator('.mmmm-audio')).toContainText('audio on');
+
+  await expect(aPage.locator('audio[data-audio-peer]')).toHaveCount(1, { timeout: 30_000 });
+  await expect(bPage.locator('audio[data-audio-peer]')).toHaveCount(1, { timeout: 30_000 });
+
+  await aPage.getByRole('button', { name: 'mute', exact: true }).click();
+  await expect(audioA).toContainText('audio on · muted');
+  await expect(aPage.getByRole('button', { name: 'unmute', exact: true })).toBeVisible();
+  await aPage.getByRole('button', { name: 'turn off' }).click();
+  await expect(audioA).toContainText('audio off');
+  await expect(aPage.locator('audio[data-audio-peer]')).toHaveCount(0);
+
+  await aPage.getByRole('button', { name: '← leave room' }).click();
+  await expect(aPage.locator('[data-region="landing"]')).toBeVisible();
+  expect(errors).toEqual([]);
+  await a.close();
+  await b.close();
 });
 
 test('two beings play a game to the target and witness the record', async ({ browser }) => {
