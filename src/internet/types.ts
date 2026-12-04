@@ -46,7 +46,16 @@ export interface SignalPayload {
   data?: unknown;
 }
 
-export type EnvelopePayload = PingPayload | GoingPayload | SignalPayload;
+/**
+ * Opaque game traffic. The base relay verifies the envelope signature and
+ * relays the signed body, but the game owns the strict shape of `game`.
+ */
+export interface MmmmPayload {
+  kind: 'MMMM';
+  game: Record<string, unknown>;
+}
+
+export type EnvelopePayload = PingPayload | GoingPayload | SignalPayload | MmmmPayload;
 export type EnvelopeType = EnvelopePayload['kind'];
 
 export interface Envelope<T extends EnvelopePayload = EnvelopePayload> {

@@ -4,7 +4,7 @@ import {
   lookupPublicAddresses,
   parseAddressResponse,
   PUBLIC_ADDRESS_ENDPOINTS,
-} from '../../src/rdz/public-address';
+} from '../../src/internet/public-address';
 
 function trace(ip: string): Response {
   return new Response(`fl=abc\nh=1.1.1.1\nip=${ip}\nts=1\n`, { status: 200 });

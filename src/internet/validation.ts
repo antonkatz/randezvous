@@ -301,5 +301,17 @@ export function parseEnvelopePayload(value: unknown): EnvelopePayload | null {
     return { kind: 'GOING', rendezvousId: value.rendezvousId, scheduledAt: value.scheduledAt };
   }
   if (value.kind === 'SIGNAL') return parseSignalPayload(value);
+  if (value.kind === 'MMMM') {
+    if (!hasOnlyKeys(value, ['kind', 'game'])) return null;
+    if (!isRecord(value.game)) return null;
+    if (
+      typeof value.game.kind !== 'string' ||
+      value.game.kind.length === 0 ||
+      value.game.kind.length > 64
+    ) {
+      return null;
+    }
+    return { kind: 'MMMM', game: value.game };
+  }
   return null;
 }

@@ -1,0 +1,2462 @@
+import { version } from '../../package.json';
+import { canonicalJson } from '../internet/bytes';
+import { isNotFromFuture, verifyEnvelope, verifyText } from '../internet/crypto';
+import { ConnectionBudget } from '../internet/connection-budget';
+import {
+  formatEmoji,
+  formatWords,
+  idToEmoji,
+  idToWords,
+  shortEmoji,
+  shortWords,
+} from '../internet/ids';
+import { MeshManager, resolveBootstrapUrl, type MeshStatus } from '../internet/mesh';
+import { loadMaskState, loadVerifications } from '../internet/store';
+import type { Envelope, MaskRecord, VerificationRecord } from '../internet/types';
+import {
+  formatEventCountdown,
+  isEventLive,
+  parseEventSnapshot,
+  type EventSnapshot,
+  type GameEvent,
+} from './events';
+import { ForceGraph, type ForceLink, type ForceRoom } from './force-graph';
+import {
+  commitmentFor,
+  computeThinkTiming,
+  createGameEnvelope,
+  createGameId,
+  createRoomConfig,
+  DEFAULT_MAX_PLAYERS,
+  DEFAULT_POINTS_TARGET,
+  FINAL_PAUSE_MS,
+  gameFromEnvelope,
+  gameWinner,
+  lowestBeing,
+  normalizeWord,
+  REVEAL_GRACE_MS,
+  RESULT_PAUSE_MS,
+  ROOM_ANNOUNCEMENT_TTL_MS,
+  ROOM_REFRESH_MS,
+  ROSTER_INTERVAL_MS,
+  ROSTER_SETTLE_MS,
+  scoreReveals,
+  sortedRoster,
+  THINK_BASE_MS,
+  type GameEndPayload,
+  type GameStartPayload,
+  type MmmmGamePayload,
+  type RecordOfferPayload,
+  type RevealPayload,
+  type RoomAnnouncement,
+  type RoomPayload,
+  type RosterClaim,
+  type RoundResult,
+  type RoundStartPayload,
+  type SealPayload,
+} from './protocol';
+import {
+  recordBody,
+  recordDigest,
+  recordParticipants,
+  verifyRecordBody,
+  type GameRecord,
+  type RecordBody,
+  type RoundRecord,
+} from './record';
+import { confirmedRoster, mutualRoster, rosterKey } from './roster';
+import {
+  addRecordWitness,
+  loadDeadRooms,
+  loadRecords,
+  deleteRecord,
+  loadRegistrations,
+  saveDeadRoom,
+  saveRecord,
+  setRegistration,
+  type DeadRoomRecord,
+} from './store';
+
+const CREATE_DISCOVERY_MS = 3_000;
+const TICK_MS = 250;
+const MAX_PENDING = 64;
+const MAX_NOTICES = 3;
+const MAX_ROOM_CLAIMS = 512;
+const MAX_ROOMS = 512;
+const RECORD_CHUNK_BYTES = 32 * 1024;
+
+interface ClaimState {
+  claim: RosterClaim;
+  publicKey: string;
+  createdAt: number;
+}
+
+interface SealState {
+  author: string;
+  commitment: string;
+  createdAt: number;
+}
+
+interface RevealState {
+  author: string;
+  word: string;
+  nonce: string;
+  createdAt: number;
+}
+
+interface LocalSeal {
+  word: string;
+  nonce: string;
+  commitment: string;
+}
+
+interface LiveGame {
+  gameId: string;
+  players: string[];
+  startedAt: number;
+  round: number;
+  roundPlayers: string[];
+  roundStartedAt: number;
+  phase: 'waiting' | 'think' | 'reveal' | 'result' | 'final';
+  thinkEnd: number;
+  revealEnd: number;
+  resultUntil: number;
+  finalUntil: number;
+  seals: Map<string, SealState>;
+  reveals: Map<string, RevealState>;
+  localSeal: LocalSeal | null;
+  localSealEnvelope: Envelope | null;
+  localRevealEnvelope: Envelope | null;
+  localRevealPublished: boolean;
+  lastSealRetry: number;
+  lastRevealRetry: number;
+  totals: Map<string, number>;
+  roundResult: RoundResult | null;
+  rounds: RoundRecord[];
+  envelopes: Envelope[];
+  final: { winner: string | null; totals: Array<{ beingId: string; total: number }>; reason: 'target' | 'abandoned' } | null;
+  endedAt: number | null;
+  record: GameRecord | null;
+  endPublished: boolean;
+  nextRoundAttempted: number;
+}
+
+interface ActiveRoomState {
+  config: RoomAnnouncement;
+  roomEnvelope: Envelope;
+  confirmed: string[];
+  confirmedSince: number;
+  game: LiveGame | null;
+  joinedAt: number;
+  dead: boolean;
+  starting: boolean;
+  lastGameStartAttempt: number;
+  lastRoster: number;
+  lastRefresh: number;
+}
+
+interface Notice {
+  id: string;
+  text: string;
+  at: number;
+}
+
+interface PendingRecord {
+  offer: RecordOfferPayload;
+  from: string;
+  chunks: Map<number, string>;
+  requested: boolean;
+  count: number;
+}
+
+type ModalKind = 'create' | 'room' | 'record' | null;
+
+export class MmmmApp {
+  private readonly root: HTMLElement;
+  private mask: MaskRecord | null = null;
+  private verifications = new Map<string, VerificationRecord>();
+  private mesh: MeshManager | null = null;
+  private budget = new ConnectionBudget();
+  private status: MeshStatus = 'offline';
+  private rooms = new Map<string, RoomAnnouncement>();
+  private roomEnvelopes = new Map<string, Envelope>();
+  private claims = new Map<string, Map<string, ClaimState>>();
+  private records: GameRecord[] = [];
+  private deadRooms = new Map<string, DeadRoomRecord>();
+  private registrations = new Set<string>();
+  private events: EventSnapshot | null = null;
+  private active: ActiveRoomState | null = null;
+  private selectedRoomId: string | null = null;
+  private modal: ModalKind = null;
+  private recordView: GameRecord | null = null;
+  private notices: Notice[] = [];
+  private pending = new Map<string, Envelope>();
+  private pendingRecords = new Map<string, PendingRecord>();
+  private playerCountCache = new Map<string, { key: string; count: number }>();
+  private graph: ForceGraph | null = null;
+  private graphDirty = true;
+  private dirty = true;
+  private now = Date.now();
+  private lastSecond = 0;
+  private lastRosterTick = 0;
+  private lastGraphTick = 0;
+  private lastSeedCheck = 0;
+  private lastClaimPrune = 0;
+  private lastEventState = '';
+  private createShown = false;
+  private createDismissed = false;
+  private discoveryAt = 0;
+  private initialRender = false;
+  private focusDialog = false;
+  private dialogKey = '';
+  private tickTimer = 0;
+  private noticeTimer = 0;
+  private offeredRecords = new Set<string>();
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+  }
+
+  async start(): Promise<void> {
+    const state = await loadMaskState();
+    this.mask = state.masks.find((mask) => mask.id === state.activeMaskId) ?? state.masks[0] ?? null;
+    if (!this.mask) throw new Error('No active mask is available.');
+    this.verifications = await loadVerifications(this.mask.id).catch(
+      () => new Map<string, VerificationRecord>(),
+    );
+    this.records = await loadRecords();
+    this.deadRooms = new Map((await loadDeadRooms()).map((row) => [row.roomId, row]));
+    this.registrations = await loadRegistrations();
+    this.discoveryAt = Date.now();
+    this.renderShell();
+    this.startMesh();
+    this.startTimers();
+    this.render();
+  }
+
+  stop(): void {
+    window.clearInterval(this.tickTimer);
+    window.clearInterval(this.noticeTimer);
+    this.graph?.destroy();
+    this.mesh?.stop();
+  }
+
+  private renderShell(): void {
+    const words = idToWords(this.mask!.humanId);
+    const emoji = idToEmoji(this.mask!.humanId);
+    this.root.innerHTML = `
+      <div class="mmmm-app">
+        <header class="mmmm-topbar">
+          <a class="mmmm-brand" href="/" aria-label="Back to the doors">
+            <span class="mmmm-wordmark">MMMM</span>
+            <span class="mmmm-meta">massively multiplayer mind meld</span>
+          </a>
+          <span class="mmmm-live" data-action="noop" role="status" aria-live="polite"></span>
+          <span class="mmmm-mask" title="${escapeAttr(formatWords(words))}">
+            <span class="mmmm-mask-emoji">${escapeHtml(formatEmoji(shortEmoji(emoji, 6)))}</span>
+            <span class="mmmm-mask-words">${escapeHtml(shortWords(words, 3).join(' '))}</span>
+          </span>
+          <span class="mmmm-version">v${escapeHtml(version)}</span>
+        </header>
+
+        <main class="mmmm-main">
+          <section class="mmmm-landing" data-region="landing">
+            <div class="mmmm-graph-panel">
+              <div class="mmmm-graph-head">
+                <div>
+                  <p class="mmmm-eyebrow">the room graph</p>
+                  <h1>Every room,<br /><em>connected by minds.</em></h1>
+                </div>
+                <button class="mmmm-button" type="button" data-action="create-room">create a room</button>
+              </div>
+              <div class="mmmm-graph-wrap">
+                <canvas id="mmmm-graph" aria-label="Rooms connected by shared recorded players"></canvas>
+                <div class="mmmm-graph-overlay" data-region="graph-overlay"></div>
+              </div>
+            </div>
+            <aside class="mmmm-side" data-region="side"></aside>
+          </section>
+
+          <section class="mmmm-room-view" data-region="room" hidden></section>
+        </main>
+
+        <footer class="mmmm-footer">
+          <span>No accounts. No server game state. One word at a time.</span>
+          <span><a href="/internet/">the internet base</a> · rooms · 4 default players · 25 default points</span>
+        </footer>
+
+        <div class="mmmm-notices" data-region="notices" aria-live="polite"></div>
+        <div class="mmmm-dialog-root" data-region="dialog"></div>
+      </div>
+    `;
+
+    const canvas = this.root.querySelector<HTMLCanvasElement>('#mmmm-graph');
+    if (canvas) {
+      this.graph = new ForceGraph(canvas, (roomId) => this.selectRoom(roomId));
+    }
+    this.root.addEventListener('click', this.handleClick);
+    this.root.addEventListener('submit', this.handleSubmit);
+    window.addEventListener('keydown', this.handleKeydown);
+  }
+
+  private startMesh(): void {
+    if (!this.mask) return;
+    this.mesh = new MeshManager(this.mask, {
+      budget: this.budget,
+      bootstrapUrl: resolveBootstrapUrl(),
+      isVerified: () => true,
+      verifiedOnlySignalling: () => false,
+      isBusy: () => false,
+      onEnvelope: (value) => void this.handleMeshEnvelope(value),
+      onStatus: (status) => this.handleStatus(status),
+      onPeers: (peers) => this.handlePeers(peers),
+      onTraffic: () => undefined,
+      onSeedEvents: (value) => this.handleSeedEvents(value),
+      acceptGameTraffic: true,
+    });
+    this.mesh.start();
+  }
+
+  private startTimers(): void {
+    this.tickTimer = window.setInterval(() => this.tick(), TICK_MS);
+    this.noticeTimer = window.setInterval(() => {
+      const cutoff = Date.now() - 5_000;
+      if (this.notices.some((notice) => notice.at < cutoff)) {
+        this.notices = this.notices.filter((notice) => notice.at >= cutoff);
+        this.dirty = true;
+        this.render();
+      }
+    }, 1_000);
+  }
+
+  private tick(): void {
+    this.now = Date.now();
+    this.pruneRooms();
+    if (this.now - this.lastClaimPrune >= 30_000) {
+      this.lastClaimPrune = this.now;
+      this.pruneClaims();
+    }
+    if (this.active) {
+      this.updateRoster();
+      this.advanceGame();
+      this.maybeRefreshRoom();
+    }
+    if (this.now - this.lastRosterTick >= ROSTER_INTERVAL_MS && this.active && !this.active.dead) {
+      this.lastRosterTick = this.now;
+      void this.publishRoster();
+    }
+    if (this.now - this.lastSeedCheck >= 5_000) {
+      this.lastSeedCheck = this.now;
+      if (this.mesh?.seedConnected) this.mesh.requestSeedEvents();
+    }
+    this.maybeAutoCreateDialog();
+    if (this.now - this.lastGraphTick >= 1_000) {
+      this.lastGraphTick = this.now;
+      this.graphDirty = true;
+    }
+    const second = Math.floor(this.now / 1_000);
+    if (this.dirty) {
+      this.lastSecond = second;
+      this.render();
+    } else if (second !== this.lastSecond) {
+      this.lastSecond = second;
+      this.updateClock();
+    }
+  }
+
+  private updateClock(): void {
+    const timer = this.root.querySelector<HTMLElement>('[data-room-timer]');
+    const game = this.active?.game;
+    if (timer && game) {
+      const seconds = this.phaseTimer(game);
+      timer.textContent = `${seconds}s`;
+      timer.classList.toggle('is-urgent', seconds <= 5);
+    }
+    for (const node of this.root.querySelectorAll<HTMLElement>('[data-room-countdown]')) {
+      if (!game) continue;
+      const until =
+        node.dataset.roomCountdown === 'result' ? game.resultUntil : game.finalUntil;
+      node.textContent = `${Math.max(0, Math.ceil((until - this.now) / 1000))}s`;
+    }
+    for (const node of this.root.querySelectorAll<HTMLElement>('[data-event-countdown]')) {
+      const id = node.dataset.eventCountdown;
+      const event = this.events?.events.find((entry) => entry.id === id);
+      if (!event) continue;
+      const live = isEventLive(event, this.now);
+      node.textContent = live
+        ? `ends in ${formatEventCountdown(event.endsAt, this.now)}`
+        : `starts in ${formatEventCountdown(event.startsAt, this.now)}`;
+    }
+    const eventState = (this.events?.events ?? [])
+      .map((event) => `${event.id}:${isEventLive(event, this.now) ? 1 : 0}`)
+      .join(',');
+    if (eventState !== this.lastEventState) {
+      this.lastEventState = eventState;
+      this.dirty = true;
+      this.render();
+    }
+  }
+
+  private pruneRooms(): void {
+    let changed = false;
+    for (const [roomId, room] of this.rooms) {
+      if (this.now - room.createdAt > ROOM_ANNOUNCEMENT_TTL_MS) {
+        this.rooms.delete(roomId);
+        changed = true;
+      }
+    }
+    if (changed) this.graphDirty = true;
+  }
+
+  private pruneClaims(): void {
+    let changed = false;
+    for (const [roomId, byRoom] of this.claims) {
+      for (const [beingId, state] of byRoom) {
+        if (this.now - state.claim.observedAt > 5 * 60_000) {
+          byRoom.delete(beingId);
+          changed = true;
+        }
+      }
+      if (byRoom.size === 0) this.claims.delete(roomId);
+    }
+    if (changed) this.graphDirty = true;
+  }
+
+  private async handleMeshEnvelope(value: unknown): Promise<void> {
+    const envelope = await verifyEnvelope(value);
+    if (!envelope || envelope.type !== 'MMMM' || !isNotFromFuture(envelope)) return;
+    await this.handleGameEnvelope(envelope, false);
+  }
+
+  private async handleGameEnvelope(envelope: Envelope, local: boolean): Promise<void> {
+    const game = gameFromEnvelope(envelope);
+    if (!game) return;
+    if (game.kind === 'room') {
+      await this.handleRoom(envelope, game);
+      return;
+    }
+    if (game.kind === 'roster') {
+      this.handleRoster(envelope, game);
+      return;
+    }
+    if (game.kind === 'record-offer') {
+      await this.handleRecordOffer(envelope, game);
+      return;
+    }
+    if (game.kind === 'record-request') {
+      await this.handleRecordRequest(envelope, game);
+      return;
+    }
+    if (game.kind === 'record-chunk') {
+      this.handleRecordChunk(envelope, game);
+      return;
+    }
+    if (game.kind === 'record-sign') {
+      await this.handleRecordSign(envelope, game);
+      return;
+    }
+    if (game.kind === 'record-decline') {
+      this.handleRecordDecline(envelope, game);
+      return;
+    }
+    if (!this.active || this.active.config.roomId !== game.roomId) return;
+    if (game.kind === 'game-start') {
+      await this.handleGameStart(envelope, game, local);
+      return;
+    }
+    if (game.kind === 'round-start') {
+      this.handleRoundStart(envelope, game);
+      return;
+    }
+    if (game.kind === 'seal') {
+      this.handleSeal(envelope, game);
+      return;
+    }
+    if (game.kind === 'reveal') {
+      await this.handleReveal(envelope, game);
+      return;
+    }
+    if (game.kind === 'game-end') {
+      await this.handleGameEnd(envelope, game);
+    }
+  }
+
+  private async handleRoom(envelope: Envelope, payload: RoomPayload): Promise<void> {
+    const existing = this.rooms.get(payload.roomId);
+    if (
+      existing &&
+      (existing.maxPlayers !== payload.maxPlayers ||
+        existing.pointsTarget !== payload.pointsTarget)
+    ) {
+      return;
+    }
+    if (existing && existing.createdAt >= envelope.createdAt) return;
+    const record: RoomAnnouncement = {
+      ...payload,
+      author: envelope.author,
+      publicKey: envelope.publicKey,
+      createdAt: envelope.createdAt,
+      envelopeId: `${envelope.author}:${envelope.createdAt}`,
+    };
+    if (!this.rooms.has(payload.roomId) && this.rooms.size >= MAX_ROOMS) {
+      const activeId = this.active?.config.roomId;
+      const oldest = [...this.rooms.entries()]
+        .filter(([roomId]) => roomId !== activeId)
+        .sort((left, right) => left[1].createdAt - right[1].createdAt)[0];
+      if (oldest) {
+        this.rooms.delete(oldest[0]);
+        this.roomEnvelopes.delete(oldest[0]);
+      }
+    }
+    this.rooms.set(payload.roomId, record);
+    this.roomEnvelopes.set(payload.roomId, envelope);
+    if (this.active?.config.roomId === payload.roomId) {
+      this.active.config = record;
+      this.active.roomEnvelope = envelope;
+    }
+    this.graphDirty = true;
+    this.dirty = true;
+  }
+
+  private handleRoster(envelope: Envelope, payload: RosterClaim): void {
+    const now = this.now;
+    if (now - envelope.createdAt > 5 * 60_000) return;
+    let byRoom = this.claims.get(payload.roomId);
+    if (!byRoom) {
+      byRoom = new Map();
+      this.claims.set(payload.roomId, byRoom);
+    }
+    const existing = byRoom.get(envelope.author);
+    if (existing && existing.claim.observedAt >= payload.observedAt) return;
+    byRoom.set(envelope.author, {
+      claim: payload,
+      publicKey: envelope.publicKey,
+      createdAt: envelope.createdAt,
+    });
+    if (byRoom.size > MAX_ROOM_CLAIMS) {
+      const oldest = [...byRoom.entries()].sort(
+        (left, right) => left[1].claim.observedAt - right[1].claim.observedAt,
+      )[0];
+      if (oldest) byRoom.delete(oldest[0]);
+    }
+    if (this.active?.config.roomId === payload.roomId) {
+      this.updateRoster();
+      this.considerRoomPeers();
+    }
+    this.graphDirty = true;
+    this.dirty = true;
+  }
+
+  private async handleGameStart(
+    envelope: Envelope,
+    payload: GameStartPayload,
+    local: boolean,
+  ): Promise<void> {
+    const room = this.active;
+    if (!room || room.dead || room.config.roomId !== payload.roomId) return;
+    if (room.game) return;
+    if (payload.players.length < 2) return;
+    const totals = new Map<string, number>();
+    for (const player of payload.players) totals.set(player, 0);
+    room.game = {
+      gameId: payload.gameId,
+      players: [...payload.players],
+      startedAt: payload.startedAt,
+      round: 0,
+      roundPlayers: [...payload.players],
+      roundStartedAt: 0,
+      phase: 'waiting',
+      thinkEnd: 0,
+      revealEnd: 0,
+      resultUntil: 0,
+      finalUntil: 0,
+      seals: new Map(),
+      reveals: new Map(),
+      localSeal: null,
+      localSealEnvelope: null,
+      localRevealEnvelope: null,
+      localRevealPublished: false,
+      lastSealRetry: 0,
+      lastRevealRetry: 0,
+      totals,
+      roundResult: null,
+      rounds: [],
+      envelopes: [envelope],
+      final: null,
+      endedAt: null,
+      record: null,
+      endPublished: false,
+      nextRoundAttempted: 0,
+    };
+    room.starting = false;
+    this.addGameEnvelope(envelope);
+    this.dirty = true;
+    if (local) {
+      void this.publishRoster();
+    }
+  }
+
+  private handleRoundStart(envelope: Envelope, payload: RoundStartPayload): void {
+    const room = this.active;
+    const game = room?.game;
+    if (!room || !game || room.dead || game.gameId !== payload.gameId) return;
+    if (game.round > 0 && payload.round <= game.round) return;
+    for (const player of payload.players) {
+      if (!game.players.includes(player)) {
+        game.players.push(player);
+        game.totals.set(player, 0);
+      }
+    }
+    game.round = payload.round;
+    game.roundPlayers = [...payload.players];
+    game.roundStartedAt = envelope.createdAt;
+    game.phase = 'think';
+    game.thinkEnd = envelope.createdAt + THINK_BASE_MS;
+    game.revealEnd = 0;
+    game.resultUntil = 0;
+    game.finalUntil = 0;
+    game.seals.clear();
+    game.reveals.clear();
+    game.localSeal = null;
+    game.localSealEnvelope = null;
+    game.localRevealEnvelope = null;
+    game.localRevealPublished = false;
+    game.lastSealRetry = 0;
+    game.lastRevealRetry = 0;
+    game.roundResult = null;
+    game.nextRoundAttempted = 0;
+    this.addGameEnvelope(envelope);
+    this.dirty = true;
+    if (this.mask && payload.players.includes(this.mask.humanId)) {
+      void this.publishRoster();
+    }
+  }
+
+  private handleSeal(envelope: Envelope, payload: SealPayload): void {
+    const room = this.active;
+    const game = room?.game;
+    if (!room || !game || game.phase !== 'think' || game.gameId !== payload.gameId) return;
+    if (game.round !== payload.round || !game.roundPlayers.includes(envelope.author)) return;
+    if (game.seals.has(envelope.author)) return;
+    game.seals.set(envelope.author, {
+      author: envelope.author,
+      commitment: payload.commitment,
+      createdAt: envelope.createdAt,
+    });
+    this.addGameEnvelope(envelope);
+    this.recomputeThinkEnd();
+    this.dirty = true;
+  }
+
+  private async handleReveal(envelope: Envelope, payload: RevealPayload): Promise<void> {
+    const room = this.active;
+    const game = room?.game;
+    if (
+      !room ||
+      !game ||
+      (game.phase !== 'think' && game.phase !== 'reveal') ||
+      game.gameId !== payload.gameId
+    ) {
+      return;
+    }
+    if (game.round !== payload.round || !game.roundPlayers.includes(envelope.author)) return;
+    if (game.reveals.has(envelope.author)) return;
+    const seal = game.seals.get(envelope.author);
+    if (!seal) {
+      return;
+    }
+    const expected = await commitmentFor(
+      payload.roomId,
+      payload.gameId,
+      payload.round,
+      payload.word,
+      payload.nonce,
+    );
+    if (expected !== seal.commitment) {
+      return;
+    }
+    game.reveals.set(envelope.author, {
+      author: envelope.author,
+      word: payload.word,
+      nonce: payload.nonce,
+      createdAt: envelope.createdAt,
+    });
+    this.addGameEnvelope(envelope);
+    this.dirty = true;
+  }
+
+  private async handleGameEnd(envelope: Envelope, payload: GameEndPayload): Promise<void> {
+    const room = this.active;
+    const game = room?.game;
+    if (!room || !game || game.gameId !== payload.gameId) return;
+    if (payload.reason === 'abandoned') {
+      if (game.final?.reason !== 'target') {
+        await this.markRoomDead('abandoned', game, payload.scores);
+      }
+      return;
+    }
+    if (game.final?.reason === 'abandoned') return;
+    game.phase = 'final';
+    game.endedAt = envelope.createdAt;
+    game.finalUntil = envelope.createdAt + FINAL_PAUSE_MS;
+    game.final = {
+      winner: payload.winner,
+      totals: payload.scores,
+      reason: 'target',
+    };
+    for (const entry of payload.scores) {
+      game.totals.set(entry.beingId, entry.total);
+    }
+    this.addGameEnvelope(envelope);
+    await this.saveGameRecordIfNeeded('target', true);
+    this.dirty = true;
+  }
+
+  private recomputeThinkEnd(): void {
+    const game = this.active?.game;
+    if (!game || game.phase !== 'think') return;
+    const timing = computeThinkTiming(
+      game.roundStartedAt,
+      game.roundPlayers,
+      [...game.seals.values()].map((seal) => ({
+        author: seal.author,
+        createdAt: seal.createdAt,
+      })),
+    );
+    game.thinkEnd = timing.thinkEnd;
+    if (timing.allSubmitted) {
+      game.thinkEnd = Math.max(game.roundStartedAt, timing.thinkEnd);
+    }
+  }
+
+  private advanceGame(): void {
+    const room = this.active;
+    const game = room?.game;
+    if (!room || !game || room.dead) return;
+    if (room.confirmed.length < 2 && (game.phase !== 'final' || game.final?.reason === 'abandoned')) {
+      if (game.phase !== 'final') {
+        void this.markRoomDead('abandoned', game, this.totalEntries(game));
+      }
+      return;
+    }
+    if (game.phase === 'waiting') {
+      this.maybeStartRound();
+      return;
+    }
+    if (game.phase === 'think') {
+      if (game.localSealEnvelope && this.now - game.lastSealRetry >= 1_000) {
+        game.lastSealRetry = this.now;
+        void this.mesh?.publish(game.localSealEnvelope);
+      }
+      if (this.now >= game.thinkEnd) this.endThink();
+      return;
+    }
+    if (game.phase === 'reveal') {
+      if (game.localRevealEnvelope && this.now - game.lastRevealRetry >= 1_000) {
+        game.lastRevealRetry = this.now;
+        void this.mesh?.publish(game.localRevealEnvelope);
+      }
+      if (this.now >= game.revealEnd) this.computeResult();
+      return;
+    }
+    if (game.phase === 'result') {
+      if (this.now >= game.resultUntil) this.maybeStartRound();
+      return;
+    }
+    if (game.phase === 'final') {
+      if (room.confirmed.length < 2) {
+        void this.markRoomDead('abandoned', game, this.totalEntries(game));
+        return;
+      }
+      if (this.now >= game.finalUntil) this.finishFinal();
+    }
+  }
+
+  private endThink(): void {
+    const game = this.active?.game;
+    if (!game || game.phase !== 'think') return;
+    game.phase = 'reveal';
+    game.revealEnd = Math.max(this.now, game.thinkEnd) + REVEAL_GRACE_MS;
+    if (game.localSeal && !game.localRevealPublished && this.mask) {
+      game.localRevealPublished = true;
+      const reveal: RevealPayload = {
+        kind: 'reveal',
+        roomId: this.active!.config.roomId,
+        gameId: game.gameId,
+        round: game.round,
+        word: game.localSeal.word,
+        nonce: game.localSeal.nonce,
+      };
+      void this.sendGame(reveal, true).then((envelope) => {
+        if (envelope) game.localRevealEnvelope = envelope;
+      });
+    }
+    this.dirty = true;
+  }
+
+  private computeResult(): void {
+    const room = this.active;
+    const game = room?.game;
+    if (!room || !game || game.phase !== 'reveal') return;
+    const reveals = new Map<string, string>();
+    for (const [author, reveal] of game.reveals) reveals.set(author, reveal.word);
+    const result = scoreReveals(reveals);
+    for (const player of game.roundPlayers) {
+      const points = result.scores.get(player)?.points ?? 0;
+      game.totals.set(player, (game.totals.get(player) ?? 0) + points);
+    }
+    const roundRecord: RoundRecord = {
+      round: game.round,
+      startedAt: game.roundStartedAt,
+      players: [...game.roundPlayers],
+      seals: [...game.seals.values()].map((seal) => ({
+        author: seal.author,
+        commitment: seal.commitment,
+        createdAt: seal.createdAt,
+      })),
+      reveals: [...game.reveals.values()].map((reveal) => ({
+        author: reveal.author,
+        word: reveal.word,
+        nonce: reveal.nonce,
+        createdAt: reveal.createdAt,
+      })),
+      scores: game.roundPlayers.map((player) => {
+        const score = result.scores.get(player);
+        return {
+          beingId: player,
+          word: score?.word ?? '',
+          matches: score?.matches ?? 0,
+          characters: score?.characters ?? 0,
+          points: score?.points ?? 0,
+        };
+      }),
+    };
+    game.rounds.push(roundRecord);
+    game.roundResult = result;
+    const end = gameWinner(game.totals, room.config.pointsTarget);
+    if (end.ended) {
+      game.phase = 'final';
+      game.finalUntil = this.now + FINAL_PAUSE_MS;
+      game.final = { winner: end.winner, totals: end.totals, reason: 'target' };
+      this.maybePublishGameEnd();
+    } else {
+      game.phase = 'result';
+      game.resultUntil = this.now + RESULT_PAUSE_MS;
+    }
+    this.dirty = true;
+  }
+
+  private maybeStartRound(): void {
+    const room = this.active;
+    const game = room?.game;
+    if (!room || !game || room.dead || room.confirmed.length < 2) return;
+    const now = this.now;
+    const baseAt =
+      game.phase === 'result' ? game.resultUntil : game.phase === 'waiting' ? game.startedAt : 0;
+    if (!baseAt) return;
+    const players = room.confirmed.includes(this.mask!.humanId)
+      ? room.confirmed
+      : room.confirmed;
+    const lowest = lowestBeing(players);
+    if (!lowest) return;
+    const index = players.indexOf(this.mask!.humanId);
+    if (index < 0) return;
+    const delay = Math.min(4_000, index * 2_000);
+    if (lowest === this.mask!.humanId ? now < baseAt : now < baseAt + delay) return;
+    if (game.nextRoundAttempted === game.round + 1) return;
+    game.nextRoundAttempted = game.round + 1;
+    const nextRound = game.round + 1;
+    void this.sendGame(
+      {
+        kind: 'round-start',
+        roomId: room.config.roomId,
+        gameId: game.gameId,
+        round: nextRound,
+        players: [...players],
+      } satisfies RoundStartPayload,
+      true,
+    );
+  }
+
+  private finishFinal(): void {
+    const room = this.active;
+    const game = room?.game;
+    if (!room || !game || game.phase !== 'final') return;
+    if (room.confirmed.length < 2) {
+      void this.markRoomDead('abandoned', game, this.totalEntries(game));
+      return;
+    }
+    if (!game.record) void this.saveGameRecordIfNeeded('target');
+    room.game = null;
+    room.confirmedSince = this.now - ROSTER_SETTLE_MS;
+    this.maybeStartGame();
+    this.dirty = true;
+  }
+
+  private maybeStartGame(): void {
+    const room = this.active;
+    if (!room || room.game || room.dead || room.starting) return;
+    if (room.confirmed.length < 2) return;
+    const index = room.confirmed.indexOf(this.mask!.humanId);
+    if (index < 0) return;
+    const delay = Math.min(6_000, index * 2_000);
+    if (this.now - room.confirmedSince < ROSTER_SETTLE_MS + delay) return;
+    if (this.now - room.lastGameStartAttempt < 2_000) return;
+    room.starting = true;
+    room.lastGameStartAttempt = this.now;
+    const gameId = createGameId();
+    void this.sendGame({
+      kind: 'game-start',
+      roomId: room.config.roomId,
+      gameId,
+      players: [...room.confirmed],
+      startedAt: this.now,
+    } satisfies GameStartPayload, true).finally(() => {
+      if (room.starting) room.starting = false;
+    });
+  }
+
+  private maybePublishGameEnd(): void {
+    const room = this.active;
+    const game = room?.game;
+    if (!room || !game || !game.final || game.endPublished) return;
+    if (lowestBeing(game.players) !== this.mask!.humanId) return;
+    game.endPublished = true;
+    void this.sendGame(
+      {
+        kind: 'game-end',
+        roomId: room.config.roomId,
+        gameId: game.gameId,
+        reason: 'target',
+        scores: game.final.totals,
+        winner: game.final.winner,
+      } satisfies GameEndPayload,
+      true,
+    );
+  }
+
+  private async markRoomDead(
+    reason: 'target' | 'abandoned',
+    game: LiveGame,
+    scores: Array<{ beingId: string; total: number }>,
+  ): Promise<void> {
+    const room = this.active;
+    if (!room || room.dead) return;
+    room.dead = true;
+    room.game = game;
+    game.phase = 'final';
+    if (!game.final || game.final.reason !== 'target') {
+      game.final = { winner: null, totals: scores, reason };
+    }
+    game.finalUntil = this.now;
+    await this.saveGameRecordIfNeeded(game.final.reason);
+    await saveDeadRoom({
+      roomId: room.config.roomId,
+      config: {
+        roomId: room.config.roomId,
+        maxPlayers: room.config.maxPlayers,
+        pointsTarget: room.config.pointsTarget,
+      },
+      deadAt: this.now,
+    });
+    this.deadRooms.set(room.config.roomId, {
+      roomId: room.config.roomId,
+      config: {
+        roomId: room.config.roomId,
+        maxPlayers: room.config.maxPlayers,
+        pointsTarget: room.config.pointsTarget,
+      },
+      deadAt: this.now,
+    });
+    this.graphDirty = true;
+    this.dirty = true;
+  }
+
+  private totalEntries(game: LiveGame): Array<{ beingId: string; total: number }> {
+    return [...game.totals].map(([beingId, total]) => ({ beingId, total }));
+  }
+
+  private async saveGameRecordIfNeeded(
+    reason: 'target' | 'abandoned',
+    force = false,
+  ): Promise<void> {
+    const room = this.active;
+    const game = room?.game;
+    if (!room || !game) return;
+    if (game.record && !force) return;
+    if (reason === 'target' && game.rounds.length === 0) return;
+    const existing = this.records.find(
+      (entry) => entry.roomId === room.config.roomId && entry.gameId === game.gameId,
+    );
+    const body = {
+      roomId: room.config.roomId,
+      gameId: game.gameId,
+      config: {
+        roomId: room.config.roomId,
+        maxPlayers: room.config.maxPlayers,
+        pointsTarget: room.config.pointsTarget,
+      },
+      startedAt: game.startedAt,
+      endedAt: game.endedAt ?? this.now,
+      players: sortedRoster(game.players),
+      rounds: game.rounds,
+      scores: [...game.totals]
+        .map(([beingId, total]) => ({ beingId, total }))
+        .sort((left, right) => right.total - left.total || left.beingId.localeCompare(right.beingId)),
+      winner: game.final?.winner ?? null,
+      reason,
+      envelopes: dedupeEnvelopes(game.envelopes),
+    };
+    try {
+      const digest = await recordDigest(body);
+      if (existing && existing.digest !== digest) {
+        await deleteRecord(existing.digest).catch(() => undefined);
+        this.records = this.records.filter((entry) => entry.digest !== existing.digest);
+      }
+      const record: GameRecord = {
+        ...body,
+        digest,
+        signatures: existing?.digest === digest ? existing.signatures : [],
+      };
+      await saveRecord(record);
+      game.record = record;
+      this.records = [record, ...this.records.filter((entry) => entry.digest !== digest)];
+      this.graphDirty = true;
+      this.dirty = true;
+      this.maybeOfferRecord(record);
+    } catch {
+      this.showNotice('The game record could not be saved locally.');
+    }
+  }
+
+  private maybeOfferRecord(record: GameRecord): void {
+    if (this.offeredRecords.has(record.digest)) return;
+    const signed = new Set(record.signatures.map((entry) => entry.author));
+    const candidates = record.players
+      .filter((player) => player !== this.mask!.humanId && !signed.has(player))
+      .sort();
+    if (candidates.length === 0) return;
+    this.offeredRecords.add(record.digest);
+    const target = candidates[0]!;
+    this.debugLog('offer', record.digest.slice(0, 6), 'to', target.slice(0, 6), 'sigs', record.signatures.length);
+    const summary = {
+      startedAt: record.startedAt,
+      endedAt: record.endedAt,
+      players: record.players,
+      scores: record.scores,
+      winner: record.winner,
+    };
+    const body = canonicalJson(recordBody(record));
+    const bytes = new TextEncoder().encode(body);
+    const chunkCount = Math.max(1, Math.ceil(bytes.length / RECORD_CHUNK_BYTES));
+    void this.sendGame(
+      {
+        kind: 'record-offer',
+        roomId: record.roomId,
+        gameId: record.gameId,
+        digest: record.digest,
+        summary,
+        signatures: record.signatures,
+        bodySize: bytes.length,
+        chunkCount,
+        target,
+      } satisfies RecordOfferPayload,
+      false,
+      target,
+    );
+  }
+
+  private async handleRecordOffer(
+    envelope: Envelope,
+    offer: RecordOfferPayload,
+  ): Promise<void> {
+    if (offer.target !== this.mask!.humanId) return;
+    const local = this.records.find((record) => record.digest === offer.digest);
+    this.debugLog('offer-in', offer.digest.slice(0, 6), 'from', envelope.author.slice(0, 6), 'local', Boolean(local), 'sigs', offer.signatures.length);
+    if (local) {
+      await this.signAndForward(local, offer);
+      return;
+    }
+    const pending: PendingRecord = {
+      offer,
+      from: envelope.author,
+      chunks: new Map(),
+      requested: false,
+      count: offer.chunkCount,
+    };
+    this.pendingRecords.set(offer.digest, pending);
+    pending.requested = true;
+    void this.sendGame({
+      kind: 'record-request',
+      roomId: offer.roomId,
+      gameId: offer.gameId,
+      digest: offer.digest,
+      target: envelope.author,
+    }, false, envelope.author);
+  }
+
+  private async handleRecordRequest(
+    envelope: Envelope,
+    request: { roomId: string; gameId: string; digest: string; target: string },
+  ): Promise<void> {
+    if (request.target !== this.mask!.humanId) return;
+    const record = this.records.find((entry) => entry.digest === request.digest);
+    if (!record) return;
+    const body = canonicalJson(recordBody(record));
+    const bytes = new TextEncoder().encode(body);
+    const chunks = Math.max(1, Math.ceil(bytes.length / RECORD_CHUNK_BYTES));
+    if (chunks > 64) return;
+    for (let index = 0; index < chunks; index += 1) {
+      const slice = bytes.slice(index * RECORD_CHUNK_BYTES, (index + 1) * RECORD_CHUNK_BYTES);
+      const data = bytesToBase64UrlLocal(slice);
+      void this.sendGame({
+        kind: 'record-chunk',
+        roomId: request.roomId,
+        gameId: request.gameId,
+        digest: request.digest,
+        index,
+        count: chunks,
+        data,
+        target: envelope.author,
+      }, false, envelope.author);
+    }
+  }
+
+  private handleRecordChunk(
+    envelope: Envelope,
+    chunk: { digest: string; index: number; count: number; data: string; target: string },
+  ): void {
+    if (chunk.target !== this.mask!.humanId) return;
+    const pending = this.pendingRecords.get(chunk.digest);
+    if (!pending || pending.from !== envelope.author) return;
+    pending.chunks.set(chunk.index, chunk.data);
+    if (pending.chunks.size < chunk.count) return;
+    void this.finishPendingRecord(pending);
+  }
+
+  private async finishPendingRecord(pending: PendingRecord): Promise<void> {
+    const data = [...pending.chunks.entries()]
+      .sort((left, right) => left[0] - right[0])
+      .map((entry) => entry[1])
+      .join('');
+    let bytes: Uint8Array;
+    try {
+      bytes = base64UrlToBytesLocal(data);
+    } catch {
+      this.pendingRecords.delete(pending.offer.digest);
+      return;
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      this.pendingRecords.delete(pending.offer.digest);
+      return;
+    }
+    if (!isRecordRecord(body)) {
+      this.pendingRecords.delete(pending.offer.digest);
+      return;
+    }
+    const digest = await recordDigest(body);
+    if (digest !== pending.offer.digest || body.roomId !== pending.offer.roomId) {
+      this.pendingRecords.delete(pending.offer.digest);
+      return;
+    }
+    const verification = await verifyRecordBody(body as RecordBody);
+    if (!verification.ok) {
+      this.debugLog(
+        'verify-fail',
+        pending.offer.digest.slice(0, 6),
+        verification.reason,
+        JSON.stringify(body.rounds),
+        JSON.stringify(body.scores),
+      );
+      this.pendingRecords.delete(pending.offer.digest);
+      void this.sendGame({
+        kind: 'record-decline',
+        roomId: pending.offer.roomId,
+        gameId: pending.offer.gameId,
+        digest: pending.offer.digest,
+        reason: verification.reason.slice(0, 200),
+        target: pending.from,
+      }, false, pending.from);
+      return;
+    }
+    const existing = this.records.find(
+      (entry) => entry.roomId === body.roomId && entry.gameId === body.gameId,
+    );
+    const incoming: GameRecord = { ...body, digest, signatures: [] };
+    if (existing && existing.digest !== digest) {
+      if (!preferIncomingRecord(existing, incoming)) {
+        this.pendingRecords.delete(digest);
+        await this.signAndForward(existing, pending.offer);
+        return;
+      }
+      await deleteRecord(existing.digest).catch(() => undefined);
+      this.records = this.records.filter((entry) => entry.digest !== existing.digest);
+    }
+    const same = this.records.find((entry) => entry.digest === digest);
+    const record: GameRecord = { ...incoming, signatures: same?.signatures ?? [] };
+    await saveRecord(record);
+    this.records = [record, ...this.records.filter((entry) => entry.digest !== digest)];
+    this.graphDirty = true;
+    this.pendingRecords.delete(digest);
+    await this.signAndForward(record, pending.offer);
+  }
+
+  private async signAndForward(record: GameRecord, offer: RecordOfferPayload): Promise<void> {
+    const verification = await verifyRecordBody(recordBody(record));
+    if (!verification.ok) {
+      this.debugLog(
+        'witness-reject',
+        record.digest.slice(0, 6),
+        verification.reason,
+        JSON.stringify(record.rounds),
+        JSON.stringify(record.scores),
+      );
+      return;
+    }
+    let merged = record;
+    const keys = new Map(record.envelopes.map((envelope) => [envelope.author, envelope.publicKey]));
+    for (const signature of offer.signatures) {
+      if (merged.signatures.some((entry) => entry.author === signature.author)) continue;
+      const publicKey = keys.get(signature.author);
+      if (!publicKey) continue;
+      const valid = await verifyText(
+        publicKey,
+        signature.signature,
+        recordSignatureBody(merged.digest),
+      );
+      if (!valid) continue;
+      const updated = await addRecordWitness(
+        merged.digest,
+        signature.author,
+        signature.signature,
+      );
+      if (updated) merged = updated;
+    }
+    if (merged.signatures.some((entry) => entry.author === this.mask!.humanId)) {
+      await this.replaceRecord(merged);
+      return;
+    }
+    const signature = await signRecordDigest(this.mask!, merged.digest);
+    const updated = await addRecordWitness(
+      merged.digest,
+      this.mask!.humanId,
+      signature,
+    );
+    merged = updated ?? {
+      ...merged,
+      signatures: [...merged.signatures, { author: this.mask!.humanId, signature }],
+    };
+    await this.replaceRecord(merged);
+    const signed = new Set(merged.signatures.map((entry) => entry.author));
+    const next = merged.players
+      .filter((player) => player !== this.mask!.humanId && !signed.has(player))
+      .sort()[0];
+    if (!next) {
+      this.debugLog('signed', merged.digest.slice(0, 6), 'sigs', merged.signatures.length, 'no-next');
+      return;
+    }
+    this.debugLog('signed', merged.digest.slice(0, 6), 'sigs', merged.signatures.length, 'next', next.slice(0, 6));
+    const body = canonicalJson(recordBody(merged));
+    const bytes = new TextEncoder().encode(body);
+    void this.sendGame({
+      kind: 'record-offer',
+      roomId: merged.roomId,
+      gameId: merged.gameId,
+      digest: merged.digest,
+      summary: {
+        startedAt: merged.startedAt,
+        endedAt: merged.endedAt,
+        players: merged.players,
+        scores: merged.scores,
+        winner: merged.winner,
+      },
+      signatures: merged.signatures,
+      bodySize: bytes.length,
+      chunkCount: Math.max(1, Math.ceil(bytes.length / RECORD_CHUNK_BYTES)),
+      target: next,
+    }, false, next);
+    this.dirty = true;
+  }
+
+  private async replaceRecord(record: GameRecord): Promise<void> {
+    const index = this.records.findIndex((entry) => entry.digest === record.digest);
+    if (index >= 0) this.records[index] = record;
+    else this.records.unshift(record);
+    this.dirty = true;
+  }
+
+  private async handleRecordSign(
+    envelope: Envelope,
+    payload: { digest: string; signature: string; target: string },
+  ): Promise<void> {
+    if (payload.target !== this.mask!.humanId) return;
+    const valid = await verifyText(
+      envelope.publicKey,
+      payload.signature,
+      recordSignatureBody(payload.digest),
+    );
+    if (!valid) return;
+    const record = await addRecordWitness(payload.digest, envelope.author, payload.signature);
+    if (record) {
+      const index = this.records.findIndex((entry) => entry.digest === record.digest);
+      if (index >= 0) this.records[index] = record;
+      else this.records.unshift(record);
+      this.dirty = true;
+    }
+  }
+
+  private handleRecordDecline(envelope: Envelope, payload: { target: string }): void {
+    if (payload.target !== this.mask!.humanId) return;
+    this.showNotice('A peer could not verify the game record.');
+  }
+
+  private addGameEnvelope(envelope: Envelope): void {
+    const game = this.active?.game;
+    if (!game) return;
+    if (game.envelopes.some((entry) => sameEnvelope(entry, envelope))) return;
+    game.envelopes.push(envelope);
+    if (game.envelopes.length > 400) game.envelopes.shift();
+  }
+
+  private updateRoster(): void {
+    const room = this.active;
+    if (!room || room.dead) return;
+    const claimMap = this.claims.get(room.config.roomId) ?? new Map();
+    const live = new Set(this.mesh?.livePeerIds() ?? []);
+    const selfPlayers = sortedRoster([
+      this.mask!.humanId,
+      ...[...claimMap.keys()].filter((id) => live.has(id)),
+    ]);
+    const claims = new Map([...claimMap].map(([id, state]) => [id, state.claim]));
+    const confirmed = confirmedRoster(
+      this.mask!.humanId,
+      selfPlayers,
+      [...live],
+      claims,
+    );
+    const changed = rosterKey(room.confirmed) !== rosterKey(confirmed);
+    if (changed) {
+      room.confirmed = confirmed;
+      room.confirmedSince = this.now;
+      this.dirty = true;
+      this.graphDirty = true;
+      if (room.game && confirmed.length < 2) {
+        void this.markRoomDead('abandoned', room.game, this.totalEntries(room.game));
+      } else if (room.game) {
+        // Roster changes are applied when the next round starts.
+      }
+    }
+    if (!room.game && confirmed.length >= 2) this.maybeStartGame();
+  }
+
+  private async publishRoster(): Promise<void> {
+    const room = this.active;
+    if (!room || room.dead || !room.config) return;
+    const claimMap = this.claims.get(room.config.roomId) ?? new Map();
+    const live = new Set(this.mesh?.livePeerIds() ?? []);
+    const players = sortedRoster([
+      this.mask!.humanId,
+      ...[...claimMap.keys()].filter((id) => live.has(id)),
+    ]);
+    await this.sendGame({
+      kind: 'roster',
+      roomId: room.config.roomId,
+      gameId: room.game?.gameId ?? null,
+      round: room.game?.round ?? null,
+      players,
+      observedAt: Date.now(),
+    }, false);
+  }
+
+  private considerRoomPeers(): void {
+    const room = this.active;
+    if (!room || !this.mesh) return;
+    const claims = this.claims.get(room.config.roomId);
+    if (!claims) return;
+    for (const [id, state] of claims) {
+      if (id !== this.mask!.humanId) this.mesh.considerPeer(id, state.publicKey);
+      for (const player of state.claim.players) {
+        if (player !== this.mask!.humanId) this.mesh.considerPeer(player);
+      }
+    }
+  }
+
+  private maybeRefreshRoom(): void {
+    const room = this.active;
+    if (!room || room.dead) return;
+    if (this.now - room.lastRefresh < ROOM_REFRESH_MS) return;
+    room.lastRefresh = this.now;
+    void this.sendGame({
+      kind: 'room',
+      roomId: room.config.roomId,
+      maxPlayers: room.config.maxPlayers,
+      pointsTarget: room.config.pointsTarget,
+    }, true);
+  }
+
+  private async sendGame(
+    game: MmmmGamePayload,
+    apply: boolean,
+    target?: string,
+  ): Promise<Envelope | null> {
+    if (!this.mask) return null;
+    const payload = target
+      ? ({ ...game, target } as MmmmGamePayload)
+      : game;
+    const envelope = await createGameEnvelope(this.mask, payload);
+    if (apply) await this.handleGameEnvelope(envelope, true);
+    if (this.mesh && this.status === 'online') {
+      await this.mesh.publish(envelope);
+    } else if (this.pending.size < MAX_PENDING) {
+      this.pending.set(`${envelope.author}:${envelope.createdAt}:${game.kind}`, envelope);
+    }
+    return envelope;
+  }
+
+  private handleStatus(status: MeshStatus): void {
+    this.status = status;
+    if (status === 'online') {
+      for (const envelope of this.pending.values()) void this.mesh?.publish(envelope);
+      this.pending.clear();
+      if (this.active) {
+        void this.publishRoster();
+        this.maybeRefreshRoom();
+      }
+      this.mesh?.requestSeedEvents();
+    }
+    this.dirty = true;
+    this.render();
+  }
+
+  private handlePeers(peers: { humanId: string; publicKey: string }[]): void {
+    // Seed peer announcements are useful only for the room this peer is in.
+    if (!this.active) return;
+    const roomClaims = this.claims.get(this.active.config.roomId);
+    if (!roomClaims) return;
+    for (const peer of peers) {
+      if (peer.humanId === this.mask!.humanId) continue;
+      if (roomClaims.has(peer.humanId)) this.mesh?.considerPeer(peer.humanId, peer.publicKey);
+    }
+  }
+
+  private handleSeedEvents(value: unknown): void {
+    if (!value || typeof value !== 'object') return;
+    const record = value as { generatedAt?: unknown; events?: unknown };
+    const snapshot = parseEventSnapshot(record);
+    if (!snapshot) return;
+    this.events = snapshot;
+    this.dirty = true;
+  }
+
+  private maybeAutoCreateDialog(): void {
+    if (this.active || this.modal || this.createShown || this.createDismissed) return;
+    if (this.now - this.discoveryAt < CREATE_DISCOVERY_MS) return;
+    if (this.openRooms().length > 0) return;
+    this.createShown = true;
+    this.modal = 'create';
+    this.focusDialog = true;
+    this.dirty = true;
+    this.render();
+  }
+
+  private knownDeadRooms(): DeadRoomRecord[] {
+    const byId = new Map(this.deadRooms);
+    for (const record of this.records) {
+      if (byId.has(record.roomId)) continue;
+      if (this.rooms.has(record.roomId) || this.active?.config.roomId === record.roomId) continue;
+      byId.set(record.roomId, {
+        roomId: record.roomId,
+        config: record.config,
+        deadAt: record.endedAt,
+      });
+    }
+    return [...byId.values()];
+  }
+
+  private knownDeadRoom(roomId: string): DeadRoomRecord | undefined {
+    return this.knownDeadRooms().find((room) => room.roomId === roomId);
+  }
+
+  private roomPlayerCount(roomId: string): number {
+    const roomClaims = this.claims.get(roomId);
+    if (!roomClaims) return 0;
+    const key = [...roomClaims.entries()]
+      .map(([id, state]) => `${id}:${state.claim.observedAt}`)
+      .sort()
+      .join('|');
+    const cached = this.playerCountCache.get(roomId);
+    if (cached?.key === key) return cached.count;
+    const count = mutualRoster(
+      new Map([...roomClaims].map(([id, state]) => [id, state.claim])),
+    ).length;
+    this.playerCountCache.set(roomId, { key, count });
+    return count;
+  }
+
+  private openRooms(): RoomAnnouncement[] {
+    return [...this.rooms.values()].filter((room) => {
+      if (this.deadRooms.has(room.roomId)) return false;
+      if (this.now - room.createdAt > ROOM_ANNOUNCEMENT_TTL_MS) return false;
+      return this.roomPlayerCount(room.roomId) < room.maxPlayers;
+    });
+  }
+
+  private joinRoom(roomId: string): void {
+    const config = this.rooms.get(roomId);
+    if (!config) return;
+    const envelope = this.roomEnvelopes.get(roomId);
+    if (!envelope) {
+      this.showNotice('This room is no longer reachable.');
+      return;
+    }
+    if (this.deadRooms.has(roomId)) {
+      this.showNotice('This room is dead and cannot be joined.');
+      return;
+    }
+    const claims = this.roomPlayerCount(roomId);
+    if (claims >= config.maxPlayers) {
+      this.showNotice('This room is full.');
+      return;
+    }
+    if (this.active) this.leaveRoom(false);
+    this.active = {
+      config,
+      roomEnvelope: envelope,
+      confirmed: [this.mask!.humanId],
+      confirmedSince: this.now,
+      game: null,
+      joinedAt: this.now,
+      dead: false,
+      starting: false,
+      lastGameStartAttempt: 0,
+      lastRoster: 0,
+      lastRefresh: 0,
+    };
+    this.mesh?.setConnectionLimit(config.maxPlayers);
+    this.considerRoomPeers();
+    this.modal = null;
+    this.selectedRoomId = roomId;
+    this.dirty = true;
+    this.graphDirty = true;
+    void this.publishRoster();
+    this.maybeRefreshRoom();
+    this.render();
+  }
+
+  private leaveRoom(render = true): void {
+    this.active = null;
+    this.selectedRoomId = null;
+    this.modal = null;
+    this.mesh?.dropDirectPeers();
+    this.mesh?.setConnectionLimit(100);
+    this.dirty = true;
+    this.graphDirty = true;
+    if (render) this.render();
+  }
+
+  private selectRoom(roomId: string): void {
+    if (this.active?.config.roomId === roomId) {
+      this.modal = null;
+      this.render();
+      return;
+    }
+    this.selectedRoomId = roomId;
+    this.modal = 'room';
+    this.focusDialog = true;
+    this.render();
+  }
+
+  private toggleEvent(eventId: string): void {
+    const next = !this.registrations.has(eventId);
+    if (next) this.registrations.add(eventId);
+    else this.registrations.delete(eventId);
+    void setRegistration(eventId, next).catch(() => {
+      if (next) this.registrations.delete(eventId);
+      else this.registrations.add(eventId);
+      this.showNotice('Could not save your event registration.');
+    });
+    this.dirty = true;
+    this.render();
+  }
+
+  private handleClick = (event: MouseEvent): void => {
+    const target = event.target as HTMLElement;
+    const actionElement = target.closest<HTMLElement>('[data-action]');
+    if (
+      actionElement?.classList.contains('mmmm-dialog-backdrop') &&
+      target.closest('.mmmm-dialog')
+    ) {
+      return;
+    }
+    const action = actionElement?.dataset.action;
+    const id = target.closest<HTMLElement>('[data-id]')?.dataset.id ?? '';
+    if (!action) return;
+    if (action === 'noop') return;
+    if (action === 'create-room') {
+      this.modal = 'create';
+      this.focusDialog = true;
+      this.render();
+      return;
+    }
+    if (action === 'dismiss-create') {
+      this.createDismissed = true;
+      this.modal = null;
+      this.render();
+      return;
+    }
+    if (action === 'close-dialog') {
+      this.modal = null;
+      this.selectedRoomId = null;
+      this.recordView = null;
+      this.render();
+      return;
+    }
+    if (action === 'select-room') {
+      this.selectRoom(id);
+      return;
+    }
+    if (action === 'join-room') {
+      this.joinRoom(id);
+      return;
+    }
+    if (action === 'leave-room') {
+      this.leaveRoom();
+      return;
+    }
+    if (action === 'toggle-event') {
+      this.toggleEvent(id);
+      return;
+    }
+    if (action === 'open-record') {
+      const record = this.records.find((entry) => entry.digest === id);
+      if (record) {
+        this.recordView = record;
+        this.modal = 'record';
+        this.focusDialog = true;
+        this.render();
+      }
+      return;
+    }
+    if (action === 'request-witness') {
+      this.showNotice('Witness requests travel lazily through the room.');
+      return;
+    }
+  };
+
+  private handleSubmit = (event: SubmitEvent): void => {
+    const form = event.target as HTMLFormElement;
+    event.preventDefault();
+    if (form.dataset.form === 'create-room') {
+      const maxPlayers = Number(new FormData(form).get('maxPlayers'));
+      const pointsTarget = Number(new FormData(form).get('pointsTarget'));
+      void this.createRoom(maxPlayers, pointsTarget);
+      return;
+    }
+    if (form.dataset.form === 'seal-word') {
+      const word = String(new FormData(form).get('word') ?? '');
+      void this.sealWord(word);
+    }
+  };
+
+  private handleKeydown = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape' || !this.modal) return;
+    this.modal = null;
+    this.selectedRoomId = null;
+    this.recordView = null;
+    this.render();
+  };
+
+  private async createRoom(maxPlayers: number, pointsTarget: number): Promise<void> {
+    if (
+      !Number.isInteger(maxPlayers) ||
+      maxPlayers < 2 ||
+      maxPlayers > 16 ||
+      !Number.isInteger(pointsTarget) ||
+      pointsTarget < 1 ||
+      pointsTarget > 1000
+    ) {
+      this.showNotice('Choose 2–16 players and 1–1000 points.');
+      return;
+    }
+    const config = createRoomConfig(maxPlayers, pointsTarget);
+    const envelope = await this.sendGame({
+      kind: 'room',
+      roomId: config.roomId,
+      maxPlayers: config.maxPlayers,
+      pointsTarget: config.pointsTarget,
+    }, true);
+    if (!envelope) return;
+    this.createDismissed = true;
+    this.modal = null;
+    this.joinRoom(config.roomId);
+  }
+
+  private async sealWord(input: string): Promise<void> {
+    const room = this.active;
+    const game = room?.game;
+    if (!room || !game || room.dead || game.phase !== 'think') return;
+    if (!game.roundPlayers.includes(this.mask!.humanId)) {
+      this.showNotice('You join the next round.');
+      return;
+    }
+    if (game.localSeal) {
+      this.showNotice('Your word is already sealed.');
+      return;
+    }
+    const word = normalizeWord(input);
+    if (!word) {
+      this.showNotice('Use one word of 1–32 characters: letters, numbers, apostrophe, or hyphen.');
+      return;
+    }
+    const nonce = randomNonceLocal();
+    const commitment = await commitmentFor(
+      room.config.roomId,
+      game.gameId,
+      game.round,
+      word,
+      nonce,
+    );
+    game.localSeal = { word, nonce, commitment };
+    const envelope = await this.sendGame({
+      kind: 'seal',
+      roomId: room.config.roomId,
+      gameId: game.gameId,
+      round: game.round,
+      commitment,
+    }, false);
+    if (envelope) {
+      game.localSealEnvelope = envelope;
+      this.handleSeal(envelope, {
+        kind: 'seal',
+        roomId: room.config.roomId,
+        gameId: game.gameId,
+        round: game.round,
+        commitment,
+      });
+    }
+    this.dirty = true;
+    this.render();
+  }
+
+  private beingLabel(id: string): string {
+    const verification = this.verifications.get(id);
+    const base = displayBeing(id);
+    if (verification?.verifiedAt && verification.nickname) {
+      return `✓ ${verification.nickname} · ${base}`;
+    }
+    if (verification?.verifiedAt) return `✓ ${base}`;
+    return base;
+  }
+
+  private debugLog(...values: unknown[]): void {
+    if (new URLSearchParams(window.location.search).has('debug')) {
+      console.debug('[mmmm]', ...values);
+    }
+  }
+
+  private showNotice(text: string): void {
+    this.notices.push({ id: crypto.randomUUID(), text, at: Date.now() });
+    if (this.notices.length > MAX_NOTICES) this.notices.shift();
+    this.dirty = true;
+    this.render();
+  }
+
+  private render(): void {
+    if (!this.initialRender) {
+      this.initialRender = true;
+    }
+    if (!this.root.querySelector('.mmmm-app')) return;
+    this.renderHeader();
+    const landing = this.root.querySelector<HTMLElement>('[data-region="landing"]');
+    const room = this.root.querySelector<HTMLElement>('[data-region="room"]');
+    if (landing) landing.hidden = Boolean(this.active);
+    if (room) room.hidden = !this.active;
+    const focus = captureFocus();
+    if (this.active) this.renderRoom(room);
+    else this.renderLanding();
+    this.renderNotices();
+    this.renderDialog();
+    restoreFocus(focus);
+    if (this.graphDirty) {
+      this.graphDirty = false;
+      this.updateGraph();
+    }
+    this.dirty = false;
+  }
+
+  private renderHeader(): void {
+    const header = this.root.querySelector<HTMLElement>('.mmmm-topbar');
+    if (!header) return;
+    const status =
+      this.status === 'online' ? 'live' : this.status === 'connecting' ? 'connecting' : 'off';
+    const live = header.querySelector<HTMLElement>('.mmmm-live');
+    if (live) {
+      live.textContent = `${status} · ${this.openRooms().length} open`;
+      live.classList.toggle('is-live', this.status === 'online');
+    }
+  }
+
+  private renderLanding(): void {
+    const landing = this.root.querySelector<HTMLElement>('[data-region="landing"]');
+    if (!landing) return;
+    const overlay = landing.querySelector<HTMLElement>('[data-region="graph-overlay"]');
+    if (overlay) {
+      const open = this.openRooms().length;
+      overlay.innerHTML = open === 0
+        ? `<div class="mmmm-graph-empty-card">
+             <p>${this.rooms.size === 0 ? 'No rooms are visible yet.' : 'No rooms are open right now.'}</p>
+             <button class="mmmm-button" type="button" data-action="create-room">start a room</button>
+           </div>`
+        : '';
+    }
+    const side = landing.querySelector<HTMLElement>('[data-region="side"]');
+    if (side) side.innerHTML = this.renderSide();
+  }
+
+  private renderSide(): string {
+    const open = this.openRooms();
+    const rooms = [...this.rooms.values()]
+      .filter(
+        (room) =>
+          !this.deadRooms.has(room.roomId) &&
+          this.now - room.createdAt <= ROOM_ANNOUNCEMENT_TTL_MS,
+      )
+      .sort((left, right) => right.createdAt - left.createdAt);
+    const dead = this.knownDeadRooms().sort((left, right) => right.deadAt - left.deadAt);
+    return `
+      <section class="mmmm-side-section" aria-labelledby="mmmm-events-title">
+        <div class="mmmm-side-head">
+          <div>
+            <p class="mmmm-eyebrow">seed events</p>
+            <h2 id="mmmm-events-title">flash mobs</h2>
+          </div>
+          <span class="mmmm-side-note">${this.mesh?.seedConnected ? 'seed connected' : 'seed unavailable'}</span>
+        </div>
+        ${this.renderEvents()}
+      </section>
+      <section class="mmmm-side-section" aria-labelledby="mmmm-rooms-title">
+        <div class="mmmm-side-head">
+          <div>
+            <p class="mmmm-eyebrow">rooms</p>
+            <h2 id="mmmm-rooms-title">open rooms</h2>
+          </div>
+          <span class="mmmm-side-note">${open.length}</span>
+        </div>
+        <div class="mmmm-room-list">
+          ${rooms.length === 0 ? '<p class="mmmm-muted">No rooms announced.</p>' : ''}
+          ${rooms.map((room) => this.renderRoomRow(room)).join('')}
+          ${dead.map((room) => this.renderDeadRoomRow(room)).join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  private renderEvents(): string {
+    if (!this.mesh?.seedConnected) {
+      return '<p class="mmmm-muted">The seed event list is unavailable. Connect to a seed to see flash mobs.</p>';
+    }
+    const events = (this.events?.events ?? []).filter((event) => event.endsAt > this.now);
+    if (events.length === 0) return '<p class="mmmm-muted">No upcoming events.</p>';
+    return `<div class="mmmm-event-list">${events
+      .map((event) => this.renderEvent(event))
+      .join('')}</div>`;
+  }
+
+  private renderEvent(event: GameEvent): string {
+    const live = isEventLive(event, this.now);
+    const when = live
+      ? `ends in ${formatEventCountdown(event.endsAt, this.now)}`
+      : `starts in ${formatEventCountdown(event.startsAt, this.now)}`;
+    const registered = this.registrations.has(event.id);
+    return `
+      <article class="mmmm-event ${live ? 'is-live' : ''}">
+        <div class="mmmm-event-head">
+          <h3>${escapeHtml(event.title)}</h3>
+          <span class="mmmm-event-state">${live ? 'live now' : 'upcoming'}</span>
+        </div>
+        ${event.description ? `<p>${escapeHtml(event.description)}</p>` : ''}
+        <div class="mmmm-event-foot">
+          <span class="mmmm-mono mmmm-event-countdown" data-event-countdown="${escapeAttr(event.id)}">${escapeHtml(when)}</span>
+          <button class="mmmm-chip ${registered ? 'is-on' : ''}" type="button" data-action="toggle-event" data-id="${escapeAttr(event.id)}" aria-pressed="${registered ? 'true' : 'false'}">
+            ${registered ? 'registered' : 'register'}
+          </button>
+        </div>
+      </article>
+    `;
+  }
+
+  private renderRoomRow(room: RoomAnnouncement): string {
+    const roomClaims = this.claims.get(room.roomId);
+    const claims = this.roomPlayerCount(room.roomId);
+    const active = this.active?.config.roomId === room.roomId;
+    const full = claims >= room.maxPlayers;
+    const inGame = [...(roomClaims?.values() ?? [])].some((entry) => entry.claim.gameId !== null);
+    const state = active
+      ? this.active?.game
+        ? 'in game'
+        : 'waiting'
+      : full
+        ? 'full'
+        : inGame
+          ? 'in game'
+          : 'waiting';
+    return `
+      <button class="mmmm-room-row" type="button" data-action="select-room" data-id="${escapeAttr(room.roomId)}">
+        <span class="mmmm-room-label">${escapeHtml(roomLabel(room.roomId))}</span>
+        <span class="mmmm-room-meta"><span>${escapeHtml(state)}</span><span>${claims}/${room.maxPlayers}</span></span>
+        <span class="mmmm-room-points">${room.pointsTarget} pts</span>
+      </button>
+    `;
+  }
+
+  private renderDeadRoomRow(room: DeadRoomRecord): string {
+    return `
+      <button class="mmmm-room-row is-dead" type="button" data-action="select-room" data-id="${escapeAttr(room.roomId)}">
+        <span class="mmmm-room-label">${escapeHtml(roomLabel(room.roomId))}</span>
+        <span class="mmmm-room-meta"><span>dead</span><span>record</span></span>
+      </button>
+    `;
+  }
+
+  private renderRoom(container: HTMLElement | null): void {
+    if (!container || !this.active) return;
+    const room = this.active;
+    const game = room.game;
+    const rules = `${room.config.maxPlayers} players · ${room.config.pointsTarget} points`;
+    container.innerHTML = `
+      <div class="mmmm-room-head" data-room-id="${escapeAttr(room.config.roomId)}">
+        <button class="mmmm-back" type="button" data-action="leave-room">← leave room</button>
+        <p class="mmmm-eyebrow">${room.dead ? 'dead room' : game ? 'game in progress' : 'waiting room'}</p>
+        <h1>${escapeHtml(roomLabel(room.config.roomId))}</h1>
+        <p class="mmmm-room-sub">${escapeHtml(rules)} · ${room.confirmed.length}/${room.config.maxPlayers} confirmed</p>
+      </div>
+      ${room.dead ? this.renderDeadRoom(room) : this.renderLiveRoom(room)}
+      ${this.renderRoomRecords(room.config.roomId)}
+    `;
+  }
+
+  private renderLiveRoom(room: ActiveRoomState): string {
+    if (!room.game) {
+      return `
+        <div class="mmmm-waiting">
+          <p>${room.confirmed.length < 2 ? 'Waiting for at least one more mind.' : 'A game starts automatically when the room settles.'}</p>
+          <p class="mmmm-muted">Stay connected. The first two confirmed players start the game. Late players enter the next round.</p>
+        </div>
+        ${this.renderPlayers(room.confirmed, new Map())}
+      `;
+    }
+    const game = room.game;
+    const timer = this.phaseTimer(game);
+    return `
+      <div class="mmmm-round-head">
+        <div>
+          <p class="mmmm-eyebrow">round ${game.round || 1} · game ${shortId(game.gameId)}</p>
+          <p class="mmmm-phase">${escapeHtml(this.phaseLabel(game))}</p>
+        </div>
+        <span class="mmmm-timer ${timer <= 5 ? 'is-urgent' : ''}" data-room-timer>${timer}s</span>
+      </div>
+      ${this.renderRoundBody(room, game)}
+      ${this.renderPlayers(game.players, game.totals)}
+    `;
+  }
+
+  private renderRoundBody(room: ActiveRoomState, game: LiveGame): string {
+    if (game.phase === 'waiting') {
+      return '<p class="mmmm-muted">The starting word is being selected. The first round begins in a moment.</p>';
+    }
+    if (game.phase === 'think') {
+      const sealed = game.roundPlayers.filter((player) => game.seals.has(player)).length;
+      const canSeal = game.roundPlayers.includes(this.mask!.humanId) && !game.localSeal;
+      if (!game.roundPlayers.includes(this.mask!.humanId)) {
+        return `<p class="mmmm-muted">You are watching this round. You join the next one at 0 points.</p>${this.renderSealedCount(sealed, game.roundPlayers.length)}`;
+      }
+      if (game.localSeal) {
+        return `
+          ${this.renderSealedCount(sealed, game.roundPlayers.length)}
+          <div class="mmmm-sealed"><strong>sealed · waiting for the room</strong><span>Your word stays hidden until the reveal.</span></div>
+        `;
+      }
+      return `
+        <form class="mmmm-seal-form" data-form="seal-word">
+          <label for="mmmm-word">your word</label>
+          <div class="mmmm-seal-row">
+            <input id="mmmm-word" name="word" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="one word" ${canSeal ? '' : 'disabled'} />
+            <button class="mmmm-button" type="submit" ${canSeal ? '' : 'disabled'}>seal</button>
+          </div>
+          <p class="mmmm-muted">Only the hash leaves your browser until the reveal.</p>
+        </form>
+        ${this.renderSealedCount(sealed, game.roundPlayers.length)}
+      `;
+    }
+    if (game.phase === 'reveal') {
+      return `
+        <div class="mmmm-reveal-grid">
+          ${game.roundPlayers.map((player) => {
+            const reveal = game.reveals.get(player);
+            return `
+              <article class="mmmm-reveal ${reveal ? '' : 'is-missing'}">
+                <span class="mmmm-reveal-who">${escapeHtml(this.beingLabel(player))}</span>
+                <strong>${reveal ? escapeHtml(reveal.word) : 'lost in thought'}</strong>
+              </article>
+            `;
+          }).join('')}
+        </div>
+        <p class="mmmm-muted">Every peer is checking every hash. ${game.reveals.size}/${game.roundPlayers.length} revealed.</p>
+      `;
+    }
+    if (game.phase === 'result' && game.roundResult) {
+      return `
+        ${this.renderRoundResult(game.roundResult, game.totals)}
+        <p class="mmmm-muted">Next round in <span data-room-countdown="result">${Math.max(0, Math.ceil((game.resultUntil - this.now) / 1000))}s</span>.</p>
+      `;
+    }
+    if (game.phase === 'final' && game.final) {
+      return `
+        <div class="mmmm-final">
+          <p class="mmmm-eyebrow">game over</p>
+          <h2>${game.final.winner ? `${escapeHtml(this.beingLabel(game.final.winner))} wins` : game.final.reason === 'abandoned' ? 'game abandoned' : 'draw'}</h2>
+          <p class="mmmm-muted">${game.final.reason === 'abandoned' ? 'The room fell below two players. It is now dead.' : 'A new game starts automatically if two players remain.'}</p>
+          <div class="mmmm-score-list">
+            ${game.final.totals.map((entry) => `<div><span>${escapeHtml(this.beingLabel(entry.beingId))}</span><strong>${entry.total}</strong></div>`).join('')}
+          </div>
+          <p class="mmmm-mono">${room.dead ? 'read-only record' : `next game in <span data-room-countdown="final">${Math.max(0, Math.ceil((game.finalUntil - this.now) / 1000))}s</span>`}</p>
+          ${game.record ? `<button class="mmmm-chip" type="button" data-action="open-record" data-id="${escapeAttr(game.record.digest)}">open record</button>` : ''}
+        </div>
+      `;
+    }
+    return '<p class="mmmm-muted">Waiting for the next round.</p>';
+  }
+
+  private renderSealedCount(sealed: number, total: number): string {
+    return `<p class="mmmm-sealed-count">${sealed} of ${total} minds sealed</p>`;
+  }
+
+  private renderRoundResult(result: RoundResult, totals: Map<string, number>): string {
+    return `
+      <div class="mmmm-result">
+        ${result.groups.map((group) => `
+          <div class="mmmm-group">
+            <div class="mmmm-group-word">${escapeHtml(group.word)}</div>
+            <div class="mmmm-group-meta">${group.players.length} minds · ${group.characters} characters · ${group.pointsEach} each</div>
+            <div class="mmmm-group-players">${group.players.map((player) => escapeHtml(this.beingLabel(player))).join(' · ')}</div>
+          </div>
+        `).join('')}
+        ${result.groups.length === 0 ? '<p class="mmmm-muted">No words revealed. The round scored zero for everyone.</p>' : ''}
+      </div>
+      <p class="mmmm-muted">${totals.size} players · target ${this.active?.config.pointsTarget ?? 25}</p>
+    `;
+  }
+
+  private renderPlayers(players: string[], totals: Map<string, number>): string {
+    const sorted = [...players].sort((left, right) => {
+      const totalLeft = totals.get(left) ?? 0;
+      const totalRight = totals.get(right) ?? 0;
+      return totalRight - totalLeft || left.localeCompare(right);
+    });
+    return `
+      <section class="mmmm-players" aria-labelledby="mmmm-players-title">
+        <div class="mmmm-side-head"><h2 id="mmmm-players-title">minds</h2><span class="mmmm-side-note">${players.length}</span></div>
+        <div class="mmmm-player-list">
+          ${sorted.map((player) => `
+            <div class="mmmm-player">
+              <span class="mmmm-player-id">${escapeHtml(this.beingLabel(player))}${player === this.mask!.humanId ? ' · me' : ''}</span>
+              <strong>${totals.get(player) ?? 0}</strong>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  private renderDeadRoom(room: ActiveRoomState): string {
+    const records = this.records.filter((record) => record.roomId === room.config.roomId);
+    return `
+      <div class="mmmm-final">
+        <p class="mmmm-eyebrow">dead room</p>
+        <h2>This room is read-only.</h2>
+        <p class="mmmm-muted">A room dies when it has had a game and fewer than two players remain. Its records stay here.</p>
+        ${records.length === 0 ? '<p class="mmmm-muted">No local record is available.</p>' : ''}
+        <div class="mmmm-record-list">
+          ${records.map((record) => `
+            <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
+              <span>${new Date(record.endedAt).toLocaleString()}</span>
+              <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(this.beingLabel(record.winner))} won` : 'draw'}</span>
+              <span>${witnessLabel(record.signatures.length)}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  private renderRoomRecords(roomId: string): string {
+    const records = this.records.filter((record) => record.roomId === roomId);
+    if (records.length === 0) return '';
+    return `
+      <section class="mmmm-room-records">
+        <div class="mmmm-side-head"><h2>game records</h2><span class="mmmm-side-note">${records.length}</span></div>
+        <div class="mmmm-record-list">
+          ${records.slice(0, 6).map((record) => `
+            <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
+              <span>${new Date(record.endedAt).toLocaleString()}</span>
+              <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(this.beingLabel(record.winner))} won` : 'draw'}</span>
+              <span>${witnessLabel(record.signatures.length)}</span>
+            </button>
+          `).join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  private renderNotices(): void {
+    const container = this.root.querySelector<HTMLElement>('[data-region="notices"]');
+    if (!container) return;
+    container.innerHTML = this.notices
+      .map((notice) => `<div class="mmmm-notice" role="status">${escapeHtml(notice.text)}</div>`)
+      .join('');
+  }
+
+  private renderDialog(): void {
+    const container = this.root.querySelector<HTMLElement>('[data-region="dialog"]');
+    if (!container) return;
+    const key = !this.modal
+      ? ''
+      : this.modal === 'record'
+        ? `record:${this.recordView?.digest ?? ''}`
+        : this.modal === 'room'
+          ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}`
+          : 'create';
+    if (key === this.dialogKey && (key !== '' || container.innerHTML === '')) return;
+    this.dialogKey = key;
+    if (!this.modal) {
+      container.innerHTML = '';
+      return;
+    }
+    if (this.modal === 'create') {
+      container.innerHTML = `
+        <div class="mmmm-dialog-backdrop" data-action="dismiss-create">
+          <form class="mmmm-dialog" data-form="create-room" role="dialog" aria-modal="true" aria-labelledby="mmmm-create-title">
+            <p class="mmmm-eyebrow">start a room</p>
+            <h2 id="mmmm-create-title">A room is a channel with a limit.</h2>
+            <p class="mmmm-muted">A game starts automatically with 2+ players. You are not a host, and these rules cannot change after creation.</p>
+            <label>players <input name="maxPlayers" type="number" min="2" max="16" value="${DEFAULT_MAX_PLAYERS}" required /></label>
+            <label>points to win <input name="pointsTarget" type="number" min="1" max="1000" value="${DEFAULT_POINTS_TARGET}" required /></label>
+            <div class="mmmm-dialog-actions">
+              <button class="mmmm-button" type="submit">create room</button>
+              <button class="mmmm-chip" type="button" data-action="dismiss-create">not now</button>
+            </div>
+          </form>
+        </div>
+      `;
+    } else if (this.modal === 'room') {
+      const roomId = this.selectedRoomId;
+      if (!roomId) return;
+      const room = this.rooms.get(roomId);
+      const dead = this.knownDeadRoom(roomId);
+      const claims = this.roomPlayerCount(roomId);
+      const full = room ? claims >= room.maxPlayers : false;
+      container.innerHTML = `
+        <div class="mmmm-dialog-backdrop" data-action="close-dialog">
+          <section class="mmmm-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-room-title">
+            <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
+            <p class="mmmm-eyebrow">${dead ? 'dead room' : 'room'}</p>
+            <h2 id="mmmm-room-title">${escapeHtml(roomLabel(roomId))}</h2>
+            <p class="mmmm-muted">${dead ? 'Read-only record. This room cannot be joined.' : room ? `${claims}/${room.maxPlayers} players · ${room.pointsTarget} points` : 'This room is no longer announced.'}</p>
+            ${room && !dead && !full ? `<button class="mmmm-button" type="button" data-action="join-room" data-id="${escapeAttr(roomId)}">join room</button>` : ''}
+            ${full && !dead ? '<p class="mmmm-notice-inline">This room is full. Honest peers will not add another player.</p>' : ''}
+            ${dead || room ? this.renderDialogRecords(roomId) : ''}
+          </section>
+        </div>
+      `;
+    } else if (this.modal === 'record' && this.recordView) {
+      container.innerHTML = `
+        <div class="mmmm-dialog-backdrop" data-action="close-dialog">
+          <section class="mmmm-dialog mmmm-record-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-record-title">
+            <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
+            <p class="mmmm-eyebrow">game record</p>
+            <h2 id="mmmm-record-title">${escapeHtml(roomLabel(this.recordView.roomId))}</h2>
+            <p class="mmmm-muted">${new Date(this.recordView.endedAt).toLocaleString()} · ${this.recordView.reason === 'abandoned' ? 'abandoned' : this.recordView.winner ? `${escapeHtml(this.beingLabel(this.recordView.winner))} won` : 'draw'} · ${witnessLabel(this.recordView.signatures.length)}</p>
+            <div class="mmmm-record-rounds">
+              ${this.recordView.rounds.map((round) => `
+                <div class="mmmm-record-round">
+                  <strong>round ${round.round}</strong>
+                  <span>${round.reveals.map((reveal) => `${escapeHtml(this.beingLabel(reveal.author))}: ${escapeHtml(reveal.word)}`).join(' · ') || 'no reveals'}</span>
+                </div>
+              `).join('')}
+            </div>
+            <div class="mmmm-score-list">
+              ${this.recordView.scores.map((entry) => `<div><span>${escapeHtml(this.beingLabel(entry.beingId))}</span><strong>${entry.total}</strong></div>`).join('')}
+            </div>
+            ${this.recordView.signatures.length === 0 ? '<p class="mmmm-muted">No witness signatures yet.</p>' : `<p class="mmmm-muted">Witnessed by ${this.recordView.signatures.map((sig) => escapeHtml(this.beingLabel(sig.author))).join(', ')}.</p>`}
+          </section>
+        </div>
+      `;
+    }
+    if (this.focusDialog) {
+      this.focusDialog = false;
+      const focusable = container.querySelector<HTMLElement>('input, button, [href]');
+      focusable?.focus({ preventScroll: true });
+    }
+  }
+
+  private renderDialogRecords(roomId: string): string {
+    const records = this.records.filter((record) => record.roomId === roomId);
+    if (records.length === 0) return '';
+    return `<div class="mmmm-record-list">${records.map((record) => `
+      <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
+        <span>${new Date(record.endedAt).toLocaleString()}</span>
+        <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(this.beingLabel(record.winner))} won` : 'draw'}</span>
+      </button>
+    `).join('')}</div>`;
+  }
+
+  private updateGraph(): void {
+    if (!this.graph) return;
+    const now = this.now;
+    const nodes: ForceRoom[] = [];
+    const seen = new Set<string>();
+    for (const room of this.rooms.values()) {
+      if (this.deadRooms.has(room.roomId)) continue;
+      if (now - room.createdAt > ROOM_ANNOUNCEMENT_TTL_MS) continue;
+      const roomClaims = this.claims.get(room.roomId);
+      const claims = this.roomPlayerCount(room.roomId);
+      const active = this.active?.config.roomId === room.roomId;
+      const players = active ? this.active!.confirmed.length : claims;
+      const inGame =
+        Boolean(active && this.active!.game && !this.active!.dead) ||
+        [...(roomClaims?.values() ?? [])].some((entry) => entry.claim.gameId !== null);
+      const full = players >= room.maxPlayers;
+      nodes.push({
+        id: room.roomId,
+        label: roomLabel(room.roomId),
+        state: full ? 'full' : inGame ? 'active' : 'waiting',
+        players,
+        capacity: room.maxPlayers,
+        selected: this.selectedRoomId === room.roomId,
+      });
+      seen.add(room.roomId);
+    }
+    for (const dead of this.knownDeadRooms()) {
+      if (seen.has(dead.roomId)) continue;
+      const count = new Set(
+        this.records
+          .filter((record) => record.roomId === dead.roomId)
+          .flatMap(recordParticipants),
+      ).size;
+      nodes.push({
+        id: dead.roomId,
+        label: roomLabel(dead.roomId),
+        state: 'dead',
+        players: count,
+        capacity: dead.config.maxPlayers,
+        selected: this.selectedRoomId === dead.roomId,
+      });
+    }
+    const participants = new Map<string, Set<string>>();
+    for (const record of this.records) {
+      let set = participants.get(record.roomId);
+      if (!set) participants.set(record.roomId, (set = new Set()));
+      for (const player of recordParticipants(record)) set.add(player);
+    }
+    if (this.active?.game) {
+      let set = participants.get(this.active.config.roomId);
+      if (!set) participants.set(this.active.config.roomId, (set = new Set()));
+      for (const player of this.active.game.players) set.add(player);
+    }
+    const links: ForceLink[] = [];
+    const roomIds = [...participants.keys()];
+    for (let left = 0; left < roomIds.length; left += 1) {
+      for (let right = left + 1; right < roomIds.length; right += 1) {
+        const a = roomIds[left]!;
+        const b = roomIds[right]!;
+        if (!nodes.some((node) => node.id === a) || !nodes.some((node) => node.id === b)) continue;
+        const leftSet = participants.get(a)!;
+        const rightSet = participants.get(b)!;
+        let shared = 0;
+        for (const player of leftSet) if (rightSet.has(player)) shared += 1;
+        if (shared > 0) links.push({ a, b, shared });
+      }
+    }
+    this.graph.setData(nodes, links);
+    this.graph.setSelected(this.selectedRoomId);
+  }
+
+  private phaseTimer(game: LiveGame): number {
+    const until =
+      game.phase === 'think'
+        ? game.thinkEnd
+        : game.phase === 'reveal'
+          ? game.revealEnd
+          : game.phase === 'result'
+            ? game.resultUntil
+            : game.phase === 'final'
+              ? game.finalUntil
+              : this.now;
+    return Math.max(0, Math.ceil((until - this.now) / 1000));
+  }
+
+  private phaseLabel(game: LiveGame): string {
+    if (game.phase === 'think') return 'thinking';
+    if (game.phase === 'reveal') return 'revealing';
+    if (game.phase === 'result') return 'round result';
+    if (game.phase === 'final') return 'game over';
+    return 'starting';
+  }
+}
+
+function displayBeing(id: string): string {
+  try {
+    const emoji = formatEmoji(shortEmoji(idToEmoji(id), 3));
+    const words = shortWords(idToWords(id), 2).join(' ');
+    return `${emoji} ${words}`;
+  } catch {
+    return id;
+  }
+}
+
+function roomLabel(id: string): string {
+  try {
+    return `${formatEmoji(shortEmoji(idToEmoji(id), 3))} ${shortWords(idToWords(id), 2).join(' ')}`;
+  } catch {
+    return id;
+  }
+}
+
+function shortId(id: string): string {
+  return id.slice(0, 5);
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function escapeAttr(value: string): string {
+  return escapeHtml(value);
+}
+
+interface FocusSnapshot {
+  id: string;
+  value: string;
+  start: number | null;
+  end: number | null;
+}
+
+function captureFocus(): FocusSnapshot | null {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLInputElement) || !active.id) return null;
+  return {
+    id: active.id,
+    value: active.value,
+    start: active.selectionStart,
+    end: active.selectionEnd,
+  };
+}
+
+function restoreFocus(snapshot: FocusSnapshot | null): void {
+  if (!snapshot) return;
+  const input = document.getElementById(snapshot.id);
+  if (!(input instanceof HTMLInputElement)) return;
+  input.value = snapshot.value;
+  input.focus({ preventScroll: true });
+  if (snapshot.start !== null && snapshot.end !== null) {
+    input.setSelectionRange(snapshot.start, snapshot.end);
+  }
+}
+
+function dedupeEnvelopes(envelopes: Envelope[]): Envelope[] {
+  const seen = new Set<string>();
+  const result: Envelope[] = [];
+  for (const envelope of envelopes) {
+    const key = `${envelope.author}:${envelope.createdAt}:${envelope.payload.kind}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(envelope);
+  }
+  return result;
+}
+
+function sameEnvelope(left: Envelope, right: Envelope): boolean {
+  return (
+    left.author === right.author &&
+    left.createdAt === right.createdAt &&
+    left.signature === right.signature
+  );
+}
+
+function randomNonceLocal(): string {
+  return bytesToBase64UrlLocal(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+function bytesToBase64UrlLocal(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/u, '');
+}
+
+function base64UrlToBytesLocal(value: string): Uint8Array {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function isRecordRecord(value: unknown): value is Omit<GameRecord, 'digest' | 'signatures'> {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Partial<GameRecord>;
+  return (
+    (record as { version?: number }).version === 1 &&
+    typeof record.roomId === 'string' &&
+    typeof record.gameId === 'string' &&
+    typeof record.startedAt === 'number' &&
+    typeof record.endedAt === 'number' &&
+    Array.isArray(record.players) &&
+    Array.isArray(record.rounds) &&
+    Array.isArray(record.scores) &&
+    Array.isArray(record.envelopes) &&
+    (record.winner === null || typeof record.winner === 'string') &&
+    (record.reason === 'target' || record.reason === 'abandoned') &&
+    Boolean(record.config)
+  );
+}
+
+async function signRecordDigest(mask: MaskRecord, digest: string): Promise<string> {
+  const { signText } = await import('../internet/crypto');
+  return signText(mask.privateKey, recordSignatureBody(digest));
+}
+
+function recordSignatureBody(digest: string): string {
+  return `mmmm-record:v1\n${digest}`;
+}
+
+function hasGameEnd(record: GameRecord): boolean {
+  return record.envelopes.some(
+    (envelope) =>
+      envelope.payload.kind === 'MMMM' &&
+      typeof envelope.payload.game.kind === 'string' &&
+      envelope.payload.game.kind === 'game-end',
+  );
+}
+
+function preferIncomingRecord(existing: GameRecord, incoming: GameRecord): boolean {
+  if (incoming.rounds.length !== existing.rounds.length) {
+    return incoming.rounds.length > existing.rounds.length;
+  }
+  const existingEnd = hasGameEnd(existing) ? 1 : 0;
+  const incomingEnd = hasGameEnd(incoming) ? 1 : 0;
+  if (incomingEnd !== existingEnd) return incomingEnd > existingEnd;
+  if (incoming.envelopes.length !== existing.envelopes.length) {
+    return incoming.envelopes.length > existing.envelopes.length;
+  }
+  return incoming.digest.localeCompare(existing.digest) < 0;
+}
+
+function witnessLabel(count: number): string {
+  return `${count} ${count === 1 ? 'witness' : 'witnesses'}`;
+}

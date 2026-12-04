@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalJson } from '../../src/rdz/bytes';
+import { canonicalJson } from '../../src/internet/bytes';
 
 describe('canonical JSON', () => {
   it('sorts object keys recursively and keeps array order', () => {

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f1ece2" />
+    <meta
+      name="description"
+      content="MMMM — Massively Multiplayer Mind Meld, a peer-to-peer word-chain game built on the internet base."
+    />
+    <title>MMMM — Massively Multiplayer Mind Meld</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='50' fill='%23151310'/%3E%3Ccircle cx='35' cy='50' r='6' fill='%23f1ece2'/%3E%3Ccircle cx='50' cy='50' r='6' fill='%23e84822'/%3E%3Ccircle cx='65' cy='50' r='6' fill='%23f1ece2'/%3E%3C/svg%3E"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: #f1ece2;
+      }
+      body {
+        min-height: 100svh;
+      }
+      #mmmm {
+        min-height: 100svh;
+      }
+      .fatal {
+        max-width: 640px;
+        margin: 0 auto;
+        padding: 64px 24px;
+        color: #151310;
+        font-family: Georgia, serif;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="mmmm"></div>
+    <noscript>
+      <p style="padding: 48px; font-family: Georgia, serif">
+        MMMM needs JavaScript and WebRTC.
+      </p>
+    </noscript>
+    <script type="module" src="/src/mmmm/main.ts"></script>
+  </body>
+</html>

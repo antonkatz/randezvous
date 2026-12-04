@@ -27,4 +27,4 @@ The previous implementations of these deferred features are moved to `archive/` 
 
 ## Reference
 
-The previous product and technical design, including earlier treatments of these features, is in `docs/SPEC_v0.md`. It is reference only and is not canonical.
+The previous product and technical design, including earlier treatments of these features, is in `docs/internet/SPEC_v0.md`. It is reference only and is not canonical.

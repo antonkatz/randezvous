@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bootstrapUrlFrom } from '../../src/rdz/mesh';
+import { bootstrapUrlFrom } from '../../src/internet/mesh';
 
 describe('bootstrap seed URL', () => {
   it('uses the same origin for LAN, tunnel, and production hosts', () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ConnectionBudget,
   MAX_LIVE_PEER_CONNECTIONS,
-} from '../../src/rdz/connection-budget';
+} from '../../src/internet/connection-budget';
 
 describe('live peer connection budget', () => {
   it('allows exactly 100 live connections', () => {

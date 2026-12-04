@@ -6,7 +6,7 @@ import {
   RelayCounter,
   relayDayKey,
   selectRelaySeenEntries,
-} from '../../src/rdz/relay-stats';
+} from '../../src/internet/relay-stats';
 
 function at(year: number, month: number, day: number, hour = 12): number {
   return new Date(year, month - 1, day, hour, 0, 0, 0).getTime();

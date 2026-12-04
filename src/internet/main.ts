@@ -1,5 +1,5 @@
 import './ui/styles.css';
-import { RdzApp } from './rdz/app';
+import { RdzApp } from './app';
 
 const root = document.querySelector<HTMLDivElement>('#app');
 

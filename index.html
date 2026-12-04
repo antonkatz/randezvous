@@ -6,40 +6,216 @@
     <meta name="theme-color" content="#f1ece2" />
     <meta
       name="description"
-      content="RDZ is a permissionless peer-to-peer board for rendezvous, presence, images, and live voice."
+      content="The internet base and MMMM, a massively multiplayer mind meld, both peer-to-peer and permissionless."
     />
-    <title>RDZ</title>
+    <title>InstantHero — internet and MMMM</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='50' fill='%23151310'/%3E%3Ccircle cx='50' cy='50' r='25' fill='none' stroke='%23f1ece2' stroke-width='1.5' stroke-dasharray='3 5'/%3E%3Ccircle cx='50' cy='25' r='4' fill='%23e84822'/%3E%3C/svg%3E"
     />
     <style>
+      @font-face {
+        font-family: 'Instrument Serif';
+        src: url('/fonts/instrument-serif.woff2') format('woff2');
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'Instrument Serif';
+        src: url('/fonts/instrument-serif-italic.woff2') format('woff2');
+        font-weight: 400;
+        font-style: italic;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'DM Sans';
+        src: url('/fonts/dm-sans.woff2') format('woff2');
+        font-weight: 400 700;
+        font-style: normal;
+        font-display: swap;
+      }
+      :root {
+        color-scheme: light;
+        --paper: #f1ece2;
+        --ink: #151310;
+        --quiet: #6c6459;
+        --line: rgb(21 19 16 / 16%);
+        --accent: #e84822;
+      }
+      * {
+        box-sizing: border-box;
+      }
       html,
       body {
         margin: 0;
         min-height: 100%;
-        background: #f1ece2;
+        background: var(--paper);
+        color: var(--ink);
       }
       body {
         min-height: 100svh;
+        font-family: 'DM Sans', system-ui, sans-serif;
+        padding: clamp(1.25rem, 4vw, 4rem);
       }
-      #app {
-        min-height: 100svh;
-      }
-      .fatal {
-        max-width: 640px;
+      .shell {
+        width: min(64rem, 100%);
+        min-height: calc(100svh - clamp(2.5rem, 8vw, 8rem));
         margin: 0 auto;
-        padding: 64px 24px;
-        color: #151310;
-        font-family: Georgia, serif;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 4rem;
+      }
+      .eyebrow {
+        margin: 0 0 1rem;
+        color: var(--quiet);
+        font-size: 0.72rem;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+      }
+      h1 {
+        margin: 0;
+        max-width: 12ch;
+        font-family: 'Instrument Serif', Georgia, serif;
+        font-size: clamp(3.4rem, 10vw, 7.5rem);
+        font-weight: 400;
+        line-height: 0.88;
+        letter-spacing: -0.035em;
+      }
+      h1 em {
+        font-weight: 400;
+      }
+      .lede {
+        max-width: 34rem;
+        margin: 1.5rem 0 0;
+        color: var(--quiet);
+        font-size: clamp(1rem, 2vw, 1.2rem);
+        line-height: 1.55;
+      }
+      .doors {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1rem;
+      }
+      .door {
+        position: relative;
+        display: flex;
+        min-height: 15rem;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 2rem;
+        padding: clamp(1.25rem, 3vw, 2rem);
+        border: 1px solid var(--line);
+        border-radius: 1.25rem;
+        background: rgb(255 255 255 / 22%);
+        color: inherit;
+        text-decoration: none;
+        transition:
+          transform 180ms ease,
+          border-color 180ms ease,
+          background 180ms ease;
+      }
+      .door:hover,
+      .door:focus-visible {
+        border-color: rgb(21 19 16 / 42%);
+        background: rgb(255 255 255 / 38%);
+        transform: translateY(-2px);
+      }
+      .door:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 4px;
+      }
+      .number {
+        color: var(--quiet);
+        font-size: 0.72rem;
+        letter-spacing: 0.18em;
+      }
+      .door h2 {
+        margin: 0;
+        font-family: 'Instrument Serif', Georgia, serif;
+        font-size: clamp(2.2rem, 5vw, 3.4rem);
+        font-weight: 400;
+        line-height: 0.95;
+      }
+      .door p {
+        max-width: 26rem;
+        margin: 0.6rem 0 0;
+        color: var(--quiet);
+        font-size: 0.94rem;
+        line-height: 1.5;
+      }
+      .arrow {
+        color: var(--accent);
+        font-size: 1.5rem;
+        line-height: 1;
+      }
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.75rem 2rem;
+        padding-top: 1.25rem;
+        border-top: 1px solid var(--line);
+        color: var(--quiet);
+        font-size: 0.78rem;
+        letter-spacing: 0.04em;
+      }
+      @media (max-width: 720px) {
+        .doors {
+          grid-template-columns: 1fr;
+        }
+        .door {
+          min-height: 12rem;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .door {
+          transition: none;
+        }
       }
     </style>
   </head>
   <body>
-    <div id="app"></div>
-    <noscript>
-      <p style="padding: 48px; font-family: Georgia, serif">RDZ needs JavaScript and WebRTC.</p>
-    </noscript>
-    <script type="module" src="/src/main.ts"></script>
+    <main class="shell">
+      <header>
+        <p class="eyebrow">InstantHero</p>
+        <h1>Two doors<br /><em>into the internet.</em></h1>
+        <p class="lede">
+          A permissionless peer-to-peer base, and a game built on top of it. Same identity,
+          same mesh, no accounts anywhere.
+        </p>
+      </header>
+
+      <nav class="doors" aria-label="Products">
+        <a class="door" href="/internet/">
+          <span class="number">01</span>
+          <div>
+            <h2>internet</h2>
+            <p>
+              Rendezvous, presence, photographs, and live voice. The peer-to-peer board
+              everything else stands on.
+            </p>
+          </div>
+          <span class="arrow" aria-hidden="true">→</span>
+        </a>
+        <a class="door" href="/mmmm/">
+          <span class="number">02</span>
+          <div>
+            <h2>MMMM</h2>
+            <p>
+              Massively Multiplayer Mind Meld. One word at a time, a room tries to think
+              as one.
+            </p>
+          </div>
+          <span class="arrow" aria-hidden="true">→</span>
+        </a>
+      </nav>
+
+      <footer>
+        <span>No accounts. No servers. No stored media.</span>
+        <span>internet at /internet · game at /mmmm</span>
+      </footer>
+    </main>
   </body>
 </html>

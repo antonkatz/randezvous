@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createEnvelope, createIdentity } from '../../src/rdz/crypto';
-import { randomRendezvousId } from '../../src/rdz/ids';
-import { MeshManager } from '../../src/rdz/mesh';
-import { ConnectionBudget } from '../../src/rdz/connection-budget';
-import type { MaskRecord } from '../../src/rdz/types';
+import { createEnvelope, createIdentity } from '../../src/internet/crypto';
+import { randomRendezvousId } from '../../src/internet/ids';
+import { MeshManager } from '../../src/internet/mesh';
+import { ConnectionBudget } from '../../src/internet/connection-budget';
+import type { MaskRecord } from '../../src/internet/types';
 
 class FakePeerConnection {
   static instances = 0;

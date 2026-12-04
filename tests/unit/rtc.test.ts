@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createEnvelope, createIdentity } from '../../src/rdz/crypto';
-import { RtcManager } from '../../src/rdz/rtc';
+import { createEnvelope, createIdentity } from '../../src/internet/crypto';
+import { RtcManager } from '../../src/internet/rtc';
 import type {
   AudioSession,
   ImageTransferProgress,
   IncomingImageOffer,
   SignalKind,
-} from '../../src/rdz/types';
+} from '../../src/internet/types';
 
 class FakeDataChannel extends EventTarget {
   readyState: RTCDataChannelState = 'open';

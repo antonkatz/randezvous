@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
@@ -16,5 +17,12 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: true,
+    rollupOptions: {
+      input: {
+        hub: resolve(import.meta.dirname, 'index.html'),
+        internet: resolve(import.meta.dirname, 'internet/index.html'),
+        mmmm: resolve(import.meta.dirname, 'mmmm/index.html'),
+      },
+    },
   },
 });

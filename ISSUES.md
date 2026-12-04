@@ -37,17 +37,17 @@ The core design is genuinely well-built:
 
 ### H1. One signed message permanently bricks every browser that sees it — **FIXED in `fix/h1-m1-m2-m3`**
 
-`verifyEnvelope` (`src/rdz/crypto.ts:90-98`) validates `rendezvousId` only as `typeof string`. Rendering then calls `idToWords`/`idToEmoji` **unguarded** (`src/rdz/ids.ts:27` throws on any non-11-byte ID) via:
+`verifyEnvelope` (`src/internet/crypto.ts:90-98`) validates `rendezvousId` only as `typeof string`. Rendering then calls `idToWords`/`idToEmoji` **unguarded** (`src/internet/ids.ts:27` throws on any non-11-byte ID) via:
 
-- `uniqueWordDisplay` in `renderChannelCard` (`src/rdz/app.ts:1409`)
-- `filterChannels` (`src/rdz/state.ts:146`)
-- `renderChannel` (`src/rdz/app.ts:1492`)
+- `uniqueWordDisplay` in `renderChannelCard` (`src/internet/app.ts:1409`)
+- `filterChannels` (`src/internet/state.ts:146`)
+- `renderChannel` (`src/internet/app.ts:1492`)
 
 **Probe result:** a permissionless peer (fresh key, no verification needed) sends one `GOING` with `rendezvousId: 'not-a-valid-id'` through the seed:
 
 - Victim page throws `Identifier must be 88 bits.` on **every render** — humans list freezes, toasts/modals/channel navigation all stop working (render dies before those regions patch).
 - The seed **caches and replays it to every new visitor** (second victim bricked on arrival).
-- The victim **persists it to IndexedDB** (`src/rdz/app.ts:334-336`) — reload bricks it again with no network involved.
+- The victim **persists it to IndexedDB** (`src/internet/app.ts:334-336`) — reload bricks it again with no network involved.
 - The victim's mesh also relays it onward, so it propagates without the seed.
 
 With `scheduledAt` far in the future (see M1), this is permanent until site data is cleared.
@@ -75,7 +75,7 @@ With `scheduledAt` far in the future (see M1), this is permanent until site data
 
 ### M1. Unbounded cache growth via far-future `GOING` — **FIXED in `fix/h1-m1-m2-m3` (1-week horizon)**
 
-`isValidGoing` (`src/rdz/crypto.ts:158`) bounds `createdAt` but **not `scheduledAt`**. A `GOING` scheduled +100 years is valid, cached until `scheduledAt + 3min`, and replayed to every new peer. Neither the client cache (`src/rdz/mesh.ts:82`) nor the seed cache (`server/index.ts:56`) has any size cap — `prune()` only removes expired entries.
+`isValidGoing` (`src/internet/crypto.ts:158`) bounds `createdAt` but **not `scheduledAt`**. A `GOING` scheduled +100 years is valid, cached until `scheduledAt + 3min`, and replayed to every new peer. Neither the client cache (`src/internet/mesh.ts:82`) nor the seed cache (`server/index.ts:56`) has any size cap — `prune()` only removes expired entries.
 
 **Probe result:** 150 far-future `GOING`s from one peer → seed `/health.cached` grew 5 → 157, no eviction. Memory DoS + replay amplification against shared infrastructure; on clients it also grows `announcements`/`seen` maps and the IDB `messages` store.
 
@@ -88,8 +88,8 @@ With `scheduledAt` far in the future (see M1), this is permanent until site data
 > Confirmed FR-20/US-16 violation; both connection-loss handlers now emit
 > `The voice connection was lost.` before tearing down the panel.
 
-- Incoming-audio `connectionstatechange` → `dropIncomingAudio` with no notice (`src/rdz/rtc.ts:783-790`).
-- Outgoing-audio → `closeAudio(false)` (`src/rdz/rtc.ts:1064-1071`).
+- Incoming-audio `connectionstatechange` → `dropIncomingAudio` with no notice (`src/internet/rtc.ts:783-790`).
+- Outgoing-audio → `closeAudio(false)` (`src/internet/rtc.ts:1064-1071`).
 
 FR-20 explicitly: *"Losing a peer connection … MUST NOT remove a media panel without a notice."*
 
@@ -102,7 +102,7 @@ FR-20 explicitly: *"Losing a peer connection … MUST NOT remove a media panel w
 > Canonicalisation now builds records with a null prototype, so `__proto__` is
 > an ordinary signed key; injected content invalidates the envelope signature.
 
-`canonicalJson`'s `sortValue` (`src/rdz/bytes.ts:49-53`) assigns into a plain `{}` — `sorted['__proto__'] = …` hits the prototype setter instead of creating an own property, so **`__proto__` keys are silently dropped from the signed canonical form**.
+`canonicalJson`'s `sortValue` (`src/internet/bytes.ts:49-53`) assigns into a plain `{}` — `sorted['__proto__'] = …` hits the prototype setter instead of creating an own property, so **`__proto__` keys are silently dropped from the signed canonical form**.
 
 **Probe result:** took a valid signed envelope, injected `payload.__proto__ = {"injected": "unsigned data"}` → `verifyEnvelope` still returns it, injected content intact. Any relay can modify that content in transit without breaking the signature; it also makes distinct envelopes share a dedup hash. No prototype-pollution gadget found in current consuming code (everything reads named fields or spreads), so impact today is an integrity-invariant break rather than RCE — but it's a loaded gun for future code.
 
@@ -110,11 +110,11 @@ FR-20 explicitly: *"Losing a peer connection … MUST NOT remove a media panel w
 
 ### M4. `mesh-peers` accepted from any peer, uncapped, with per-entry IDB writes — **FIXED**
 
-`src/rdz/mesh.ts:454-459` handles `mesh-peers` without checking `peer.isSeed`; `isPeerInfo` only checks string types (no humanId↔publicKey binding); no cap on array length. The app then calls `considerPeer` + `savePeerRegistryEntry` **per entry** (`src/rdz/app.ts:231-238`). Any connected peer can pollute the registry, direct unsolicited connection attempts at arbitrary humans, and amplify one 200KB message into thousands of IndexedDB writes.
+`src/internet/mesh.ts:454-459` handles `mesh-peers` without checking `peer.isSeed`; `isPeerInfo` only checks string types (no humanId↔publicKey binding); no cap on array length. The app then calls `considerPeer` + `savePeerRegistryEntry` **per entry** (`src/internet/app.ts:231-238`). Any connected peer can pollute the registry, direct unsolicited connection attempts at arbitrary humans, and amplify one 200KB message into thousands of IndexedDB writes.
 
 **Fix:** accept `mesh-peers` only from the seed (the only legitimate source in this design), validate the ID↔key binding, cap list length, batch the IDB writes.
 
-**Resolution:** `mesh-peers` is now accepted only when `peer.isSeed`. The unsigned list is capped at 512 entries, deduplicated, normalized to `{humanId, publicKey}`, and every entry must carry a canonical 88-bit ID bound to a valid raw P-256 key (`parsePeerAnnouncement` in `src/rdz/peer-announcements.ts`). The in-memory registry is bounded with live-peer-aware eviction; the app persists a whole announcement in one IndexedDB transaction, and the stored registry is capped at 512 newest records on load and after batch writes. Regressions cover non-seed rejection, malformed and mismatched entries, invalid curve points, deduplication, caps, and property normalization. `npm test` is 108/108 and typecheck is clean.
+**Resolution:** `mesh-peers` is now accepted only when `peer.isSeed`. The unsigned list is capped at 512 entries, deduplicated, normalized to `{humanId, publicKey}`, and every entry must carry a canonical 88-bit ID bound to a valid raw P-256 key (`parsePeerAnnouncement` in `src/internet/peer-announcements.ts`). The in-memory registry is bounded with live-peer-aware eviction; the app persists a whole announcement in one IndexedDB transaction, and the stored registry is capped at 512 newest records on load and after batch writes. Regressions cover non-seed rejection, malformed and mismatched entries, invalid curve points, deduplication, caps, and property normalization. `npm test` is 108/108 and typecheck is clean.
 
 ### M5. Seed has no resource bounds — **FIXED**
 
@@ -146,7 +146,7 @@ Review date: 2026-11-30. Scope: the current working tree, including the uncommit
 
 ### N1. Malicious seed stats timestamp can crash every client render — **FIXED**
 
-`parseSeedRelayStats` accepts any positive safe integer for `startedAt` and `observedAt` (`src/rdz/relay-stats.ts:181-215`; `asTimestamp` at `:230`). `renderSeedRelayCard` passes those values to `formatTrafficDate` (`src/rdz/app.ts:1991`), which calls `Intl.DateTimeFormat.format` without a guard (`src/rdz/app.ts:3098`). Values above the `Date` maximum (`8.64e15`) throw `RangeError: Invalid time value`.
+`parseSeedRelayStats` accepts any positive safe integer for `startedAt` and `observedAt` (`src/internet/relay-stats.ts:181-215`; `asTimestamp` at `:230`). `renderSeedRelayCard` passes those values to `formatTrafficDate` (`src/internet/app.ts:1991`), which calls `Intl.DateTimeFormat.format` without a guard (`src/internet/app.ts:3098`). Values above the `Date` maximum (`8.64e15`) throw `RangeError: Invalid time value`.
 
 **Probe result:** `parseSeedRelayStats({ observedAt: 9007199254740991, ... })` returns a snapshot; formatting that timestamp throws. A malicious or compromised seed, or an attacker-controlled `?seed=` link (L7), can send such a snapshot. The app stores it in `seedStats`; opening the traffic page throws inside `render()`, and every later render keeps throwing. Reloading clears the stored snapshot, but the seed can resend it.
 
@@ -158,13 +158,13 @@ Review date: 2026-11-30. Scope: the current working tree, including the uncommit
 
 The in-memory `RelayCounter.seen` map was capped at 10,000 entries, but persistence was not: `recordRelay` called `saveRelaySeen` and rewrote the whole totals/day map on every relay, the store had no count cap, and `loadRelayCounterState` used `fresh.includes()` (O(n²)). A peer could sign many distinct `PING`s or week-long `GOING`s and force unbounded IndexedDB growth and expensive reloads.
 
-**Resolution:** relay dedup writes are now batched. The app queues pending digests and totals and flushes at most every 250 ms or 64 entries (`src/rdz/app.ts:361-395`), not once per relay. `saveRelaySeenEntries` writes one IDB transaction and enforces `MAX_STORED_RELAY_SEEN` (`src/rdz/store.ts:534`); `selectRelaySeenEntries` keeps the longest-lived valid digests and deletes expired, invalid, and excess rows on load and prune (`src/rdz/relay-stats.ts:184`). The five-minute tick still reclaims expired state (`src/rdz/app.ts:808-812`). Regressions cover the bounded selector and the timestamp paths in `tests/unit/relay-stats.test.ts`.
+**Resolution:** relay dedup writes are now batched. The app queues pending digests and totals and flushes at most every 250 ms or 64 entries (`src/internet/app.ts:361-395`), not once per relay. `saveRelaySeenEntries` writes one IDB transaction and enforces `MAX_STORED_RELAY_SEEN` (`src/internet/store.ts:534`); `selectRelaySeenEntries` keeps the longest-lived valid digests and deletes expired, invalid, and excess rows on load and prune (`src/internet/relay-stats.ts:184`). The five-minute tick still reclaims expired state (`src/internet/app.ts:808-812`). Regressions cover the bounded selector and the timestamp paths in `tests/unit/relay-stats.test.ts`.
 
 **Residual:** the batch queue is process-memory only; an immediate page close can lose the last few dedup digests, which may allow those specific messages to be counted again after reload.
 
 ### N3. Seed-stat snapshots can force expensive client rendering — **CONFIRMED**
 
-`parseSeedRelayStats` accepts up to 4,096 day entries (`src/rdz/relay-stats.ts:26,198`). `renderRelayDays` creates a fresh `Intl.DateTimeFormat` for every row (`src/rdz/app.ts:2002-2018`; `formatRelayDay` at `:3079`). The client accepts `mesh-stats` from the seed without a client-side rate limit (the `mesh-stats` branch in `src/rdz/mesh.ts`). A malicious seed can repeatedly send 4,096-day snapshots; each animation frame rebuilds thousands of rows and formatters, freezing the page even when the timestamps are valid.
+`parseSeedRelayStats` accepts up to 4,096 day entries (`src/internet/relay-stats.ts:26,198`). `renderRelayDays` creates a fresh `Intl.DateTimeFormat` for every row (`src/internet/app.ts:2002-2018`; `formatRelayDay` at `:3079`). The client accepts `mesh-stats` from the seed without a client-side rate limit (the `mesh-stats` branch in `src/internet/mesh.ts`). A malicious seed can repeatedly send 4,096-day snapshots; each animation frame rebuilds thousands of rows and formatters, freezing the page even when the timestamps are valid.
 
 **Fix:** throttle accepted stats, use one shared formatter, and consider lazy or virtualized day rendering.
 
@@ -194,13 +194,13 @@ The new server bounds are real, but `MAX_SESSIONS = 512` is global and counts un
 
 | # | Issue | Location |
 |---|-------|----------|
-| L1 | ~~`startImageOffer`/`startAudioOffer` re-entry guard~~ — **fixed**: `startImageOffer` returns when `transfer.pc` exists and `startAudioOffer` sets `negotiating` synchronously | `src/rdz/rtc.ts:677`, `src/rdz/rtc.ts:1307` |
-| L2 | ~~Pending offers/requests uncapped, no proactive expiry, duplicate transfer ID overwrite~~ — **fixed**: capped at 16 each, duplicate IDs rejected, and both expire after 120 s with a visible notice | `src/rdz/rtc.ts:514, 595` |
-| L3 | ~~Mesh `pendingIce` unbounded~~ — **fixed**: capped at 100 like RTC; bootstrap candidates also capped at 100 | `src/rdz/mesh.ts:722` |
-| L4 | ~~`audio-mute` spoofing~~ — **fixed**: requires the current transfer ID, counterparty, and channel | `src/rdz/rtc.ts:666` |
-| L5 | ~~Fatal-start error message and modal title unescaped~~ — **fixed**: the start error is escaped in `src/main.ts`; `modalShell` escapes its title | `src/main.ts:20`, `src/rdz/app.ts:2682` |
+| L1 | ~~`startImageOffer`/`startAudioOffer` re-entry guard~~ — **fixed**: `startImageOffer` returns when `transfer.pc` exists and `startAudioOffer` sets `negotiating` synchronously | `src/internet/rtc.ts:677`, `src/internet/rtc.ts:1307` |
+| L2 | ~~Pending offers/requests uncapped, no proactive expiry, duplicate transfer ID overwrite~~ — **fixed**: capped at 16 each, duplicate IDs rejected, and both expire after 120 s with a visible notice | `src/internet/rtc.ts:514, 595` |
+| L3 | ~~Mesh `pendingIce` unbounded~~ — **fixed**: capped at 100 like RTC; bootstrap candidates also capped at 100 | `src/internet/mesh.ts:722` |
+| L4 | ~~`audio-mute` spoofing~~ — **fixed**: requires the current transfer ID, counterparty, and channel | `src/internet/rtc.ts:666` |
+| L5 | ~~Fatal-start error message and modal title unescaped~~ — **fixed**: the start error is escaped in `src/internet/main.ts`; `modalShell` escapes its title | `src/internet/main.ts:20`, `src/internet/app.ts:2682` |
 | L6 | ~~No CSP or security headers~~ — **fixed**: CSP with `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, and `Permissions-Policy` | `server/index.ts` |
-| L7 | `?seed=<url>` points the client at an arbitrary seed with no warning — a phishing link gives an attacker full gossip visibility + injection position. Documented feature, but consider a visible indicator when the seed is non-default | `src/rdz/mesh.ts:914-925` |
+| L7 | `?seed=<url>` points the client at an arbitrary seed with no warning — a phishing link gives an attacker full gossip visibility + injection position. Documented feature, but consider a visible indicator when the seed is non-default | `src/internet/mesh.ts:914-925` |
 | L8 | ~~Seed broadcasts to unauthenticated sessions / stale duplicate sessions~~ — **fixed**: broadcasts require `welcomed`; a re-auth closes the old session | `server/index.ts:120-125, 220` |
 
 ---

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { bytesToBase64Url } from '../../src/rdz/bytes';
-import { createIdentity } from '../../src/rdz/crypto';
-import { beingIdFromPublicKey } from '../../src/rdz/ids';
+import { bytesToBase64Url } from '../../src/internet/bytes';
+import { createIdentity } from '../../src/internet/crypto';
+import { beingIdFromPublicKey } from '../../src/internet/ids';
 import {
   parsePeerAnnouncement,
   parsePeerAnnouncements,
-} from '../../src/rdz/peer-announcements';
+} from '../../src/internet/peer-announcements';
 
 describe('seed peer announcements', () => {
   it('accepts a canonical identifier bound to a valid P-256 key', async () => {

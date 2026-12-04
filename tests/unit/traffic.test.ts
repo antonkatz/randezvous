@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { TrafficLog } from '../../src/rdz/traffic';
-import type { Envelope, GoingPayload, PingPayload, SignalPayload } from '../../src/rdz/types';
+import { TrafficLog } from '../../src/internet/traffic';
+import type { Envelope, GoingPayload, PingPayload, SignalPayload } from '../../src/internet/types';
 
 function envelope<T extends PingPayload | GoingPayload | SignalPayload>(
   payload: T,

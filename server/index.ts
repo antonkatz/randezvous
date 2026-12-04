@@ -5,18 +5,20 @@ import { randomBytes } from 'node:crypto';
 import { extname, resolve, sep } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { RTCPeerConnection, type RTCDataChannel } from 'werift';
-import { bytesToBase64Url } from '../src/rdz/bytes';
+import { bytesToBase64Url } from '../src/internet/bytes';
 import {
   envelopeId,
   MAX_CLOCK_SKEW_MS,
   MAX_SCHEDULE_HORIZON_MS,
+  MMMM_TTL_MS,
   verifyEnvelope,
   verifyText,
-} from '../src/rdz/crypto';
-import { beingIdFromPublicKey, isCanonicalId } from '../src/rdz/ids';
-import { envelopeTransportKey, meshHelloBody } from '../src/rdz/mesh-control';
-import { RelayCounter, type SeedRelayStats } from '../src/rdz/relay-stats';
+} from '../src/internet/crypto';
+import { beingIdFromPublicKey, isCanonicalId } from '../src/internet/ids';
+import { envelopeTransportKey, meshHelloBody } from '../src/internet/mesh-control';
+import { RelayCounter, type SeedRelayStats } from '../src/internet/relay-stats';
 import { clientAddressKey } from './client-address';
+import { loadSeedEvents, type SeedEvent } from './events';
 import {
   hasOnlyKeys,
   isMeshNonce,
@@ -26,8 +28,8 @@ import {
   MAX_MESSAGE_BYTES,
   parseCandidate,
   parseSdp,
-} from '../src/rdz/validation';
-import type { Envelope } from '../src/rdz/types';
+} from '../src/internet/validation';
+import type { Envelope } from '../src/internet/types';
 
 try {
   loadEnvFile();
@@ -38,6 +40,10 @@ try {
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.RENDEZVOUS_HOST?.trim() || process.env.HOST?.trim() || '::';
 const DIST_DIR = resolve(process.cwd(), 'dist');
+const EVENTS_FILE =
+  process.env.MMMM_EVENTS_FILE?.trim() || resolve(process.cwd(), 'events.json');
+const SEED_EVENTS: SeedEvent[] = await loadSeedEvents(EVENTS_FILE);
+const EVENTS_GENERATED_AT = Date.now();
 const TRUST_PROXY = process.env.RENDEZVOUS_TRUST_PROXY?.trim() === '1';
 const MAX_SESSIONS = positiveInteger(process.env.RENDEZVOUS_MAX_SESSIONS, 512);
 const MAX_SESSIONS_PER_IPV4 = positiveInteger(process.env.RENDEZVOUS_MAX_PER_IPV4, 32);
@@ -51,6 +57,8 @@ const MAX_PENDING_ENVELOPE_BYTES = 256_000;
 const MAX_PENDING_ICE = 100;
 const MAX_CACHE_ENTRIES = 1024;
 const MAX_CACHE_BYTES = 4 * 1024 * 1024;
+const MAX_GAME_CACHE_ENTRIES = 512;
+const MAX_GAME_CACHE_BYTES = 1_500_000;
 const SESSION_TOKEN_CAPACITY = 100;
 const SESSION_TOKEN_REFILL_PER_SEC = 30;
 const BOOTSTRAP_OFFER_MIN_INTERVAL_MS = 500;
@@ -97,6 +105,8 @@ interface Session {
   authTimer: ReturnType<typeof setTimeout> | null;
   lastStatsSentAt: number;
   lastStatsRequestAt: number;
+  lastEventsSentAt: number;
+  lastEventsRequestAt: number;
 }
 
 const sessions = new Set<Session>();
@@ -104,27 +114,49 @@ const byHuman = new Map<string, Session>();
 const addressSessions = new Map<string, number>();
 const cache = new Map<string, CachedEnvelope>();
 let cacheBytes = 0;
+const gameCache = new Map<string, CachedEnvelope>();
+let gameCacheBytes = 0;
 const inFlight = new Set<string>();
 const relayCounter = new RelayCounter();
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
 let peersBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
 
 function removeCached(id: string): void {
-  const entry = cache.get(id);
-  if (!entry) return;
-  cache.delete(id);
-  cacheBytes = Math.max(0, cacheBytes - entry.bytes);
+  const base = cache.get(id);
+  if (base) {
+    cache.delete(id);
+    cacheBytes = Math.max(0, cacheBytes - base.bytes);
+    return;
+  }
+  const game = gameCache.get(id);
+  if (!game) return;
+  gameCache.delete(id);
+  gameCacheBytes = Math.max(0, gameCacheBytes - game.bytes);
+}
+
+function hasCached(id: string): boolean {
+  return cache.has(id) || gameCache.has(id);
 }
 
 function rememberCached(id: string, envelope: Envelope, expiresAt: number, bytes: number): void {
-  if (cache.has(id)) return;
-  while (cache.size >= MAX_CACHE_ENTRIES || cacheBytes + bytes > MAX_CACHE_BYTES) {
-    const oldest = cache.keys().next().value as string | undefined;
+  if (hasCached(id)) return;
+  const game = envelope.type === 'MMMM';
+  const target = game ? gameCache : cache;
+  const maxEntries = game ? MAX_GAME_CACHE_ENTRIES : MAX_CACHE_ENTRIES;
+  const maxBytes = game ? MAX_GAME_CACHE_BYTES : MAX_CACHE_BYTES;
+  while (target.size >= maxEntries) {
+    const oldest = target.keys().next().value as string | undefined;
     if (oldest === undefined) break;
     removeCached(oldest);
   }
-  cache.set(id, { id, envelope, expiresAt, bytes });
-  cacheBytes += bytes;
+  while (game ? gameCacheBytes + bytes > maxBytes : cacheBytes + bytes > maxBytes) {
+    const oldest = target.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    removeCached(oldest);
+  }
+  target.set(id, { id, envelope, expiresAt, bytes });
+  if (game) gameCacheBytes += bytes;
+  else cacheBytes += bytes;
 }
 
 /** Per-session token bucket; large messages cost proportionally more. */
@@ -202,8 +234,21 @@ function sendSeedStats(session: Session): void {
   session.lastStatsSentAt = now;
 }
 
+function sendSeedEvents(session: Session): void {
+  const now = Date.now();
+  if (now - session.lastEventsSentAt < STATS_INTERVAL_MS) return;
+  const snapshot = {
+    type: 'mesh-events',
+    generatedAt: EVENTS_GENERATED_AT,
+    events: SEED_EVENTS,
+  };
+  if (!sendChannel(session, snapshot)) return;
+  session.lastEventsSentAt = now;
+}
+
 function cacheExpiry(envelope: Envelope): number {
   if (envelope.type === 'PING') return envelope.createdAt + PING_TTL_MS;
+  if (envelope.type === 'MMMM') return envelope.createdAt + MMMM_TTL_MS;
   if (envelope.type === 'GOING' && envelope.payload.kind === 'GOING') {
     return envelope.payload.scheduledAt + GOING_GRACE_MS;
   }
@@ -212,17 +257,23 @@ function cacheExpiry(envelope: Envelope): number {
 
 function prune(): void {
   const now = Date.now();
-  for (const [id, entry] of cache) {
-    if (entry.expiresAt <= now) removeCached(id);
+  for (const map of [cache, gameCache]) {
+    for (const [id, entry] of map) {
+      if (entry.expiresAt <= now) removeCached(id);
+    }
   }
 }
 
 function replay(session: Session): void {
   prune();
   const now = Date.now();
-  for (const { id, envelope, expiresAt } of cache.values()) {
-    if (!sendChannel(session, envelope)) continue;
-    if (session.humanId !== envelope.author) relayCounter.record(id, now, expiresAt);
+  for (const map of [cache, gameCache]) {
+    for (const { id, envelope, expiresAt } of map.values()) {
+      if (!sendChannel(session, envelope)) continue;
+      if (envelope.type !== 'MMMM' && session.humanId !== envelope.author) {
+        relayCounter.record(id, now, expiresAt);
+      }
+    }
   }
 }
 
@@ -297,6 +348,14 @@ async function handleData(session: Session, raw: string): Promise<void> {
     sendSeedStats(session);
     return;
   }
+  if (type === 'mesh-events-request') {
+    if (!hasOnlyKeys(parsed, ['type'])) return;
+    const now = Date.now();
+    if (now - session.lastEventsRequestAt < STATS_INTERVAL_MS) return;
+    session.lastEventsRequestAt = now;
+    sendSeedEvents(session);
+    return;
+  }
 
   const transportKey = envelopeTransportKey(parsed);
   if (transportKey) {
@@ -328,6 +387,18 @@ async function processEnvelopeData(session: Session, parsed: unknown): Promise<v
   if (envelope.type === 'SIGNAL' && envelope.createdAt + SIGNAL_TTL_MS <= Date.now()) return;
 
   const id = await envelopeId(envelope);
+  if (envelope.type === 'MMMM') {
+    // Opaque game traffic. The seed relays and replays it but never counts it
+    // in the base relay totals and never interprets the game body.
+    if (hasCached(id)) return;
+    const expiresAt = envelope.createdAt + MMMM_TTL_MS;
+    if (expiresAt <= Date.now()) return;
+    const bytes = Buffer.byteLength(JSON.stringify(envelope));
+    if (bytes > MAX_MESSAGE_BYTES) return;
+    rememberCached(id, envelope, expiresAt, bytes);
+    broadcast(envelope, session);
+    return;
+  }
   if (envelope.type === 'SIGNAL') {
     if (envelope.payload.kind !== 'SIGNAL') return;
     const target = byHuman.get(envelope.payload.target);
@@ -343,7 +414,7 @@ async function processEnvelopeData(session: Session, parsed: unknown): Promise<v
     return;
   }
 
-  if (cache.has(id)) return;
+  if (hasCached(id)) return;
   const expiresAt = cacheExpiry(envelope);
   const bytes = Buffer.byteLength(JSON.stringify(envelope));
   if (bytes > MAX_MESSAGE_BYTES) return;
@@ -394,6 +465,7 @@ async function handleMeshHello(session: Session, value: unknown): Promise<void> 
   sendChannel(session, { type: 'mesh-welcome' });
   replay(session);
   sendSeedStats(session);
+  sendSeedEvents(session);
   schedulePeersBroadcast();
   const pending = session.pendingEnvelopes.splice(0);
   session.pendingEnvelopeBytes = 0;
@@ -579,6 +651,8 @@ wss.on('connection', (socket, request) => {
     authTimer: null,
     lastStatsSentAt: 0,
     lastStatsRequestAt: 0,
+    lastEventsSentAt: 0,
+    lastEventsRequestAt: 0,
   };
   if (client) addressSessions.set(client.key, (addressSessions.get(client.key) ?? 0) + 1);
   sessions.add(session);
@@ -658,9 +732,16 @@ const SECURITY_HEADERS = {
 } as const;
 
 async function serveStatic(pathname: string, response: ServerResponse): Promise<void> {
-  const requested = pathname === '/' ? '/index.html' : pathname;
+  // Each product is a Vite multi-page entry. Directories resolve to their own
+  // index.html so /internet/ and /mmmm/ never fall back to another product.
+  const requested =
+    pathname === '/'
+      ? '/index.html'
+      : pathname.endsWith('/')
+        ? `${pathname}index.html`
+        : pathname;
   const resolved = resolve(DIST_DIR, `.${requested}`);
-  if (!resolved.startsWith(DIST_DIR + sep) && resolved !== resolve(DIST_DIR, 'index.html')) {
+  if (!resolved.startsWith(DIST_DIR + sep)) {
     response.writeHead(403).end('Forbidden');
     return;
   }
@@ -671,21 +752,12 @@ async function serveStatic(pathname: string, response: ServerResponse): Promise<
     response.writeHead(200, {
       ...SECURITY_HEADERS,
       'content-type': MIME[extname(resolved)] ?? 'application/octet-stream',
-      'cache-control': requested === '/index.html' ? 'no-cache' : 'public, max-age=3600',
+      'cache-control': extname(resolved) === '.html' ? 'no-cache' : 'public, max-age=3600',
     });
     response.end(body);
   } catch {
-    try {
-      const body = await readFile(resolve(DIST_DIR, 'index.html'));
-      response.writeHead(200, {
-        ...SECURITY_HEADERS,
-        'content-type': MIME['.html'],
-        'cache-control': 'no-cache',
-      });
-      response.end(body);
-    } catch {
-      response.writeHead(404).end('Not found');
-    }
+    response.writeHead(404, { ...SECURITY_HEADERS, 'content-type': 'text/plain; charset=utf-8' });
+    response.end('Not found');
   }
 }
 
@@ -719,7 +791,8 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
         ok: true,
         sessions: sessions.size,
         peers: peerList().length,
-        cached: cache.size,
+        cached: cache.size + gameCache.size,
+        events: SEED_EVENTS.length,
         dualStack: HOST === '::',
       }),
     );
@@ -727,6 +800,14 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
   }
   if (url.pathname === '/signal') {
     response.writeHead(426).end('Upgrade required');
+    return;
+  }
+  if (url.pathname === '/internet' || url.pathname === '/mmmm') {
+    response.writeHead(308, {
+      ...SECURITY_HEADERS,
+      location: `${url.pathname}/${url.search}`,
+    });
+    response.end();
     return;
   }
   void serveStatic(url.pathname, response);
@@ -743,5 +824,7 @@ server.on('upgrade', (request, socket, head) => {
 
 server.listen(PORT, HOST, () => {
   const family = HOST === '::' ? 'dual-stack' : HOST;
-  console.log(`[rdz] headless seed peer listening on ${HOST}:${PORT} (${family})`);
+  console.log(
+    `[rdz] headless seed peer listening on ${HOST}:${PORT} (${family}; ${SEED_EVENTS.length} events)`,
+  );
 });

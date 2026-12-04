@@ -1,7 +1,7 @@
 {
   "name": "rdz",
-  "version": "1.12.0",
-  "description": "A permissionless peer-to-peer rendezvous board with direct image and live voice.",
+  "version": "2.0.0",
+  "description": "The internet base and MMMM, a peer-to-peer word-chain game.",
   "type": "module",
   "private": true,
   "scripts": {

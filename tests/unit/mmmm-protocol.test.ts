@@ -1,0 +1,242 @@
+import { describe, expect, it } from 'vitest';
+import { randomRendezvousId } from '../../src/internet/ids';
+import {
+  commitmentFor,
+  computeThinkTiming,
+  DEFAULT_MAX_PLAYERS,
+  DEFAULT_POINTS_TARGET,
+  gameWinner,
+  normalizeWord,
+  parseGamePayload,
+  scoreReveals,
+  THINK_BASE_MS,
+  type RosterClaim,
+} from '../../src/mmmm/protocol';
+import { confirmedRoster, mutualRoster, rosterKey } from '../../src/mmmm/roster';
+import { parseEventSnapshot } from '../../src/mmmm/events';
+
+describe('MMMM word normalization', () => {
+  it('normalizes case, spacing, and curly apostrophes', () => {
+    expect(normalizeWord('  Hello ')).toBe('hello');
+    expect(normalizeWord('Don’t')).toBe("don't");
+    expect(normalizeWord('ice-cream')).toBe('ice-cream');
+    expect(normalizeWord('ÉTÉ')).toBe('été');
+  });
+
+  it('rejects multiple words, emoji, punctuation, and oversized words', () => {
+    expect(normalizeWord('two words')).toBeNull();
+    expect(normalizeWord('hello!')).toBeNull();
+    expect(normalizeWord('😀')).toBeNull();
+    expect(normalizeWord("'")).toBeNull();
+    expect(normalizeWord('a'.repeat(33))).toBeNull();
+  });
+
+  it('accepts exactly 32 characters', () => {
+    expect(normalizeWord('a'.repeat(32))).toBe('a'.repeat(32));
+  });
+});
+
+describe('MMMM round scoring', () => {
+  it('scores each pairwise match times the character count', () => {
+    const result = scoreReveals(
+      new Map([
+        ['a', 'mind'],
+        ['b', 'mind'],
+        ['c', 'cat'],
+      ]),
+    );
+    expect(result.scores.get('a')).toMatchObject({ matches: 1, characters: 4, points: 4 });
+    expect(result.scores.get('b')).toMatchObject({ matches: 1, characters: 4, points: 4 });
+    expect(result.scores.get('c')).toMatchObject({ matches: 0, characters: 3, points: 0 });
+    expect(result.groups[0]?.word).toBe('mind');
+  });
+
+  it('scores a 3-way match as two matches each', () => {
+    const result = scoreReveals(
+      new Map([
+        ['a', 'hello'],
+        ['b', 'hello'],
+        ['c', 'hello'],
+      ]),
+    );
+    for (const player of ['a', 'b', 'c']) {
+      expect(result.scores.get(player)?.points).toBe(10);
+    }
+  });
+});
+
+describe('MMMM think timing', () => {
+  const players = ['a', 'b', 'c', 'd'];
+  const start = 1_000_000;
+
+  it('starts with a 20 second clock', () => {
+    const timing = computeThinkTiming(start, players, []);
+    expect(timing.deadline).toBe(start + THINK_BASE_MS);
+    expect(timing.thinkEnd).toBe(start + THINK_BASE_MS);
+    expect(timing.allSubmitted).toBe(false);
+  });
+
+  it('adds 10 seconds per signed seal and ends immediately when all submit', () => {
+    const timing = computeThinkTiming(start, players, [
+      { author: 'a', createdAt: start + 1_000 },
+      { author: 'b', createdAt: start + 2_000 },
+    ]);
+    expect(timing.deadline).toBe(start + 40_000);
+    expect(timing.allSubmitted).toBe(false);
+    expect(timing.thinkEnd).toBe(start + 40_000);
+
+    const all = computeThinkTiming(start, players, [
+      { author: 'a', createdAt: start + 1_000 },
+      { author: 'b', createdAt: start + 2_000 },
+      { author: 'c', createdAt: start + 3_000 },
+      { author: 'd', createdAt: start + 4_000 },
+    ]);
+    expect(all.deadline).toBe(start + 60_000);
+    expect(all.allSubmitted).toBe(true);
+    expect(all.thinkEnd).toBe(start + 4_000);
+  });
+
+  it('ignores a seal signed after the deadline it would extend', () => {
+    const timing = computeThinkTiming(start, players, [
+      { author: 'a', createdAt: start + 1_000 },
+      { author: 'b', createdAt: start + 31_000 },
+    ]);
+    expect(timing.deadline).toBe(start + 30_000);
+    expect(timing.allSubmitted).toBe(false);
+  });
+});
+
+describe('MMMM game end', () => {
+  it('ends when a player reaches the target and picks the highest total', () => {
+    const result = gameWinner(
+      new Map([
+        ['a', 25],
+        ['b', 12],
+      ]),
+      25,
+    );
+    expect(result.ended).toBe(true);
+    expect(result.winner).toBe('a');
+  });
+
+  it('draws an exact tie at the target', () => {
+    const result = gameWinner(
+      new Map([
+        ['a', 25],
+        ['b', 25],
+      ]),
+      25,
+    );
+    expect(result.ended).toBe(true);
+    expect(result.winner).toBeNull();
+  });
+});
+
+describe('MMMM game payload validation', () => {
+  it('accepts a room payload and rejects bad bounds', () => {
+    const roomId = randomRendezvousId();
+    expect(
+      parseGamePayload({
+        kind: 'room',
+        roomId,
+        maxPlayers: DEFAULT_MAX_PLAYERS,
+        pointsTarget: DEFAULT_POINTS_TARGET,
+      }),
+    ).toMatchObject({ kind: 'room', roomId });
+    expect(
+      parseGamePayload({ kind: 'room', roomId, maxPlayers: 1, pointsTarget: 25 }),
+    ).toBeNull();
+    expect(
+      parseGamePayload({ kind: 'room', roomId, maxPlayers: 4, pointsTarget: 0 }),
+    ).toBeNull();
+  });
+
+  it('requires a record target', () => {
+    const roomId = randomRendezvousId();
+    const gameId = randomRendezvousId();
+    const base = {
+      kind: 'record-sign',
+      roomId,
+      gameId,
+      digest: 'A'.repeat(43),
+      signature: 'A'.repeat(86),
+    };
+    expect(parseGamePayload(base)).toBeNull();
+    expect(parseGamePayload({ ...base, target: gameId })).toMatchObject({
+      kind: 'record-sign',
+      target: gameId,
+    });
+  });
+});
+
+describe('MMMM roster convergence', () => {
+  const claim = (players: string[]): RosterClaim => ({
+    kind: 'roster',
+    roomId: randomRendezvousId(),
+    gameId: null,
+    round: null,
+    players,
+    observedAt: Date.now(),
+  });
+
+  it('finds the largest mutually confirming set', () => {
+    const claims = new Map([
+      ['b', claim(['a', 'b'])],
+      ['c', claim(['c'])],
+    ]);
+    const confirmed = confirmedRoster('a', ['a', 'b', 'c'], ['b', 'c'], claims);
+    expect(confirmed).toEqual(['a', 'b']);
+    expect(rosterKey(confirmed)).toBe('a,b');
+  });
+
+  it('returns self alone when no peer confirms it', () => {
+    const claims = new Map([['b', claim(['b'])]]);
+    expect(confirmedRoster('a', ['a', 'b'], ['b'], claims)).toEqual(['a']);
+  });
+
+  it('finds a mutual room roster without a local self', () => {
+    const claims = new Map([
+      ['a', claim(['a', 'b'])],
+      ['b', claim(['a', 'b'])],
+      ['c', claim(['c'])],
+    ]);
+    expect(mutualRoster(claims)).toEqual(['a', 'b']);
+  });
+});
+
+describe('MMMM event snapshots', () => {
+  it('accepts bounded events and rejects an inverted window', () => {
+    const valid = {
+      generatedAt: 1_000,
+      events: [
+        {
+          id: 'meld-1',
+          title: 'Meld',
+          description: '',
+          startsAt: 2_000,
+          endsAt: 3_000,
+        },
+      ],
+    };
+    expect(parseEventSnapshot(valid)?.events[0]?.id).toBe('meld-1');
+    expect(
+      parseEventSnapshot({
+        ...valid,
+        events: [{ ...valid.events[0], startsAt: 3_000, endsAt: 2_000 }],
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('MMMM commitments', () => {
+  it('is deterministic for the same word and nonce', async () => {
+    const roomId = randomRendezvousId();
+    const gameId = randomRendezvousId();
+    const nonce = 'AAAAAAAAAAAAAAAAAAAAAA';
+    const first = await commitmentFor(roomId, gameId, 1, 'mind', nonce);
+    const second = await commitmentFor(roomId, gameId, 1, 'mind', nonce);
+    const other = await commitmentFor(roomId, gameId, 1, 'mind', 'BBBBBBBBBBBBBBBBBBBBBB');
+    expect(first).toBe(second);
+    expect(first).not.toBe(other);
+  });
+});

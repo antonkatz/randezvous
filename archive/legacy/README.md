@@ -9,7 +9,7 @@ A private photo handoff between two browsers. Pick a photograph, pick a human, p
 
 This repository contains the reference app, the reusable package, and a small store-and-forward signalling server.
 
-- **Spec:** [`docs/SPEC.md`](docs/SPEC.md) — user stories, visual design stories, architecture, protocol, threat model, IPv6/TURN assumptions, and the future peer-as-signaller path.
+- **Spec:** [`docs/internet/SPEC_v0.md`](../../docs/internet/SPEC_v0.md) — user stories, visual design stories, architecture, protocol, threat model, IPv6/TURN assumptions, and the future peer-as-signaller path.
 - **Circles:** [`src/circles/README.md`](src/circles/README.md) — client-side group membership, signed invitations, sync, and the six circle-stats ratios.
 - **UI:** encapsulated `<rendezvous-app>` custom element with a live hero countdown, a cumulative ranked photo wall, reciprocal photo contributions, optional photo voice notes, local re-sharing, a live rendezvous screen, one-minute live voice, a per-photo possession inventory, and a short confetti celebration when a photo completes its handoff.
 - **Client:** headless `RendezvousClient` with snapshots and typed events.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { base64UrlToBytes } from '../../src/rdz/bytes';
-import { EMOJI_ALPHABET } from '../../src/rdz/emoji';
+import { base64UrlToBytes } from '../../src/internet/bytes';
+import { EMOJI_ALPHABET } from '../../src/internet/emoji';
 import {
   EMOJI_COUNT,
   ID_BYTES,
@@ -11,9 +11,9 @@ import {
   isCanonicalId,
   randomRendezvousId,
   wordsToId,
-} from '../../src/rdz/ids';
-import { WORDLIST } from '../../src/rdz/words';
-import { uniqueEmojiDisplay, uniqueWordDisplay } from '../../src/rdz/ids';
+} from '../../src/internet/ids';
+import { WORDLIST } from '../../src/internet/words';
+import { uniqueEmojiDisplay, uniqueWordDisplay } from '../../src/internet/ids';
 
 describe('identifier encoding', () => {
   it('has the fixed 2048-word and 256-emoji alphabets', () => {

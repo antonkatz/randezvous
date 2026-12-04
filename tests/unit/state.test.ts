@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ANNOUNCEMENT_GRACE_MS } from '../../src/rdz/crypto';
-import { idToEmoji, idToWords, randomRendezvousId } from '../../src/rdz/ids';
+import { ANNOUNCEMENT_GRACE_MS } from '../../src/internet/crypto';
+import { idToEmoji, idToWords, randomRendezvousId } from '../../src/internet/ids';
 import {
   activeAnnouncements,
   AUDIO_LIMIT_MS,
@@ -17,8 +17,8 @@ import {
   parseTimeInput,
   sortAnnouncements,
   sortBeings,
-} from '../../src/rdz/state';
-import type { GoingAnnouncement, Being } from '../../src/rdz/types';
+} from '../../src/internet/state';
+import type { GoingAnnouncement, Being } from '../../src/internet/types';
 
 function being(verified = false, lastSeen = Date.now()): Being {
   const id = randomRendezvousId();

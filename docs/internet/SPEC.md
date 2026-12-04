@@ -4,11 +4,24 @@ A peer-to-peer application for anyone to experience the internet the way it was 
 
 The system is permissionless: no invitation, allowlist, approval, or account is required to participate.
 
+## Products and scope
+
+The base is served at `/internet/`. The game **MMMM — Massively Multiplayer Mind Meld** is
+served at `/mmmm/` and builds on this base; its canonical rules and wire format are in
+`docs/mmmm/SPEC.md`. The base must remain complete without the game. The game reuses this
+spec's identity, WebRTC mesh, signed envelopes, relay, deduplication, clock-skew tolerance,
+and seed bootstrap.
+
+The base relay MAY carry the game's `MMMM` envelope family as opaque signed game traffic
+over WebRTC. `MMMM` envelopes are not `PING`, `GOING`, or `SIGNAL`, are never displayed by
+the base UI, and never increment the base relay counters. MMMM adds no media endpoint and
+does not change base presence, rendezvous, verification, or media behavior.
+
 ---
 
 # Requirements
 
-Deferred features are recorded separately in `docs/FUTURE_SPEC.md`.
+Deferred features are recorded separately in `docs/internet/FUTURE_SPEC.md`.
 
 ## User Stories
 
@@ -401,6 +414,7 @@ This is the primary transport invariant, ahead of every other functional require
 - WebSocket or HTTPS may be used only for bootstrap discovery and the SDP/ICE exchange required to establish the first WebRTC data channel. Bootstrap messages are not `PING`, `GOING`, or `SIGNAL`, and must not carry application content.
 - The seed peer is a real headless WebRTC peer. It may receive, cache, replay, and forward `PING`, `GOING`, and `SIGNAL` only over WebRTC data channels.
 - The seed cannot be an image or audio endpoint. It never accepts, stores, or relays photographs or voice memos.
+- `MMMM` game envelopes, when present, follow the same WebRTC-only transport and are relayed as opaque signed game traffic. They are never base application messages.
 - Peer-assisted signalling is a key design principle. Connected peers forward `SIGNAL` envelopes for other peers over WebRTC data channels. A new peer uses an existing peer as its introducer wherever possible.
 - Flood-once relay, deduplication, replay to new peers, and expiry all happen over the WebRTC mesh.
 - If no WebRTC data channel exists, a client must not fall back to a non-WebRTC transport for application messages. It reports the peer as unreachable.
@@ -459,7 +473,7 @@ PING [being id] [created-at] [signature]
 - Presence expires locally after 5 minutes without a fresh `PING`.
 - `PING` uses flood-once relay.
 - A `PING` whose `created-at` is more than one minute later than the receiver's current time is invalid.
-- A local, non-gossiped auto-ban for invalid `PING` creators is recorded in `docs/FUTURE_SPEC.md`.
+- A local, non-gossiped auto-ban for invalid `PING` creators is recorded in `docs/internet/FUTURE_SPEC.md`.
 
 ### FR-6 — GOING
 

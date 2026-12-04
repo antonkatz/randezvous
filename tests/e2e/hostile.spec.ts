@@ -5,9 +5,9 @@ import {
   createEnvelope,
   createIdentity,
   signText,
-} from '../../src/rdz/crypto';
-import { randomRendezvousId, formatWords, idToWords, shortWords } from '../../src/rdz/ids';
-import { meshHelloBody } from '../../src/rdz/mesh-control';
+} from '../../src/internet/crypto';
+import { randomRendezvousId, formatWords, idToWords, shortWords } from '../../src/internet/ids';
+import { meshHelloBody } from '../../src/internet/mesh-control';
 
 const SEED_PORT = process.env.E2E_PORT ?? '8799';
 
@@ -97,7 +97,7 @@ async function openVictim(
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto('/');
+  await page.goto('/internet/');
   await expect(page.locator('.live')).toHaveText('live', { timeout: 20_000 });
   return { page, errors, context };
 }

@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalJson } from '../../src/rdz/bytes';
+import { canonicalJson } from '../../src/internet/bytes';
 import {
   createEnvelope,
   createIdentity,
   signText,
   verifyEnvelope,
-} from '../../src/rdz/crypto';
-import { randomRendezvousId } from '../../src/rdz/ids';
+} from '../../src/internet/crypto';
+import { randomRendezvousId } from '../../src/internet/ids';
 import {
   isRawP256PublicKey,
   isRawP256Signature,
   MAX_SDP_BYTES,
   parseCandidate,
   parseSdp,
-} from '../../src/rdz/validation';
+} from '../../src/internet/validation';
 
 describe('strict envelope validation', () => {
   it('rejects extra top-level and payload fields even when correctly signed', async () => {

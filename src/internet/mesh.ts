@@ -5,6 +5,7 @@ import {
   isNotFromFuture,
   isValidGoing,
   isValidPing,
+  MMMM_TTL_MS,
   SIGNAL_TTL_MS,
   signText,
   verifyEnvelope,
@@ -45,6 +46,10 @@ interface MeshOptions {
   onTraffic: (report: TrafficReport) => void;
   onRelay?: (id: string, expiresAt: number) => void;
   onSeedStats?: (stats: SeedRelayStats | null) => void;
+  /** Raw seed event snapshot. The game validates the payload. */
+  onSeedEvents?: (value: unknown) => void;
+  /** The game page opts in; the base ignores opaque MMMM traffic entirely. */
+  acceptGameTraffic?: boolean;
 }
 
 type PeerState = 'connecting' | 'open' | 'closed';
@@ -104,6 +109,7 @@ export class MeshManager {
   private readonly retryTimers = new Set<number>();
   private signalChain: Promise<void> = Promise.resolve();
   private lastSeedStatsRequestAt = 0;
+  private lastSeedEventsRequestAt = 0;
   private status: MeshStatus = 'offline';
   private stopped = false;
   private pruneTimer: number | null = null;
@@ -148,6 +154,18 @@ export class MeshManager {
     return [...this.peers.values()].filter((peer) => peer.state !== 'closed').length;
   }
 
+  /** Change the live connection budget without restarting the mesh. */
+  setConnectionLimit(limit: number): void {
+    this.options.budget.setLimit(limit);
+  }
+
+  /** Drop direct room peers while keeping the seed bootstrap link. */
+  dropDirectPeers(): void {
+    for (const peer of [...this.peers.values()]) {
+      if (!peer.isSeed) this.closePeer(peer, true, false);
+    }
+  }
+
   /**
    * Reconcile live links after the active mask's privacy preference changes.
    * Enabling verified-only signalling closes unverified direct links; disabling
@@ -172,6 +190,10 @@ export class MeshManager {
     return [...this.peers.values()].filter((peer) => peer.state === 'open').length;
   }
 
+  get seedConnected(): boolean {
+    return this.peers.get('seed')?.state === 'open';
+  }
+
   /** Publish a locally-created application envelope to the WebRTC mesh. */
   async publish(envelope: Envelope): Promise<void> {
     await this.rememberAndPublish(envelope);
@@ -190,6 +212,23 @@ export class MeshManager {
     if (now - this.lastSeedStatsRequestAt < 60_000) return;
     this.lastSeedStatsRequestAt = now;
     this.sendControl(peer, { type: 'mesh-stats-request' });
+  }
+
+  /** Ask the connected seed for a fresh display-only event snapshot. */
+  requestSeedEvents(): void {
+    const peer = this.peers.get('seed');
+    if (!peer || peer.state !== 'open') return;
+    const now = Date.now();
+    if (now - this.lastSeedEventsRequestAt < 60_000) return;
+    this.lastSeedEventsRequestAt = now;
+    this.sendControl(peer, { type: 'mesh-events-request' });
+  }
+
+  /** Being IDs with a currently open WebRTC data channel. */
+  livePeerIds(): BeingId[] {
+    return [...this.peers.values()]
+      .filter((peer) => !peer.isSeed && peer.state === 'open' && peer.humanId)
+      .map((peer) => peer.humanId as BeingId);
   }
 
   /**
@@ -259,7 +298,7 @@ export class MeshManager {
     if (expiresAt <= Date.now()) return;
     const id = await envelopeId(envelope);
     this.rememberSeen(id, expiresAt);
-    if (envelope.type === 'PING' || envelope.type === 'GOING') {
+    if (envelope.type === 'PING' || envelope.type === 'GOING' || envelope.type === 'MMMM') {
       this.rememberCached(id, envelope, expiresAt);
     }
   }
@@ -577,6 +616,12 @@ export class MeshManager {
       ) {
         const stats = parseSeedRelayStats(parsed.stats);
         if (stats) this.reportSeedStats(stats);
+      } else if (
+        parsed.type === 'mesh-events' &&
+        peer.isSeed &&
+        hasOnlyKeys(parsed, ['type', 'events', 'generatedAt'])
+      ) {
+        this.options.onSeedEvents?.(parsed);
       }
       return;
     }
@@ -622,9 +667,11 @@ export class MeshManager {
     const envelope = await verifyEnvelope(value);
     if (!envelope) return;
     if (!isNotFromFuture(envelope)) return;
+    if (envelope.type === 'MMMM' && !this.options.acceptGameTraffic) return;
     if (envelope.type === 'PING' && !isValidPing(envelope)) return;
     if (envelope.type === 'GOING' && !isValidGoing(envelope)) return;
     if (envelope.type === 'SIGNAL' && Date.now() - envelope.createdAt > SIGNAL_TTL_MS) return;
+    if (envelope.type === 'MMMM' && Date.now() - envelope.createdAt > MMMM_TTL_MS) return;
     if (
       envelope.payload.kind === 'SIGNAL' &&
       (!this.canSignalTo(envelope.author) || !this.canSignalTo(envelope.payload.target))
@@ -649,7 +696,7 @@ export class MeshManager {
       bytes,
     });
 
-    if (envelope.type === 'PING' || envelope.type === 'GOING') {
+    if (envelope.type === 'PING' || envelope.type === 'GOING' || envelope.type === 'MMMM') {
       this.rememberCached(id, envelope, expiresAt);
       this.options.onEnvelope(envelope);
       this.reportRelay(envelope, id, expiresAt, peer, this.broadcast(envelope, source), bytes);
@@ -975,6 +1022,8 @@ export class MeshManager {
 
   private reportRelayCount(id: string, envelope: Envelope, expiresAt: number): void {
     if (envelope.author === this.identity.humanId) return;
+    // MMMM game traffic never contributes to the base relay counters.
+    if (envelope.type === 'MMMM') return;
     try {
       this.options.onRelay?.(id, expiresAt);
     } catch {
@@ -1038,6 +1087,7 @@ export function resolveBootstrapUrl(): string {
 
 function expiryFor(envelope: Envelope): number {
   if (envelope.type === 'PING') return envelope.createdAt + 5 * 60_000;
+  if (envelope.type === 'MMMM') return envelope.createdAt + MMMM_TTL_MS;
   if (envelope.type === 'GOING' && envelope.payload.kind === 'GOING') {
     return envelope.payload.scheduledAt + 3 * 60_000;
   }

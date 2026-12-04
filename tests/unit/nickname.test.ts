@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NICKNAME_MAX_LENGTH, normalizeNickname } from '../../src/rdz/nickname';
+import { NICKNAME_MAX_LENGTH, normalizeNickname } from '../../src/internet/nickname';
 
 describe('nicknames', () => {
   it('trims surrounding whitespace', () => {

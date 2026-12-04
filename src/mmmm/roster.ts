@@ -1,0 +1,104 @@
+import { sortedRoster } from './protocol';
+import type { RosterClaim } from './protocol';
+
+/**
+ * The largest set containing self where every member's latest roster claim
+ * includes every other member. Unconfirmed peers are outside the set and wait.
+ */
+export function confirmedRoster(
+  selfId: string,
+  selfPlayers: readonly string[],
+  liveIds: readonly string[],
+  claims: ReadonlyMap<string, RosterClaim>,
+): string[] {
+  const universe = sortedRoster([selfId, ...liveIds.filter((id) => claims.has(id))]);
+  if (universe.length > 16) return [selfId];
+  const includesSelf = universe.indexOf(selfId);
+  if (includesSelf < 0) return [];
+  const claimsFor = (id: string): ReadonlySet<string> => {
+    if (id === selfId) return new Set(selfPlayers);
+    return new Set(claims.get(id)?.players ?? []);
+  };
+  const sets = universe.map((id) => claimsFor(id));
+
+  let best: string[] = [];
+  const total = 1 << universe.length;
+  for (let mask = 1; mask < total; mask += 1) {
+    if ((mask & (1 << includesSelf)) === 0) continue;
+    const candidate: string[] = [];
+    for (let index = 0; index < universe.length; index += 1) {
+      if (mask & (1 << index)) candidate.push(universe[index]!);
+    }
+    if (candidate.length < best.length) continue;
+    if (candidate.length === best.length && compareRoster(candidate, best) >= 0) continue;
+    let mutual = true;
+    for (let index = 0; index < universe.length && mutual; index += 1) {
+      if ((mask & (1 << index)) === 0) continue;
+      const set = sets[index]!;
+      for (const member of candidate) {
+        if (!set.has(member)) {
+          mutual = false;
+          break;
+        }
+      }
+    }
+    if (mutual) best = candidate;
+  }
+  return best.length > 0 ? best : [];
+}
+
+function compareRoster(left: readonly string[], right: readonly string[]): number {
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const compared = left[index]!.localeCompare(right[index]!);
+    if (compared !== 0) return compared;
+  }
+  return left.length - right.length;
+}
+
+export function rosterKey(players: readonly string[]): string {
+  return sortedRoster(players).join(',');
+}
+
+export function rosterChanged(
+  previous: readonly string[],
+  next: readonly string[],
+): boolean {
+  return rosterKey(previous) !== rosterKey(next);
+}
+
+/** Largest mutually confirming set in a room, without requiring a local self. */
+export function mutualRoster(claims: ReadonlyMap<string, RosterClaim>): string[] {
+  const universe = sortedRoster([
+    ...claims.keys(),
+    ...[...claims.values()].flatMap((claim) => claim.players),
+  ]);
+  if (universe.length > 16) return [];
+  let best: string[] = [];
+  const total = 1 << universe.length;
+  for (let mask = 1; mask < total; mask += 1) {
+    const candidate: string[] = [];
+    for (let index = 0; index < universe.length; index += 1) {
+      if (mask & (1 << index)) candidate.push(universe[index]!);
+    }
+    if (candidate.length < best.length) continue;
+    if (candidate.length === best.length && compareRoster(candidate, best) >= 0) continue;
+    let mutual = true;
+    for (const member of candidate) {
+      const claim = claims.get(member);
+      if (!claim) {
+        mutual = false;
+        break;
+      }
+      for (const other of candidate) {
+        if (!claim.players.includes(other)) {
+          mutual = false;
+          break;
+        }
+      }
+      if (!mutual) break;
+    }
+    if (mutual) best = candidate;
+  }
+  return best;
+}

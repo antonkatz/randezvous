@@ -1,3 +1,6 @@
+> Historical note: this file explores the archived/deferred photo-keeping ideas. It is not
+> a description of the current internet base or MMMM.
+
 Alex Hormozi would turn it into an offer and score it on his value equation: dream outcome, likelihood, time and effort.
 
 Dream outcome: "My most important photos outlive my phone, my accounts and every app."

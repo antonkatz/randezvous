@@ -1,14 +1,16 @@
-# RDZ — Autonomous Implementation Brief
+# internet — Autonomous Implementation Brief
 
 This file is the compact handoff from the specification conversation. It is context for implementation, not a replacement for the canonical spec.
 
-- **Canonical product spec:** `docs/SPEC.md`. If this brief and the spec conflict, the spec wins, and the spec should be corrected.
-- **Deferred features:** `docs/FUTURE_SPEC.md`.
-- **Old product spec:** `docs/SPEC_v0.md`, reference only.
-- **Decisions made where the spec is silent:** `docs/IMPLEMENTATION_DECISIONS.md`. Append every new implementation decision there.
+- **Canonical product spec:** `docs/internet/SPEC.md`. If this brief and the spec conflict, the spec wins, and the spec should be corrected.
+- **Deferred features:** `docs/internet/FUTURE_SPEC.md`.
+- **Old product spec:** `docs/internet/SPEC_v0.md`, reference only.
+- **Decisions made where the spec is silent:** `docs/internet/IMPLEMENTATION_DECISIONS.md`. Append every new implementation decision there.
+- **Game spec:** `docs/mmmm/SPEC.md`. The base must remain complete without the game.
 
-## Implementation status (27 Nov 2026)
+## Implementation status (2 Dec 2026)
 
+- The base is served at `/internet/` and lives in `src/internet/`. The game shell is at `/mmmm/` and lives in `src/mmmm/`.
 - The new RDZ app, WebRTC mesh, headless WebRTC seed, multi-mask UI/store, protocol, and automated tests are implemented.
 - `npm test` and `npm run test:e2e` pass.
 - `PING`, `GOING`, and `SIGNAL` travel only over WebRTC data channels. WebSocket is bootstrap-only.
@@ -21,7 +23,7 @@ This file is the compact handoff from the specification conversation. It is cont
 
 ## Mission
 
-Build RDZ as a permissionless, peer-to-peer application:
+Build the internet base as a permissionless, peer-to-peer application:
 
 > A peer-to-peer application for anyone to experience the internet the way it was intended to. No accounts, no servers, pure freedom. The system is permissionless.
 
@@ -29,13 +31,14 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 
 ## Current repository state
 
-- `docs/SPEC.md` is the new canonical spec and has no open questions.
-- `docs/FUTURE_SPEC.md` records deferred features and the archive policy.
-- `docs/SPEC_v0.md` is the previous spec, reference only.
-- The new RDZ implementation is in `src/rdz/`, `src/ui/`, `src/main.ts`, and `server/index.ts`.
+- `docs/internet/SPEC.md` is the new canonical spec and has no open questions.
+- `docs/internet/FUTURE_SPEC.md` records deferred features and the archive policy.
+- `docs/internet/SPEC_v0.md` is the previous spec, reference only.
+- The base implementation is in `src/internet/`, `src/internet/ui/`, `src/internet/main.ts`, and `server/index.ts`.
+- The playable game is in `src/mmmm/`. Its canonical spec is `docs/mmmm/SPEC.md`; rooms, games, records, witness signatures, the force graph, and seed events are implemented.
 - The old implementation is archived under `archive/legacy/`.
-- `README.md` describes the new app.
-- `docs/SPEC.md` includes the multi-mask identity story and FR-19, and the implementation now follows it.
+- `README.md` describes both products.
+- `docs/internet/SPEC.md` includes the multi-mask identity story and FR-19, and the implementation now follows it.
 - `PING`/`GOING`/`SIGNAL` move only over WebRTC data channels. The seed is a headless WebRTC peer; WebSocket is bootstrap-only. Seedless first contact is explicitly out of scope.
 - The active product calls participants **Beings**. A mask-local, default-off **Verified beings only** switch restricts direct mesh signalling to locally verified beings while keeping public presence open.
 
@@ -218,7 +221,7 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 
 ## Best-guess implementation decisions
 
-These are decisions the spec does not fully answer. Implement them, keep them in `docs/IMPLEMENTATION_DECISIONS.md`, and revise only if they break the spec or tests.
+These are decisions the spec does not fully answer. Implement them, keep them in `docs/internet/IMPLEMENTATION_DECISIONS.md`, and revise only if they break the spec or tests.
 
 1. **Public-key distribution:** every signed envelope includes the author's public key. The being ID is derived from it. Receivers verify the signature, derive the ID, and cache the key. This avoids a separate key-discovery protocol.
 2. **Word list:** reuse the BIP-39 English 2048-word list already present in the repository. Remove any old pairwise-code usage.
@@ -301,7 +304,7 @@ Work in this order and keep the build green as often as practical:
    - Update `README.md` to the new product.
    - Update `package.json`, scripts, metadata, and deployment notes.
    - Document the default seed and how to run with no seed.
-   - Keep `docs/SPEC.md` canonical; update it when a decision changes behavior.
+   - Keep `docs/internet/SPEC.md` canonical; update it when a decision changes behavior.
 
 ## Definition of done
 
@@ -311,7 +314,7 @@ Work in this order and keep the build green as often as practical:
 - The app runs against the default seed and with the seed disabled.
 - All current spec scenarios have automated coverage.
 - No archived feature is part of the build or active tests.
-- `docs/IMPLEMENTATION_DECISIONS.md` reflects every decision made where the spec was silent.
+- `docs/internet/IMPLEMENTATION_DECISIONS.md` reflects every decision made where the spec was silent.
 - `README.md` no longer promises old or deferred behavior.
 
 ## Autonomy rules

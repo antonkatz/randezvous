@@ -24,7 +24,7 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: `RENDEZVOUS_HOST=127.0.0.1 PORT=${port} npm start`,
+    command: `RENDEZVOUS_HOST=127.0.0.1 PORT=${port} MMMM_EVENTS_FILE=tests/fixtures/events.json npm start`,
     url: `http://127.0.0.1:${port}/health`,
     reuseExistingServer: false,
     timeout: 120_000,

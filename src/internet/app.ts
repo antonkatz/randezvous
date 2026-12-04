@@ -22,7 +22,7 @@ import {
   uniqueEmojiDisplay,
   uniqueWordDisplay,
 } from './ids';
-import instantHeroMark from '../ui/instanthero-mark.svg?raw';
+import instantHeroMark from './ui/instanthero-mark.svg?raw';
 import { version } from '../../package.json';
 import { readBlobArrayBuffer } from './blob';
 import { Chime } from './chime';
@@ -546,6 +546,9 @@ export class RdzApp {
   ): Promise<void> {
     const envelope = known ?? (await verifyEnvelope(value));
     if (!envelope) return;
+    // MMMM is opaque game traffic. The base UI never treats it as a being or
+    // rendezvous message, and never stores or renders it.
+    if (envelope.type === 'MMMM') return;
     if (!isNotFromFuture(envelope)) return;
     if (envelope.type === 'PING' && !isValidPing(envelope)) return;
     if (envelope.type === 'GOING' && !isValidGoing(envelope)) return;

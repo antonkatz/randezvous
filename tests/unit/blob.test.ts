@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readBlobArrayBuffer } from '../../src/rdz/blob';
+import { readBlobArrayBuffer } from '../../src/internet/blob';
 
 function stubFileReader(result: ArrayBuffer | DOMException): void {
   class FakeFileReader extends EventTarget {

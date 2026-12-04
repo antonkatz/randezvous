@@ -39,7 +39,7 @@ async function openPage(
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto(`/${query}`);
+  await page.goto(`/internet/${query}`);
   await expect(page.locator('.live')).toHaveText(/live|off/);
   return { context, page, errors };
 }
@@ -936,7 +936,7 @@ test('a wide coarse-pointer screen keeps the scrollable received-photo dialog', 
   });
   const b = { context, page: await context.newPage(), errors: [] as string[] };
   b.page.on('pageerror', (error) => b.errors.push(error.message));
-  await b.page.goto('/');
+  await b.page.goto('/internet/');
   await expectLive(a.page);
   await expectLive(b.page);
   expect(await b.page.evaluate(() => matchMedia('(pointer: fine)').matches)).toBe(false);
@@ -1271,7 +1271,7 @@ test('a GOING announcement leaves the channel three minutes after its time', asy
   const aPage = await aContext.newPage();
   await aPage.clock.install({ time: base });
   await aPage.clock.pauseAt(base);
-  await aPage.goto('/');
+  await aPage.goto('/internet/');
   await aPage.waitForTimeout(1_000);
   await aPage.clock.fastForward(1_000);
   await expect(aPage.locator('.live')).toHaveText('live');
@@ -1280,7 +1280,7 @@ test('a GOING announcement leaves the channel three minutes after its time', asy
   const bPage = await bContext.newPage();
   await bPage.clock.install({ time: base });
   await bPage.clock.pauseAt(base);
-  await bPage.goto('/');
+  await bPage.goto('/internet/');
   await bPage.waitForTimeout(1_000);
   await bPage.clock.fastForward(1_000);
   await expect(bPage.locator('.live')).toHaveText('live');
@@ -1379,7 +1379,7 @@ test('application messages travel only over the WebRTC mesh', async ({ browser }
     });
   });
 
-  await page.goto('/');
+  await page.goto('/internet/');
   await expectLive(page);
   await createChannel(page, futureTime());
   await page.waitForTimeout(500);
@@ -1634,7 +1634,7 @@ test('the mask switcher shows the full words and emoji on a small screen', async
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto('/');
+  await page.goto('/internet/');
   await expect(page.locator('.live')).toHaveText(/live|off/);
   await expect(page.locator('.traffic-signalling .signal-toggle')).toBeVisible();
   expect(
@@ -1719,7 +1719,7 @@ test('the clock tick does not rebuild the landing', async ({ browser }) => {
   const base = Date.now();
   await page.clock.install({ time: base });
   await page.clock.pauseAt(base);
-  await page.goto('/');
+  await page.goto('/internet/');
   await page.waitForTimeout(1_000);
   await page.clock.fastForward(1_000);
   await expect(page.locator('.live')).toHaveText(/live|off/);
@@ -1741,7 +1741,7 @@ test('the clock tick does not rebuild the landing', async ({ browser }) => {
 test('beings lead the landing and tabs switch lists on small screens', async ({ browser }) => {
   const desktop = await browser.newContext();
   const desktopPage = await desktop.newPage();
-  await desktopPage.goto('/');
+  await desktopPage.goto('/internet/');
   await expect(desktopPage.locator('.live')).toHaveText(/live|off/);
 
   const desktopHumans = await desktopPage.locator('[data-region="beings-panel"]').boundingBox();
@@ -1754,7 +1754,7 @@ test('beings lead the landing and tabs switch lists on small screens', async ({ 
 
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await mobile.newPage();
-  await page.goto('/');
+  await page.goto('/internet/');
   await expect(page.locator('.live')).toHaveText(/live|off/);
 
   const beings = page.locator('[data-region="beings-panel"]');

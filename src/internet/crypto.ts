@@ -128,6 +128,8 @@ export const PRESENCE_MS = 5 * 60 * 1000;
 export const PING_INTERVAL_MS = 3 * 60 * 1000;
 export const ANNOUNCEMENT_GRACE_MS = 3 * 60 * 1000;
 export const SIGNAL_TTL_MS = 2 * 60 * 1000;
+/** Opaque MMMM game envelopes share one bounded relay lifetime. */
+export const MMMM_TTL_MS = 15 * 60 * 1000;
 
 /**
  * Signed messages dated slightly in the future are still accepted. Two devices

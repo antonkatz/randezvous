@@ -1,0 +1,11 @@
+{
+  "events": [
+    {
+      "id": "fixture-meld",
+      "title": "Fixture flash mob",
+      "description": "A deterministic event used by the browser tests.",
+      "startsAt": 4070908800000,
+      "endsAt": 4070912400000
+    }
+  ]
+}

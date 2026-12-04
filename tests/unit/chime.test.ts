@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Chime } from '../../src/rdz/chime';
+import { Chime } from '../../src/internet/chime';
 
 interface FakeContext {
   state: 'running' | 'suspended';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { base64UrlToBytes, canonicalJson } from '../../src/rdz/bytes';
+import { base64UrlToBytes, canonicalJson } from '../../src/internet/bytes';
 import {
   createEnvelope,
   createIdentity,
@@ -11,9 +11,9 @@ import {
   MAX_CLOCK_SKEW_MS,
   MAX_SCHEDULE_HORIZON_MS,
   verifyEnvelope,
-} from '../../src/rdz/crypto';
-import { randomRendezvousId } from '../../src/rdz/ids';
-import type { Envelope, GoingPayload } from '../../src/rdz/types';
+} from '../../src/internet/crypto';
+import { randomRendezvousId } from '../../src/internet/ids';
+import type { Envelope, GoingPayload } from '../../src/internet/types';
 
 describe('identity and signed envelopes', () => {
   it('derives a stable being id from the public key', async () => {

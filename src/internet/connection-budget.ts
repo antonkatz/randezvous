@@ -8,10 +8,19 @@ export const MAX_LIVE_PEER_CONNECTIONS = 100;
 export class ConnectionBudget {
   private readonly live = new Set<string>();
 
-  constructor(private readonly limit = MAX_LIVE_PEER_CONNECTIONS) {}
+  constructor(private limit = MAX_LIVE_PEER_CONNECTIONS) {}
 
   get size(): number {
     return this.live.size;
+  }
+
+  get capacity(): number {
+    return this.limit;
+  }
+
+  /** Narrow or widen the live cap. Existing entries are never evicted here. */
+  setLimit(limit: number): void {
+    if (Number.isSafeInteger(limit) && limit > 0) this.limit = limit;
   }
 
   has(id: string): boolean {
