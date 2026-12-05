@@ -1,6 +1,34 @@
 import { sortedRoster } from './protocol';
 import type { RosterClaim } from './protocol';
 
+export interface ClaimLivenessState {
+  receivedAt: number;
+  firstReceivedAt: number;
+}
+
+/**
+ * Beings whose claims arrived after this client joined the room, are recent
+ * enough, and have continued for at least one heartbeat. The heartbeat guard
+ * rejects a seed cache replay, which delivers a departed peer's old claims all
+ * at once.
+ */
+export function relayLivePeers(
+  claims: ReadonlyMap<string, ClaimLivenessState>,
+  now: number,
+  joinedAt: number,
+  liveForMs: number,
+  heartbeatMs: number,
+): string[] {
+  const live: string[] = [];
+  for (const [id, state] of claims) {
+    if (state.receivedAt < joinedAt) continue;
+    if (now - state.receivedAt > liveForMs) continue;
+    if (state.receivedAt - state.firstReceivedAt < heartbeatMs) continue;
+    live.push(id);
+  }
+  return live;
+}
+
 /**
  * The largest set containing self where every member's latest roster claim
  * includes every other member. Unconfirmed peers are outside the set and wait.

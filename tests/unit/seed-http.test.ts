@@ -64,7 +64,9 @@ async function waitForSeed(): Promise<void> {
 async function expectHealthy(): Promise<void> {
   const response = await fetch(`http://127.0.0.1:${seedPort}/health`);
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ ok: true });
+  const body = (await response.json()) as { ok: boolean; seedId?: unknown };
+  expect(body).toMatchObject({ ok: true });
+  expect(typeof body.seedId).toBe('string');
 }
 
 function openSignal(): Promise<WebSocket> {

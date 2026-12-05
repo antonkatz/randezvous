@@ -706,6 +706,9 @@ that audio is never forced on me.
 - A client accepts `mesh-events` only from its connected seed and validates every field and
   bound. Snapshot values never affect identity, routing, verification, scoring, or trust.
 - The landing page shows upcoming and live events in a side panel with countdowns.
+- Above the events panel, the landing shows a count of beings online. The count includes
+  the active mask, expires with the base five-minute `PING` presence window, and is
+  display-only.
 - Ended events are removed from the upcoming list. A live event is labelled **live now**.
 - Registration is local interest only. It is stored in the browser profile, never sent to
   another peer or the seed, and can be toggled at any time.
@@ -758,7 +761,11 @@ that audio is never forced on me.
   signed envelope, but never appears in the base traffic log. Game diagnostics are separate
   and session-only.
 - The game displays no IP addresses, SDP, ICE candidates, signatures, or public keys except
-  the local witness identity needed for record verification.
+  the local witness identity needed for record verification, and the base's coarse
+  `v4`/`v6`/`hidden` selected-path label for a direct room peer or the seed.
+- The selected-path label comes from local WebRTC stats, is session-only, and is best effort.
+  It never includes an address, port, hostname, SDP body, or candidate body. `hidden` covers
+  mDNS and peer-reflexive candidates. It does not affect scoring, records, audio, or trust.
 - Seed event snapshots use the separate unsigned `mesh-events` control frame, not `MMMM`.
 - The base mesh drops every `MMMM` envelope authored by or addressed to a banned being
   under the base's FR-28. The game never receives, stores, relays, or scores it.
@@ -898,7 +905,9 @@ trap focus, and Escape dismisses it. It appears automatically at most once per l
 
 ## VS-3 — The events panel
 
-A narrow side panel lists **upcoming events**. Each event shows its title, a short
+Above the panel, a quiet line reads **N beings online**. The count follows the base `PING`
+presence window and includes the active mask; it is a status, not a roster. A narrow side
+panel lists **upcoming events**. Each event shows its title, a short
 description, a live countdown to the start, and a **register** toggle. A live event reads
 **live now** with a countdown to the end. Registration is local and styled as quiet
 interest, not a ticket. When no seed is connected, the panel says **event list unavailable**

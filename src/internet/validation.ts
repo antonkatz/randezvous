@@ -286,8 +286,11 @@ function parseSignalPayload(value: JsonRecord): SignalPayload | null {
 export function parseEnvelopePayload(value: unknown): EnvelopePayload | null {
   if (!isRecord(value)) return null;
   if (value.kind === 'PING') {
-    if (!hasOnlyKeys(value, ['kind'])) return null;
-    return { kind: 'PING' };
+    if (!hasOnlyKeys(value, ['kind', 'untrustable'])) return null;
+    if (value.untrustable !== undefined && value.untrustable !== true) return null;
+    return value.untrustable === true
+      ? { kind: 'PING', untrustable: true }
+      : { kind: 'PING' };
   }
   if (value.kind === 'GOING') {
     if (!hasOnlyKeys(value, ['kind', 'rendezvousId', 'scheduledAt'])) return null;

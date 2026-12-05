@@ -7,6 +7,8 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { RTCPeerConnection, type RTCDataChannel } from 'werift';
 import { bytesToBase64Url } from '../src/internet/bytes';
 import {
+  createEnvelope,
+  createIdentity,
   envelopeId,
   MAX_CLOCK_SKEW_MS,
   MAX_SCHEDULE_HORIZON_MS,
@@ -65,12 +67,15 @@ const BOOTSTRAP_OFFER_MIN_INTERVAL_MS = 500;
 const PEERS_REQUEST_MIN_INTERVAL_MS = 1_000;
 const PEERS_BROADCAST_DEBOUNCE_MS = 250;
 const PING_TTL_MS = 5 * 60 * 1000;
+const SEED_PING_INTERVAL_MS = 3 * 60 * 1000;
 const GOING_GRACE_MS = 3 * 60 * 1000;
 const SIGNAL_TTL_MS = 2 * 60 * 1000;
 const HEARTBEAT_MS = 30_000;
 const STATS_INTERVAL_MS = 60_000;
 const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
 const SEED_STARTED_AT = Date.now();
+const seedIdentity = await createIdentity();
+const SEED_BEING_ID = seedIdentity.humanId;
 
 function positiveInteger(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -270,10 +275,26 @@ function replay(session: Session): void {
   for (const map of [cache, gameCache]) {
     for (const { id, envelope, expiresAt } of map.values()) {
       if (!sendChannel(session, envelope)) continue;
-      if (session.humanId !== envelope.author) {
+      if (session.humanId !== envelope.author && envelope.author !== SEED_BEING_ID) {
         relayCounter.record(id, now, expiresAt);
       }
     }
+  }
+}
+
+async function publishSeedPing(): Promise<void> {
+  try {
+    const envelope = await createEnvelope(seedIdentity, {
+      kind: 'PING',
+      untrustable: true,
+    } as const);
+    const id = await envelopeId(envelope);
+    const expiresAt = envelope.createdAt + PING_TTL_MS;
+    const bytes = Buffer.byteLength(JSON.stringify(envelope));
+    rememberCached(id, envelope, expiresAt, bytes);
+    broadcast(envelope, null);
+  } catch (error) {
+    console.warn('[seed] Could not publish PING:', (error as Error).message);
   }
 }
 
@@ -298,7 +319,7 @@ function broadcastPeers(): void {
   }
 }
 
-function broadcast(envelope: Envelope, except: Session): number {
+function broadcast(envelope: Envelope, except: Session | null): number {
   let destinations = 0;
   for (const session of sessions) {
     if (session === except || !session.welcomed) continue;
@@ -465,6 +486,12 @@ async function handleMeshHello(session: Session, value: unknown): Promise<void> 
   session.welcomed = true;
   byHuman.set(record.humanId, session);
   sendChannel(session, { type: 'mesh-welcome' });
+  sendChannel(session, {
+    type: 'mesh-seed',
+    humanId: SEED_BEING_ID,
+    publicKey: seedIdentity.publicKey,
+    untrustable: true,
+  });
   replay(session);
   sendSeedStats(session);
   sendSeedEvents(session);
@@ -797,6 +824,7 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
         cached: cache.size + gameCache.size,
         events: SEED_EVENTS.length,
         dualStack: HOST === '::',
+        seedId: SEED_BEING_ID,
       }),
     );
     return;
@@ -836,6 +864,9 @@ server.on('upgrade', (request, socket, head) => {
 server.listen(PORT, HOST, () => {
   const family = HOST === '::' ? 'dual-stack' : HOST;
   console.log(
-    `[rdz] headless seed peer listening on ${HOST}:${PORT} (${family}; ${SEED_EVENTS.length} events)`,
+    `[rdz] headless seed peer listening on ${HOST}:${PORT} (${family}; ${SEED_EVENTS.length} events; seed ${SEED_BEING_ID})`,
   );
+  void publishSeedPing();
+  const seedPingTimer = setInterval(() => void publishSeedPing(), SEED_PING_INTERVAL_MS);
+  seedPingTimer.unref();
 });

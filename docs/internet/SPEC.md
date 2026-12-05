@@ -74,6 +74,7 @@ As anyone on the board, I want to see every being currently online, so that I kn
 - A being banned on this browser never appears in the online list, search, a channel, a request, or a game surface. FR-28 overrides every visibility rule in this section.
 - The list includes the active mask, marked as me. It is not treated as another being.
 - The connected seed appears in the list while connected, labelled `seed: <domain>`. It declares itself untrustable by design, is never verified or pinned, and offers no direct media action.
+- A being with a direct WebRTC link may show the selected path's coarse address family (`v4`, `v6`, or `hidden`) beside its presence. The label is diagnostic only: no address, port, hostname, SDP, or ICE candidate is displayed. `hidden` covers mDNS and peer-reflexive candidates.
 - There is no cap or allowlist on the number of online beings.
 - Presence is best effort and limited to the connected peer graph.
 - Verified beings are shown before unverified beings.
@@ -409,7 +410,7 @@ As anyone troubleshooting my connection, I want to see the public IPv4 and IPv6 
 - The result shows the public IPv4 and IPv6 address seen from outside the network, or says that a family is not available.
 - A failed or partial check is explained in plain language and can be retried.
 - The addresses are held in memory for this session only. They are never stored, logged, uploaded, or shared with another being or the seed.
-- No peer address, local interface address, SDP body, or ICE candidate is displayed. The network traffic view remains free of IP addresses.
+- No peer address, local interface address, port, hostname, SDP body, or ICE candidate is displayed. The being row may show only the coarse `v4`/`v6`/`hidden` family from FR-9. The network traffic view remains free of IP addresses.
 
 ### US-25 — I can ban a being
 
@@ -498,7 +499,7 @@ PING [being id] [created-at] [signature]
 - Receiving a valid `PING` marks that being online for 5 minutes.
 - Presence expires locally after 5 minutes without a fresh `PING`.
 - `PING` uses flood-once relay.
-- A `PING` payload MAY include `untrustable: true`. The declaration is signed like every other field and means the peer is not a social being. A client MUST NOT offer verification or pinning for that being, and MUST clear any existing verification or pin for it when the declaration is observed. The flag does not change signature verification, presence, relay, or discovery. A missing flag means the peer is an ordinary verifiable being.
+- A `PING` payload MAY include `untrustable: true`. When present it MUST be exactly `true`; a false value is omitted. The declaration is signed like every other field and means the peer is not a social being. A client MUST NOT offer verification or pinning for that being, and MUST clear any existing verification or pin for it when the declaration is observed. The flag does not change signature verification, presence, relay, or discovery. A missing flag means the peer is an ordinary verifiable being.
 - A `PING` whose `created-at` is more than one minute later than the receiver's current time is invalid.
 - A local, non-gossiped automatic ban for invalid `PING` creators is recorded in
   `docs/internet/FUTURE_SPEC.md`. It is separate from the personal being ban in FR-28.
@@ -556,6 +557,7 @@ GOING [rendezvous id] [scheduled time] [created-at] [signature]
 - Refresh timers are jittered.
 - A connection is not dropped during an active photo or voice session; refresh waits until it finishes.
 - If fewer than 100 peers are available, the browser connects to all of them and does not rotate until more appear.
+- The UI may show a direct peer's selected address family (`v4`, `v6`, or `hidden`) from local WebRTC stats. It must never show addresses, ports, hostnames, SDP, or ICE candidates. `hidden` covers mDNS and peer-reflexive candidates. The value is session-only and best effort.
 
 ### FR-10 — Identity
 
@@ -818,7 +820,7 @@ The specification does not promise that every peer can reach every other peer. N
 - The top-bar live status is a button that opens the connection panel. It reports the same online, connecting, or offline mesh state as the status label.
 - The check MUST be user-initiated. Opening the panel, loading the page, connecting to the mesh, or reconnecting MUST NOT contact the address service.
 - The check uses two independent HTTPS requests to a dual-stack echo service, one forced over IPv4 and one forced over IPv6, so each family is reported independently. It MUST NOT derive addresses from SDP or ICE candidates.
-- Only the address reported by the echo service is shown. Local interface addresses, peer addresses, hostnames, NAT details, and candidate metadata are never shown.
+- Only the address reported by the echo service is shown in this panel. Local interface addresses, peer addresses, hostnames, NAT details, and candidate metadata are never shown here; the coarse family label in FR-9 is a separate being-row diagnostic and never appears in this panel.
 - A family that does not complete the check is shown as **not available**. When both families fail, the panel reports the failure visibly and offers a retry.
 - The result is session-only in memory. It MUST NOT be written to IndexedDB, localStorage, sessionStorage, logs, or any network payload other than the check requests themselves.
 - The check is optional. Its failure MUST NOT change mesh status, presence, rendezvous, verification, or media behaviour.

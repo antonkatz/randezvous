@@ -27,7 +27,13 @@ import { version } from '../../package.json';
 import { readBlobArrayBuffer } from './blob';
 import { Chime } from './chime';
 import { ConnectionBudget } from './connection-budget';
-import { MeshManager, resolveBootstrapUrl, type MeshStatus } from './mesh';
+import {
+  MeshManager,
+  resolveBootstrapUrl,
+  type MeshStatus,
+  type PeerRoute,
+  type SeedIdentityInfo,
+} from './mesh';
 import { NICKNAME_MAX_LENGTH, normalizeNickname } from './nickname';
 import { lookupPublicAddresses, type PublicAddresses } from './public-address';
 import {
@@ -203,6 +209,9 @@ export class RdzApp {
   private relayPruneAt = 0;
   private seedStats: SeedRelayStats | null = null;
   private seedStatsTicker = 0;
+  private seedBeingId: string | null = null;
+  private seedOrigin = '';
+  private readonly untrustableCleared = new Set<string>();
   private addressCheck: AddressCheck = { status: 'idle' };
   private addressCheckGeneration = 0;
   private modal: Modal = null;
@@ -363,12 +372,40 @@ export class RdzApp {
         if (!current()) return;
         this.recordRelay(id, expiresAt);
       },
+      onSeedIdentity: (info) => {
+        if (!current()) return;
+        this.handleSeedIdentity(info);
+      },
       onSeedStats: (stats) => {
         if (!current()) return;
         this.seedStats = stats;
         this.scheduleRender();
       },
+      onRoutes: () => {
+        if (current()) this.scheduleRender();
+      },
     });
+  }
+
+  private handleSeedIdentity(info: SeedIdentityInfo | null): void {
+    this.seedBeingId = info?.humanId ?? null;
+    this.seedOrigin = info?.origin ?? '';
+    if (!info) {
+      this.scheduleRender();
+      return;
+    }
+    const existing = this.beings.get(info.humanId);
+    this.beings.set(info.humanId, {
+      id: info.humanId,
+      publicKey: info.publicKey,
+      words: idToWords(info.humanId),
+      emoji: idToEmoji(info.humanId),
+      lastSeen: Math.max(existing?.lastSeen ?? 0, Date.now()),
+      verified: false,
+      ...(info.untrustable ? { untrustable: true } : {}),
+    });
+    if (info.untrustable) this.markUntrustable(info.humanId, info.publicKey);
+    this.scheduleRender();
   }
 
   private recordRelay(id: string, expiresAt: number): void {
@@ -599,7 +636,13 @@ export class RdzApp {
     const otherLocalMask = this.masks.some(
       (mask) => mask.id !== this.identity.id && mask.humanId === envelope.author,
     );
+    let untrustable = existing?.untrustable === true;
+    if (envelope.type === 'PING' && envelope.payload.kind === 'PING') {
+      untrustable = envelope.payload.untrustable === true;
+      if (!untrustable) this.untrustableCleared.delete(envelope.author);
+    }
     const verified =
+      !untrustable &&
       !otherLocalMask &&
       (envelope.author === this.identity.humanId ||
         Boolean(verification?.verifiedAt && verification.publicKey === envelope.publicKey));
@@ -610,10 +653,17 @@ export class RdzApp {
       emoji: idToEmoji(envelope.author),
       lastSeen: otherLocalMask ? 0 : Math.max(existing?.lastSeen ?? 0, envelope.createdAt),
       verified,
+      ...(untrustable ? { untrustable: true } : {}),
     };
     this.beings.set(envelope.author, next);
+    if (untrustable) this.markUntrustable(envelope.author, envelope.publicKey);
     if (this.beings.size > MAX_BEINGS) this.trimBeings();
-    return !existing || existing.verified !== next.verified || !isOnline(existing);
+    return (
+      !existing ||
+      existing.verified !== next.verified ||
+      Boolean(existing.untrustable) !== Boolean(next.untrustable) ||
+      !isOnline(existing)
+    );
   }
 
   private rememberSeen(id: string, expiresAt: number): void {
@@ -765,7 +815,30 @@ export class RdzApp {
     if (humanId === this.identity.humanId) return true;
     const record = this.verifications.get(humanId);
     const being = this.beings.get(humanId);
-    return Boolean(record?.verifiedAt && being?.publicKey === record.publicKey);
+    return Boolean(
+      !being?.untrustable && record?.verifiedAt && being?.publicKey === record.publicKey,
+    );
+  }
+
+  private markUntrustable(humanId: string, publicKey: string): void {
+    const being = this.beings.get(humanId);
+    if (being) {
+      being.untrustable = true;
+      being.verified = false;
+    }
+    if (!this.verifications.has(humanId) || this.untrustableCleared.has(humanId)) return;
+    this.untrustableCleared.add(humanId);
+    void (async () => {
+      try {
+        await setVerification(this.identity.id, humanId, publicKey, false);
+        this.verifications = await loadVerifications(this.identity.id);
+        this.refreshVerifiedFlags();
+        this.mesh?.refreshSignallingPolicy();
+        this.scheduleRender();
+      } catch {
+        this.untrustableCleared.delete(humanId);
+      }
+    })();
   }
 
   private nicknameFor(humanId: string): string | null {
@@ -1149,6 +1222,10 @@ export class RdzApp {
     if (action === 'verify-being') {
       const being = this.beings.get(id);
       if (!being) return;
+      if (being.untrustable) {
+        this.showToast('This peer is untrustable by design.');
+        return;
+      }
       await setVerification(this.identity.id, id, being.publicKey, true);
       this.verifications = await loadVerifications(this.identity.id);
       being.verified = true;
@@ -1504,8 +1581,9 @@ export class RdzApp {
     for (const being of this.beings.values()) {
       const record = this.verifications.get(being.id);
       being.verified =
-        being.id === this.identity.humanId ||
-        Boolean(record?.verifiedAt && record.publicKey === being.publicKey);
+        !being.untrustable &&
+        (being.id === this.identity.humanId ||
+          Boolean(record?.verifiedAt && record.publicKey === being.publicKey));
     }
     for (const mask of this.masks) {
       if (mask.humanId === this.identity.humanId) continue;
@@ -2301,20 +2379,42 @@ export class RdzApp {
     `;
   }
 
+  private renderBeingRoute(beingId: string, isSeed: boolean, isSelf: boolean): string {
+    if (isSelf) return '';
+    const route = this.mesh?.routeFor(isSeed ? 'seed' : beingId) ?? null;
+    if (!route) return '';
+    const label =
+      route.family === 'ipv4' ? 'v4' : route.family === 'ipv6' ? 'v6' : 'hidden';
+    const family =
+      route.family === 'ipv4'
+        ? 'IPv4'
+        : route.family === 'ipv6'
+          ? 'IPv6'
+          : route.hiddenByMdns
+            ? 'address family hidden by mDNS'
+            : 'address family unavailable';
+    const detail = `direct WebRTC path · ${family}`;
+    return ` · <span class="being-route" title="${escapeAttr(detail)}">${label}</span>`;
+  }
+
   private renderBeingRow(being: Being, channel: boolean, ids?: readonly string[]): string {
     const words = formatWords(ids ? uniqueWordDisplay(ids, being.id) : shortWords(being.words));
     const emoji = formatEmoji(ids ? uniqueEmojiDisplay(ids, being.id) : shortEmoji(being.emoji));
     const isSelf = being.id === this.identity.humanId;
     const online = isSelf || isOnline(being, this.now);
     const nickname = this.nicknameFor(being.id);
+    const isSeed = being.id === this.seedBeingId;
+    const untrustable = Boolean(being.untrustable);
+    const displayName =
+      isSeed && this.seedOrigin ? `seed: ${this.seedOrigin}` : nickname ?? words;
     return `
-      <div class="being-row ${being.verified ? 'is-verified' : ''} ${isSelf ? 'is-self' : ''}">
+      <div class="being-row ${being.verified ? 'is-verified' : ''} ${untrustable ? 'is-untrustable' : ''} ${isSelf ? 'is-self' : ''}">
         <button class="being-main" data-action="${isSelf ? 'identity' : 'open-being'}" data-id="${escapeAttr(being.id)}" type="button">
           <span class="being-emoji">${escapeHtml(emoji)}</span>
           <span class="being-copy">
-            <strong class="${nickname ? 'being-nickname' : ''}">${escapeHtml(nickname ?? words)}</strong>
-            ${nickname ? `<span class="being-words">${escapeHtml(words)}</span>` : ''}
-            <span>${isSelf ? 'me · active mask' : verifiedLabel(being.verified)}</span>
+            <strong class="${nickname ? 'being-nickname' : ''}">${escapeHtml(displayName)}</strong>
+            ${nickname || isSeed ? `<span class="being-words">${escapeHtml(words)}</span>` : ''}
+            <span>${isSelf ? 'me · active mask' : untrustable ? 'untrustable by design' : verifiedLabel(being.verified)}${this.renderBeingRoute(being.id, isSeed, isSelf)}</span>
           </span>
           <span class="presence ${online ? 'online' : ''}">${online ? 'here now' : 'away'}</span>
         </button>
@@ -2322,7 +2422,9 @@ export class RdzApp {
           channel
             ? isSelf
               ? '<span class="row-actions"><span class="mask-active">me</span></span>'
-              : `<span class="row-actions">
+              : untrustable
+                ? ''
+                : `<span class="row-actions">
                 ${
                   online && being.verified
                     ? `<button class="small ghost" data-action="send-photo" data-id="${escapeAttr(being.id)}" type="button">send photo</button>
@@ -2717,6 +2819,21 @@ export class RdzApp {
     if (this.modal.type === 'being') {
       const being = this.beings.get(this.modal.humanId);
       if (!being) return '';
+      if (being.untrustable) {
+        const isSeed = being.id === this.seedBeingId;
+        return this.modalShell(
+          isSeed && this.seedOrigin ? `seed: ${this.seedOrigin}` : 'Untrustable peer',
+          `
+            <div class="identity-words full">${escapeHtml(formatEmoji(being.emoji))}</div>
+            <div class="identity-words full mono">${escapeHtml(formatWords(being.words))}</div>
+            <p class="modal-copy">This peer declares itself untrustable by design. It can still be discovered and relay traffic, but it cannot be verified, pinned, nicknamed, or used for media.</p>
+            <p class="presence ${isOnline(being, this.now) ? 'online' : ''}">${isOnline(being, this.now) ? 'here now' : 'away'}</p>
+            <div class="modal-actions">
+              <button class="small ghost" data-action="close-modal" type="button">close</button>
+            </div>
+          `,
+        );
+      }
       const nickname = this.nicknameFor(being.id);
       return this.modalShell(
         being.verified ? '✓ Verified being' : 'Verify this being',

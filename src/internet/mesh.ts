@@ -11,12 +11,13 @@ import {
   verifyEnvelope,
 } from './crypto';
 import { envelopeTransportKey, meshHelloBody } from './mesh-control';
-import { isCanonicalId, randomTransferId } from './ids';
+import { beingIdFromPublicKey, isCanonicalId, randomTransferId } from './ids';
 import { MAX_PEER_ANNOUNCEMENTS, parsePeerAnnouncements } from './peer-announcements';
 import { parseSeedRelayStats, type SeedRelayStats } from './relay-stats';
 import {
   hasOnlyKeys,
   isMeshNonce,
+  isRawP256PublicKey,
   isRecord,
   MAX_MESSAGE_BYTES,
   parseCandidate,
@@ -34,6 +35,21 @@ import type {
 
 export type MeshStatus = 'connecting' | 'online' | 'offline';
 
+export interface SeedIdentityInfo {
+  humanId: BeingId;
+  publicKey: string;
+  origin: string;
+  untrustable: boolean;
+}
+
+export type PeerAddressFamily = 'ipv4' | 'ipv6';
+
+/** The selected WebRTC candidate pair, reduced to non-identifying metadata. */
+export interface PeerRoute {
+  family: PeerAddressFamily | null;
+  hiddenByMdns: boolean;
+}
+
 interface MeshOptions {
   budget: ConnectionBudget;
   bootstrapUrl: string;
@@ -46,6 +62,10 @@ interface MeshOptions {
   onTraffic: (report: TrafficReport) => void;
   onRelay?: (id: string, expiresAt: number) => void;
   onSeedStats?: (stats: SeedRelayStats | null) => void;
+  /** Called when a direct peer's selected address family changes. */
+  onRoutes?: () => void;
+  /** The connected seed's current ephemeral being identity, or null when it disconnects. */
+  onSeedIdentity?: (info: SeedIdentityInfo | null) => void;
   /** Raw seed event snapshot. The game validates the payload. */
   onSeedEvents?: (value: unknown) => void;
   /** The game page opts in; the base ignores opaque MMMM traffic entirely. */
@@ -100,11 +120,13 @@ export class MeshManager {
   private bootstrapCandidates: RTCIceCandidateInit[] = [];
   private bootstrapRemoteReady = false;
   private readonly peers = new Map<string, MeshPeer>();
+  private readonly routes = new Map<string, PeerRoute>();
   private readonly registry = new Map<BeingId, MeshPeerInfo>();
   private readonly cache = new Map<string, CachedEnvelope>();
   private readonly seen = new Map<string, number>();
   private readonly inFlight = new Set<string>();
   private readonly failedAt = new Map<BeingId, number>();
+  private seedHumanId: BeingId | null = null;
   private readonly outbox: Envelope[] = [];
   private readonly retryTimers = new Set<number>();
   private signalChain: Promise<void> = Promise.resolve();
@@ -113,7 +135,9 @@ export class MeshManager {
   private status: MeshStatus = 'offline';
   private stopped = false;
   private pruneTimer: number | null = null;
+  private routeTimer: number | null = null;
   private rotationTimer: number | null = null;
+  private routesRefreshing = false;
 
   constructor(
     private readonly identity: MaskRecord,
@@ -123,6 +147,7 @@ export class MeshManager {
   start(): void {
     this.stopped = false;
     this.pruneTimer = window.setInterval(() => this.prune(), 30_000);
+    this.routeTimer = window.setInterval(() => void this.refreshRoutes(), 5_000);
     this.scheduleRotation();
     if (!this.options.bootstrapUrl) {
       this.publishStatus();
@@ -139,6 +164,9 @@ export class MeshManager {
     this.retryTimers.clear();
     if (this.pruneTimer !== null) window.clearInterval(this.pruneTimer);
     this.pruneTimer = null;
+    if (this.routeTimer !== null) window.clearInterval(this.routeTimer);
+    this.routeTimer = null;
+    this.routes.clear();
     if (this.rotationTimer !== null) window.clearTimeout(this.rotationTimer);
     this.rotationTimer = null;
     this.socket?.close();
@@ -192,6 +220,11 @@ export class MeshManager {
 
   get seedConnected(): boolean {
     return this.peers.get('seed')?.state === 'open';
+  }
+
+  /** Selected address family for a direct peer, keyed by being ID or `seed`. */
+  routeFor(key: string): PeerRoute | null {
+    return this.routes.get(key) ?? null;
   }
 
   /** Publish a locally-created application envelope to the WebRTC mesh. */
@@ -571,6 +604,7 @@ export class MeshManager {
     this.setStatus('online');
     this.replayTo(peer);
     this.flushOutbox(peer);
+    void this.refreshRoutes();
   }
 
   private async handlePeerMessage(peer: MeshPeer, data: unknown): Promise<void> {
@@ -598,6 +632,37 @@ export class MeshManager {
       ) {
         peer.seedReady = true;
         this.openPeer(peer);
+      } else if (
+        parsed.type === 'mesh-seed' &&
+        peer.isSeed &&
+        hasOnlyKeys(parsed, ['type', 'humanId', 'publicKey', 'untrustable'])
+      ) {
+        const seed = parsed as {
+          humanId?: unknown;
+          publicKey?: unknown;
+          untrustable?: unknown;
+        };
+        if (
+          typeof seed.humanId === 'string' &&
+          isCanonicalId(seed.humanId) &&
+          typeof seed.publicKey === 'string' &&
+          isRawP256PublicKey(seed.publicKey) &&
+          seed.untrustable === true
+        ) {
+          try {
+            if ((await beingIdFromPublicKey(seed.publicKey)) === seed.humanId) {
+              this.seedHumanId = seed.humanId;
+              this.reportSeedIdentity({
+                humanId: seed.humanId,
+                publicKey: seed.publicKey,
+                origin: this.seedOrigin(),
+                untrustable: true,
+              });
+            }
+          } catch {
+            // Ignore a seed identity frame with an invalid key.
+          }
+        }
       } else if (
         parsed.type === 'mesh-peers' &&
         peer.isSeed &&
@@ -685,6 +750,15 @@ export class MeshManager {
     const prior = this.seen.get(id);
     if (prior && prior > Date.now()) return;
     this.rememberSeen(id, expiresAt);
+
+    if (envelope.type === 'PING' && envelope.author === this.seedHumanId) {
+      this.reportSeedIdentity({
+        humanId: envelope.author,
+        publicKey: envelope.publicKey,
+        origin: this.seedOrigin(),
+        untrustable: envelope.payload.kind === 'PING' && envelope.payload.untrustable === true,
+      });
+    }
 
     const peer = this.peerLabel(source);
     const bytes = envelopeBytes(envelope);
@@ -905,7 +979,11 @@ export class MeshManager {
 
   private closePeer(peer: MeshPeer, releaseBudget: boolean, markFailure = true): void {
     if (peer.state !== 'closed') peer.state = 'closed';
-    if (peer.isSeed) this.reportSeedStats(null);
+    if (peer.isSeed) {
+      this.seedHumanId = null;
+      this.reportSeedIdentity(null);
+      this.reportSeedStats(null);
+    }
     if (peer.connectTimer) window.clearTimeout(peer.connectTimer);
     peer.connectTimer = 0;
     try {
@@ -914,6 +992,7 @@ export class MeshManager {
       // Ignore.
     }
     if (this.peers.get(peer.key) === peer) this.peers.delete(peer.key);
+    const hadRoute = this.routes.delete(peer.key);
     if (releaseBudget) this.options.budget.release(`mesh:${peer.key}`);
     if (markFailure && !peer.isSeed && peer.humanId && peer.openedAt > 0) {
       this.failedAt.set(peer.humanId, Date.now());
@@ -924,6 +1003,7 @@ export class MeshManager {
     this.setStatus(
       this.openPeers().length ? 'online' : socketTrying ? 'connecting' : 'offline',
     );
+    if (hadRoute && !this.stopped) this.options.onRoutes?.();
   }
 
   private scheduleRotation(): void {
@@ -969,6 +1049,40 @@ export class MeshManager {
   private recentlyFailed(humanId: BeingId): boolean {
     const failed = this.failedAt.get(humanId);
     return Boolean(failed && Date.now() - failed < RETRY_AFTER_MS);
+  }
+
+  private async refreshRoutes(): Promise<void> {
+    if (this.stopped || this.routesRefreshing) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    this.routesRefreshing = true;
+    let changed = false;
+    try {
+      for (const peer of [...this.peers.values()]) {
+        if (peer.state !== 'open') continue;
+        const route = await selectedPeerRoute(peer.pc);
+        if (this.stopped || peer.state !== 'open' || this.peers.get(peer.key) !== peer) {
+          continue;
+        }
+        const previous = this.routes.get(peer.key);
+        if (route) {
+          this.routes.set(peer.key, route);
+          if (!sameRoute(previous, route)) changed = true;
+        } else if (previous) {
+          this.routes.delete(peer.key);
+          changed = true;
+        }
+      }
+      for (const key of [...this.routes.keys()]) {
+        const peer = this.peers.get(key);
+        if (!peer || peer.state !== 'open') {
+          this.routes.delete(key);
+          changed = true;
+        }
+      }
+    } finally {
+      this.routesRefreshing = false;
+    }
+    if (changed && !this.stopped) this.options.onRoutes?.();
   }
 
   private prune(): void {
@@ -1037,6 +1151,22 @@ export class MeshManager {
     }
   }
 
+  private reportSeedIdentity(info: SeedIdentityInfo | null): void {
+    try {
+      this.options.onSeedIdentity?.(info);
+    } catch {
+      // Observability never breaks transport.
+    }
+  }
+
+  private seedOrigin(): string {
+    try {
+      return new URL(this.options.bootstrapUrl).host;
+    } catch {
+      return '';
+    }
+  }
+
   private setStatus(status: MeshStatus): void {
     if (this.status === status) return;
     this.status = status;
@@ -1080,6 +1210,93 @@ export function resolveBootstrapUrl(): string {
     window.location.host,
     window.location.search,
     import.meta.env.VITE_SEED_URL as string | undefined,
+  );
+}
+
+export function addressFamily(address: unknown): PeerAddressFamily | null {
+  if (typeof address !== 'string') return null;
+  const value = address.trim().toLowerCase();
+  if (!value) return null;
+  if (value.startsWith('::ffff:')) {
+    return isIpv4(value.slice(7)) ? 'ipv4' : null;
+  }
+  if (isIpv4(value)) return value === '0.0.0.0' ? null : 'ipv4';
+  if (!value.includes(':')) return null;
+  if (value === '::' || value === '0:0:0:0:0:0:0:0') return null;
+  return 'ipv6';
+}
+
+/**
+ * Reduce `RTCPeerConnection.getStats()` rows to the selected path's address
+ * family and non-identifying metadata. Addresses, ports, and hostnames never
+ * leave this function.
+ */
+export function peerRouteFromStats(
+  rows: Iterable<Record<string, unknown>>,
+): PeerRoute | null {
+  const reports = new Map<string, Record<string, unknown>>();
+  let transportPairId = '';
+  for (const row of rows) {
+    const id = typeof row.id === 'string' ? row.id : '';
+    if (id) reports.set(id, row);
+    if (row.type === 'transport' && typeof row.selectedCandidatePairId === 'string') {
+      transportPairId = row.selectedCandidatePairId;
+    }
+  }
+  const pairs = [...reports.values()].filter((row) => row.type === 'candidate-pair');
+  const pair =
+    (transportPairId ? reports.get(transportPairId) : undefined) ??
+    pairs.find((row) => row.selected === true) ??
+    pairs.find((row) => row.state === 'succeeded');
+  if (!pair) return null;
+  const local =
+    typeof pair.localCandidateId === 'string'
+      ? reports.get(pair.localCandidateId)
+      : undefined;
+  const remote =
+    typeof pair.remoteCandidateId === 'string'
+      ? reports.get(pair.remoteCandidateId)
+      : undefined;
+  const localFamily = addressFamily(local?.address);
+  const remoteFamily = addressFamily(remote?.address);
+  const family = remoteFamily ?? localFamily;
+  const localAddress = typeof local?.address === 'string' ? local.address : '';
+  const remoteAddress = typeof remote?.address === 'string' ? remote.address : '';
+  return {
+    family,
+    hiddenByMdns:
+      family === null &&
+      [localAddress, remoteAddress].some((address) => address.toLowerCase().endsWith('.local')),
+  };
+}
+
+async function selectedPeerRoute(pc: RTCPeerConnection): Promise<PeerRoute | null> {
+  if (typeof pc.getStats !== 'function') return null;
+  try {
+    const stats = await pc.getStats();
+    const rows: Record<string, unknown>[] = [];
+    stats.forEach((row) => rows.push(row as Record<string, unknown>));
+    return peerRouteFromStats(rows);
+  } catch {
+    return null;
+  }
+}
+
+function sameRoute(left: PeerRoute | undefined, right: PeerRoute): boolean {
+  return Boolean(
+    left && left.family === right.family && left.hiddenByMdns === right.hiddenByMdns,
+  );
+}
+
+function isIpv4(value: string): boolean {
+  const parts = value.split('.');
+  return (
+    parts.length === 4 &&
+    parts.every((part) => {
+      if (!/^\d{1,3}$/.test(part)) return false;
+      const number = Number(part);
+      return number >= 0 && number <= 255;
+    })
   );
 }
 

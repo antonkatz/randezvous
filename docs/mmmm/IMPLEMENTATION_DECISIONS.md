@@ -186,3 +186,26 @@ not rewrite history without a reason.
     base confirmation. The banned-beings list and unban action live in the base's local
     safety surface, not in a room. A ban made in a room and a ban made from the base share
     one list and take effect immediately in both products.
+
+## 2026-12-03 — Direct path family
+
+40. **Room peers and the seed show the selected path family.** A direct room peer's player
+    row and the seed note may show `v4`, `v6`, or `hidden`, using the base's selected-pair
+    diagnostic. `hidden` is expected for mDNS and peer-reflexive candidates. The game never
+    shows addresses, ports, hostnames, SDP, or candidate bodies. The label is session-only,
+    best effort, and does not affect scoring, records, audio, trust, or relay behaviour.
+
+## 2026-12-03 — Relay-connected room presence
+
+41. **A fresh roster claim proves room presence.** FR-4's "connected to the room" includes
+    beings reached through the seed relay, not only an open direct data channel. Roster
+    claims travel flood-once through the mesh and are refreshed every two seconds; a claim
+    received within `ROSTER_LIVE_MS` (eight seconds, four missed heartbeats) keeps its author
+    in the local live set. Local receipt time is used so ordinary clock skew cannot make a
+    live peer look stale. A being must also have been heard for at least one roster interval
+    without a gap and after this client joined the room, so a seed cache replay of a departed
+    peer's old claims cannot look live. Direct links are still attempted and preferred for
+    latency and audio, but a NAT-blocked pair that can both reach the seed can confirm,
+    start, and play a game through relayed `MMMM` envelopes. Mutually fresh claims still
+    prove that traffic reached each peer in both directions. A peer that leaves stops
+    refreshing and drops out of the live set after the window.

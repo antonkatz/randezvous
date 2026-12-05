@@ -81,7 +81,8 @@ The base is a permissionless, peer-to-peer rendezvous board.
 
 - No accounts.
 - No stored media.
-- Presence is announced with signed `PING` messages.
+- Presence is announced with signed `PING` messages. A peer may declare itself
+  `untrustable`; it remains visible and relayable but is never verified or pinned.
 - A rendezvous is just beings announcing `GOING` to a channel at a time.
 - Images and live voice travel directly between browsers over WebRTC.
 - Local audio cues distinguish incoming media requests, voice start, and voice end.

@@ -33,6 +33,8 @@ export const RESULT_PAUSE_MS = 5_000;
 export const FINAL_PAUSE_MS = 10_000;
 export const ROSTER_SETTLE_MS = 2_000;
 export const ROSTER_INTERVAL_MS = 2_000;
+/** A received roster claim keeps its author in the room for this long. */
+export const ROSTER_LIVE_MS = 8_000;
 export const ROOM_ANNOUNCEMENT_TTL_MS = 15 * 60_000;
 export const ROOM_REFRESH_MS = 3 * 60_000;
 

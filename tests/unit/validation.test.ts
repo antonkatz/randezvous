@@ -37,6 +37,29 @@ describe('strict envelope validation', () => {
     expect(await verifyEnvelope(payloadExtra)).toBeNull();
   });
 
+  it('accepts untrustable PING only as literal true', async () => {
+    const identity = await createIdentity();
+    const untrustable = await createEnvelope(identity, {
+      kind: 'PING',
+      untrustable: true,
+    });
+    expect(await verifyEnvelope(untrustable)).toMatchObject({
+      payload: { kind: 'PING', untrustable: true },
+    });
+
+    const falseValue = await createEnvelope(identity, {
+      kind: 'PING',
+      untrustable: false,
+    } as never);
+    expect(await verifyEnvelope(falseValue)).toBeNull();
+
+    const extraValue = await createEnvelope(identity, {
+      kind: 'PING',
+      untrustable: 'yes',
+    } as never);
+    expect(await verifyEnvelope(extraValue)).toBeNull();
+  });
+
   it('rejects unknown signals and unexpected signal data', async () => {
     const identity = await createIdentity();
     const base = {

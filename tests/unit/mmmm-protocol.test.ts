@@ -12,7 +12,12 @@ import {
   THINK_BASE_MS,
   type RosterClaim,
 } from '../../src/mmmm/protocol';
-import { confirmedRoster, mutualRoster, rosterKey } from '../../src/mmmm/roster';
+import {
+  confirmedRoster,
+  mutualRoster,
+  relayLivePeers,
+  rosterKey,
+} from '../../src/mmmm/roster';
 import { parseEventSnapshot } from '../../src/mmmm/events';
 
 describe('MMMM word normalization', () => {
@@ -271,6 +276,26 @@ describe('MMMM roster convergence', () => {
       ['c', claim(['c'])],
     ]);
     expect(mutualRoster(claims)).toEqual(['a', 'b']);
+  });
+
+  it('treats fresh relayed claims as live after one heartbeat', () => {
+    const now = 100_000;
+    const claims = new Map([
+      ['a', { receivedAt: now, firstReceivedAt: now - 2_000 }],
+      ['b', { receivedAt: now, firstReceivedAt: now }],
+      ['c', { receivedAt: now - 9_000, firstReceivedAt: now - 20_000 }],
+      ['d', { receivedAt: now - 5_000, firstReceivedAt: now - 7_000 }],
+    ]);
+    expect(relayLivePeers(claims, now, now - 1_000, 8_000, 2_000)).toEqual(['a']);
+    expect(relayLivePeers(claims, now, 0, 8_000, 2_000)).toEqual(['a', 'd']);
+  });
+
+  it('rejects a replay burst from a departed peer', () => {
+    const now = 100_000;
+    const replay = new Map([
+      ['gone', { receivedAt: now, firstReceivedAt: now }],
+    ]);
+    expect(relayLivePeers(replay, now, now - 1_000, 8_000, 2_000)).toEqual([]);
   });
 });
 

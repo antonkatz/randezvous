@@ -1,6 +1,13 @@
 import { version } from '../../package.json';
 import { canonicalJson } from '../internet/bytes';
-import { isNotFromFuture, verifyEnvelope, verifyText } from '../internet/crypto';
+import {
+  createEnvelope,
+  isNotFromFuture,
+  PING_INTERVAL_MS,
+  PRESENCE_MS,
+  verifyEnvelope,
+  verifyText,
+} from '../internet/crypto';
 import { ConnectionBudget } from '../internet/connection-budget';
 import {
   formatEmoji,
@@ -10,7 +17,12 @@ import {
   shortEmoji,
   shortWords,
 } from '../internet/ids';
-import { MeshManager, resolveBootstrapUrl, type MeshStatus } from '../internet/mesh';
+import {
+  MeshManager,
+  resolveBootstrapUrl,
+  type MeshStatus,
+  type PeerRoute,
+} from '../internet/mesh';
 import { loadMaskState, loadVerifications } from '../internet/store';
 import type { Envelope, MaskRecord, VerificationRecord } from '../internet/types';
 import { AudioChannel, type AudioChannelState } from './audio';
@@ -40,6 +52,7 @@ import {
   ROOM_ANNOUNCEMENT_TTL_MS,
   ROOM_REFRESH_MS,
   ROSTER_INTERVAL_MS,
+  ROSTER_LIVE_MS,
   ROSTER_SETTLE_MS,
   scoreReveals,
   sortedRoster,
@@ -65,7 +78,7 @@ import {
   type RecordBody,
   type RoundRecord,
 } from './record';
-import { confirmedRoster, mutualRoster, rosterKey } from './roster';
+import { confirmedRoster, mutualRoster, relayLivePeers, rosterKey } from './roster';
 import {
   addRecordWitness,
   loadDeadRooms,
@@ -84,12 +97,17 @@ const MAX_PENDING = 64;
 const MAX_NOTICES = 3;
 const MAX_ROOM_CLAIMS = 512;
 const MAX_ROOMS = 512;
+const MAX_ONLINE_BEINGS = 2048;
 const RECORD_CHUNK_BYTES = 32 * 1024;
 
 interface ClaimState {
   claim: RosterClaim;
   publicKey: string;
   createdAt: number;
+  /** Local receipt time, so clock skew cannot make a live peer look stale. */
+  receivedAt: number;
+  /** Start of this uninterrupted receipt streak, used to reject cache replays. */
+  firstReceivedAt: number;
 }
 
 interface SealState {
@@ -185,6 +203,7 @@ export class MmmmApp {
   private records: GameRecord[] = [];
   private deadRooms = new Map<string, DeadRoomRecord>();
   private registrations = new Set<string>();
+  private presence = new Map<string, number>();
   private events: EventSnapshot | null = null;
   private active: ActiveRoomState | null = null;
   private selectedRoomId: string | null = null;
@@ -213,6 +232,7 @@ export class MmmmApp {
   private dialogKey = '';
   private tickTimer = 0;
   private noticeTimer = 0;
+  private pingTimer = 0;
   private offeredRecords = new Set<string>();
 
   constructor(root: HTMLElement) {
@@ -250,12 +270,14 @@ export class MmmmApp {
     this.renderShell();
     this.startMesh();
     this.startTimers();
+    this.sendPing();
     this.render();
   }
 
   stop(): void {
     window.clearInterval(this.tickTimer);
     window.clearInterval(this.noticeTimer);
+    window.clearInterval(this.pingTimer);
     this.audio?.disable(false);
     this.graph?.destroy();
     this.mesh?.stop();
@@ -332,6 +354,10 @@ export class MmmmApp {
       onPeers: (peers) => this.handlePeers(peers),
       onTraffic: () => undefined,
       onSeedEvents: (value) => this.handleSeedEvents(value),
+      onRoutes: () => {
+        this.dirty = true;
+        this.render();
+      },
       acceptGameTraffic: true,
     });
     this.mesh.start();
@@ -339,6 +365,7 @@ export class MmmmApp {
 
   private startTimers(): void {
     this.tickTimer = window.setInterval(() => this.tick(), TICK_MS);
+    this.pingTimer = window.setInterval(() => this.sendPing(), PING_INTERVAL_MS);
     this.noticeTimer = window.setInterval(() => {
       const cutoff = Date.now() - 5_000;
       if (this.notices.some((notice) => notice.at < cutoff)) {
@@ -352,6 +379,7 @@ export class MmmmApp {
   private tick(): void {
     this.now = Date.now();
     this.pruneRooms();
+    this.prunePresence();
     if (this.now - this.lastClaimPrune >= 30_000) {
       this.lastClaimPrune = this.now;
       this.pruneClaims();
@@ -429,6 +457,53 @@ export class MmmmApp {
     if (changed) this.graphDirty = true;
   }
 
+  private prunePresence(): void {
+    let changed = false;
+    for (const [beingId, lastSeen] of this.presence) {
+      if (lastSeen + PRESENCE_MS <= this.now) {
+        this.presence.delete(beingId);
+        changed = true;
+      }
+    }
+    if (changed) this.dirty = true;
+  }
+
+  private recordPresence(beingId: string, seenAt: number): void {
+    if (!this.mask || beingId === this.mask.humanId) return;
+    const previous = this.presence.get(beingId) ?? 0;
+    if (seenAt <= previous) return;
+    this.presence.set(beingId, seenAt);
+    if (this.presence.size > MAX_ONLINE_BEINGS) {
+      let oldestId: string | null = null;
+      let oldestSeen = Number.POSITIVE_INFINITY;
+      for (const [id, lastSeen] of this.presence) {
+        if (lastSeen < oldestSeen) {
+          oldestSeen = lastSeen;
+          oldestId = id;
+        }
+      }
+      if (oldestId) this.presence.delete(oldestId);
+    }
+    this.dirty = true;
+  }
+
+  private onlineBeingCount(): number {
+    if (!this.mask) return 0;
+    let count = 1;
+    for (const [beingId, lastSeen] of this.presence) {
+      if (beingId === this.mask.humanId) continue;
+      if (lastSeen + PRESENCE_MS > this.now) count += 1;
+    }
+    return count;
+  }
+
+  private sendPing(): void {
+    if (!this.mask) return;
+    void createEnvelope(this.mask, { kind: 'PING' })
+      .then((envelope) => this.mesh?.publish(envelope))
+      .catch(() => undefined);
+  }
+
   private pruneClaims(): void {
     let changed = false;
     for (const [roomId, byRoom] of this.claims) {
@@ -445,7 +520,12 @@ export class MmmmApp {
 
   private async handleMeshEnvelope(value: unknown): Promise<void> {
     const envelope = await verifyEnvelope(value);
-    if (!envelope || envelope.type !== 'MMMM' || !isNotFromFuture(envelope)) return;
+    if (!envelope || !isNotFromFuture(envelope)) return;
+    if (envelope.type === 'PING') {
+      this.recordPresence(envelope.author, envelope.createdAt);
+      return;
+    }
+    if (envelope.type !== 'MMMM') return;
     await this.handleGameEnvelope(envelope, false);
   }
 
@@ -558,10 +638,16 @@ export class MmmmApp {
     }
     const existing = byRoom.get(envelope.author);
     if (existing && existing.claim.observedAt >= payload.observedAt) return;
+    const receivedAt = Date.now();
+    const continuing = Boolean(
+      existing && receivedAt - existing.receivedAt <= ROSTER_LIVE_MS,
+    );
     byRoom.set(envelope.author, {
       claim: payload,
       publicKey: envelope.publicKey,
       createdAt: envelope.createdAt,
+      receivedAt,
+      firstReceivedAt: continuing ? existing!.firstReceivedAt : receivedAt,
     });
     if (byRoom.size > MAX_ROOM_CLAIMS) {
       const oldest = [...byRoom.entries()].sort(
@@ -1351,11 +1437,35 @@ export class MmmmApp {
     if (game.envelopes.length > 400) game.envelopes.shift();
   }
 
+  /**
+   * A being is present when it has a direct data channel or has sent fresh
+   * signed roster claims through the mesh after this client joined the room.
+   * The seed relays game traffic, so a mutually claimed but NAT-blocked pair
+   * can still confirm and play; claims refresh every two seconds and drop out
+   * after ROSTER_LIVE_MS.
+   */
+  private connectedRoomPeers(roomId: string): Set<string> {
+    const live = new Set(this.mesh?.livePeerIds() ?? []);
+    const claimMap = this.claims.get(roomId);
+    if (!claimMap) return live;
+    const joinedAt = this.active?.config.roomId === roomId ? this.active.joinedAt : 0;
+    for (const id of relayLivePeers(
+      claimMap,
+      this.now,
+      joinedAt,
+      ROSTER_LIVE_MS,
+      ROSTER_INTERVAL_MS,
+    )) {
+      live.add(id);
+    }
+    return live;
+  }
+
   private updateRoster(): void {
     const room = this.active;
     if (!room || room.dead) return;
     const claimMap = this.claims.get(room.config.roomId) ?? new Map();
-    const live = new Set(this.mesh?.livePeerIds() ?? []);
+    const live = this.connectedRoomPeers(room.config.roomId);
     const selfPlayers = sortedRoster([
       this.mask!.humanId,
       ...[...claimMap.keys()].filter((id) => live.has(id)),
@@ -1387,7 +1497,7 @@ export class MmmmApp {
     const room = this.active;
     if (!room || room.dead || !room.config) return;
     const claimMap = this.claims.get(room.config.roomId) ?? new Map();
-    const live = new Set(this.mesh?.livePeerIds() ?? []);
+    const live = this.connectedRoomPeers(room.config.roomId);
     const players = sortedRoster([
       this.mask!.humanId,
       ...[...claimMap.keys()].filter((id) => live.has(id)),
@@ -1457,6 +1567,7 @@ export class MmmmApp {
         void this.publishRoster();
         this.maybeRefreshRoom();
       }
+      this.sendPing();
       this.mesh?.requestSeedEvents();
     }
     this.dirty = true;
@@ -1879,14 +1990,25 @@ export class MmmmApp {
       )
       .sort((left, right) => right.createdAt - left.createdAt);
     const dead = this.knownDeadRooms().sort((left, right) => right.deadAt - left.deadAt);
+    const online = this.onlineBeingCount();
+    const seedRoute = this.mesh?.routeFor('seed') ?? null;
     return `
+      <p class="mmmm-online" role="status" aria-live="polite"><strong>${online}</strong> ${online === 1 ? 'being' : 'beings'} online</p>
       <section class="mmmm-side-section" aria-labelledby="mmmm-events-title">
         <div class="mmmm-side-head">
           <div>
             <p class="mmmm-eyebrow">seed events</p>
             <h2 id="mmmm-events-title">flash mobs</h2>
           </div>
-          <span class="mmmm-side-note">${this.mesh?.seedConnected ? 'seed connected' : 'seed unavailable'}</span>
+          <span class="mmmm-side-note">${
+            this.mesh?.seedConnected
+              ? `seed connected${
+                  seedRoute
+                    ? ` · <span class="mmmm-route" title="${escapeAttr(this.routeTitle(seedRoute))}">${this.routeLabel(seedRoute)}</span>`
+                    : ''
+                }`
+              : 'seed unavailable'
+          }</span>
         </div>
         ${this.renderEvents()}
       </section>
@@ -2157,15 +2279,37 @@ export class MmmmApp {
       <section class="mmmm-players" aria-labelledby="mmmm-players-title">
         <div class="mmmm-side-head"><h2 id="mmmm-players-title">minds</h2><span class="mmmm-side-note">${players.length}</span></div>
         <div class="mmmm-player-list">
-          ${sorted.map((player) => `
+          ${sorted.map((player) => {
+            const route = player === this.mask!.humanId ? null : this.mesh?.routeFor(player) ?? null;
+            return `
             <div class="mmmm-player">
               <span class="mmmm-player-id">${escapeHtml(this.beingLabel(player))}${player === this.mask!.humanId ? ' · me' : ''}</span>
+              ${route ? `<span class="mmmm-route" title="${escapeAttr(this.routeTitle(route))}">${this.routeLabel(route)}</span>` : ''}
               <strong>${totals.get(player) ?? 0}</strong>
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       </section>
     `;
+  }
+
+  private routeLabel(route: PeerRoute): string {
+    if (route.family === 'ipv4') return 'v4';
+    if (route.family === 'ipv6') return 'v6';
+    return 'hidden';
+  }
+
+  private routeTitle(route: PeerRoute): string {
+    const family =
+      route.family === 'ipv4'
+        ? 'IPv4'
+        : route.family === 'ipv6'
+          ? 'IPv6'
+          : route.hiddenByMdns
+            ? 'address family hidden by mDNS'
+            : 'address family unavailable';
+    return `direct WebRTC path · ${family}`;
   }
 
   private renderDeadRoom(room: ActiveRoomState): string {

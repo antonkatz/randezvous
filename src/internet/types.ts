@@ -8,10 +8,14 @@ export interface Being {
   emoji: string[];
   lastSeen: number;
   verified: boolean;
+  /** The peer declared itself untrustable in a signed PING. */
+  untrustable?: boolean;
 }
 
 export interface PingPayload {
   kind: 'PING';
+  /** Self-declaration that this peer is not a social being. */
+  untrustable?: true;
 }
 
 export interface GoingPayload {
