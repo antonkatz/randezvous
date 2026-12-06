@@ -13,13 +13,13 @@ export interface Being {
 }
 
 export interface PingPayload {
-  kind: 'PING';
+  type: 'PING';
   /** Self-declaration that this peer is not a social being. */
   untrustable?: true;
 }
 
 export interface GoingPayload {
-  kind: 'GOING';
+  type: 'GOING';
   rendezvousId: RendezvousId;
   scheduledAt: number;
 }
@@ -42,7 +42,7 @@ export type SignalKind =
   | 'audio-mute';
 
 export interface SignalPayload {
-  kind: 'SIGNAL';
+  type: 'SIGNAL';
   target: BeingId;
   channelId: RendezvousId;
   signal: SignalKind;
@@ -55,16 +55,16 @@ export interface SignalPayload {
  * relays the signed body, but the game owns the strict shape of `game`.
  */
 export interface MmmmPayload {
-  kind: 'MMMM';
+  type: 'MMMM';
   game: Record<string, unknown>;
 }
 
 export type EnvelopePayload = PingPayload | GoingPayload | SignalPayload | MmmmPayload;
-export type EnvelopeType = EnvelopePayload['kind'];
+export type EnvelopeType = EnvelopePayload['type'];
 
 export interface Envelope<T extends EnvelopePayload = EnvelopePayload> {
   v: 1;
-  type: T['kind'];
+  type: T['type'];
   author: BeingId;
   publicKey: string;
   createdAt: number;

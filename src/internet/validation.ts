@@ -259,7 +259,7 @@ function parseSignalData(
 
 function parseSignalPayload(value: JsonRecord): SignalPayload | null {
   if (
-    !hasOnlyKeys(value, ['kind', 'target', 'channelId', 'signal', 'transferId', 'data'])
+    !hasOnlyKeys(value, ['type', 'target', 'channelId', 'signal', 'transferId', 'data'])
   ) {
     return null;
   }
@@ -273,7 +273,7 @@ function parseSignalPayload(value: JsonRecord): SignalPayload | null {
   const data = parseSignalData(value.signal, value.data, value.channelId);
   if (!data.ok) return null;
   return {
-    kind: 'SIGNAL',
+    type: 'SIGNAL',
     target: value.target,
     channelId: value.channelId,
     signal: value.signal,
@@ -285,15 +285,15 @@ function parseSignalPayload(value: JsonRecord): SignalPayload | null {
 /** Parse a signed envelope payload, rejecting unknown fields and invalid shapes. */
 export function parseEnvelopePayload(value: unknown): EnvelopePayload | null {
   if (!isRecord(value)) return null;
-  if (value.kind === 'PING') {
-    if (!hasOnlyKeys(value, ['kind', 'untrustable'])) return null;
+  if (value.type === 'PING') {
+    if (!hasOnlyKeys(value, ['type', 'untrustable'])) return null;
     if (value.untrustable !== undefined && value.untrustable !== true) return null;
     return value.untrustable === true
-      ? { kind: 'PING', untrustable: true }
-      : { kind: 'PING' };
+      ? { type: 'PING', untrustable: true }
+      : { type: 'PING' };
   }
-  if (value.kind === 'GOING') {
-    if (!hasOnlyKeys(value, ['kind', 'rendezvousId', 'scheduledAt'])) return null;
+  if (value.type === 'GOING') {
+    if (!hasOnlyKeys(value, ['type', 'rendezvousId', 'scheduledAt'])) return null;
     if (typeof value.rendezvousId !== 'string' || !isCanonicalId(value.rendezvousId)) {
       return null;
     }
@@ -301,11 +301,11 @@ export function parseEnvelopePayload(value: unknown): EnvelopePayload | null {
       return null;
     }
     if (value.scheduledAt <= 0) return null;
-    return { kind: 'GOING', rendezvousId: value.rendezvousId, scheduledAt: value.scheduledAt };
+    return { type: 'GOING', rendezvousId: value.rendezvousId, scheduledAt: value.scheduledAt };
   }
-  if (value.kind === 'SIGNAL') return parseSignalPayload(value);
-  if (value.kind === 'MMMM') {
-    if (!hasOnlyKeys(value, ['kind', 'game'])) return null;
+  if (value.type === 'SIGNAL') return parseSignalPayload(value);
+  if (value.type === 'MMMM') {
+    if (!hasOnlyKeys(value, ['type', 'game'])) return null;
     if (!isRecord(value.game)) return null;
     if (
       typeof value.game.kind !== 'string' ||
@@ -314,7 +314,7 @@ export function parseEnvelopePayload(value: unknown): EnvelopePayload | null {
     ) {
       return null;
     }
-    return { kind: 'MMMM', game: value.game };
+    return { type: 'MMMM', game: value.game };
   }
   return null;
 }

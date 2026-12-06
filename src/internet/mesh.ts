@@ -68,7 +68,10 @@ interface MeshOptions {
   onSeedIdentity?: (info: SeedIdentityInfo | null) => void;
   /** Raw seed event snapshot. The game validates the payload. */
   onSeedEvents?: (value: unknown) => void;
-  /** The game page opts in; the base ignores opaque MMMM traffic entirely. */
+  /**
+   * The game page opts in to MMMM app callbacks and traffic events. Every peer
+   * still validates, caches, and relays opaque MMMM traffic.
+   */
   acceptGameTraffic?: boolean;
 }
 
@@ -264,6 +267,11 @@ export class MeshManager {
       .map((peer) => peer.humanId as BeingId);
   }
 
+  /** Whether a being, or `seed`, has a currently open direct WebRTC link. */
+  isDirectPeer(key: string): boolean {
+    return this.peers.get(key)?.state === 'open';
+  }
+
   /**
    * Ask the mesh to open a direct WebRTC link to a known being. A new peer
    * uses an existing peer as introducer; if no link exists the offer waits in
@@ -337,7 +345,7 @@ export class MeshManager {
   }
 
   private async rememberAndPublish(envelope: Envelope): Promise<void> {
-    if (envelope.payload.kind === 'SIGNAL' && !this.canSignalTo(envelope.payload.target)) return;
+    if (envelope.payload.type === 'SIGNAL' && !this.canSignalTo(envelope.payload.target)) return;
     await this.rememberAsync(envelope);
     let destinations = 0;
     if (this.openPeers().length === 0) {
@@ -732,13 +740,12 @@ export class MeshManager {
     const envelope = await verifyEnvelope(value);
     if (!envelope) return;
     if (!isNotFromFuture(envelope)) return;
-    if (envelope.type === 'MMMM' && !this.options.acceptGameTraffic) return;
     if (envelope.type === 'PING' && !isValidPing(envelope)) return;
     if (envelope.type === 'GOING' && !isValidGoing(envelope)) return;
     if (envelope.type === 'SIGNAL' && Date.now() - envelope.createdAt > SIGNAL_TTL_MS) return;
     if (envelope.type === 'MMMM' && Date.now() - envelope.createdAt > MMMM_TTL_MS) return;
     if (
-      envelope.payload.kind === 'SIGNAL' &&
+      envelope.payload.type === 'SIGNAL' &&
       (!this.canSignalTo(envelope.author) || !this.canSignalTo(envelope.payload.target))
     ) {
       return;
@@ -756,29 +763,34 @@ export class MeshManager {
         humanId: envelope.author,
         publicKey: envelope.publicKey,
         origin: this.seedOrigin(),
-        untrustable: envelope.payload.kind === 'PING' && envelope.payload.untrustable === true,
+        untrustable: envelope.payload.type === 'PING' && envelope.payload.untrustable === true,
       });
     }
 
     const peer = this.peerLabel(source);
     const bytes = envelopeBytes(envelope);
-    this.reportTraffic({
-      direction: 'coming',
-      envelope,
-      peer,
-      peerRole: peer ? 'from' : null,
-      bytes,
-    });
+    const gameTraffic = envelope.type === 'MMMM';
+    if (!gameTraffic || this.options.acceptGameTraffic) {
+      this.reportTraffic({
+        direction: 'coming',
+        envelope,
+        peer,
+        peerRole: peer ? 'from' : null,
+        bytes,
+      });
+    }
 
     if (envelope.type === 'PING' || envelope.type === 'GOING' || envelope.type === 'MMMM') {
       this.rememberCached(id, envelope, expiresAt);
-      this.options.onEnvelope(envelope);
+      if (!gameTraffic || this.options.acceptGameTraffic) {
+        this.options.onEnvelope(envelope);
+      }
       this.reportRelay(envelope, id, expiresAt, peer, this.broadcast(envelope, source), bytes);
       return;
     }
 
     const payload = envelope.payload;
-    if (payload.kind !== 'SIGNAL') return;
+    if (payload.type !== 'SIGNAL') return;
     if (isMeshSignal(payload.signal)) {
       if (payload.target !== this.identity.humanId) {
         this.reportRelay(envelope, id, expiresAt, peer, this.broadcast(envelope, source), bytes);
@@ -892,7 +904,7 @@ export class MeshManager {
       .then(async () => {
         if (!this.canSignalTo(target)) return;
         const envelope = await createEnvelope(this.identity, {
-          kind: 'SIGNAL',
+          type: 'SIGNAL',
           target,
           channelId: '',
           signal,
@@ -918,15 +930,17 @@ export class MeshManager {
       if (expiresAt <= now) continue;
       if (!this.sendTo(peer, envelope)) continue;
       if (peer.humanId !== envelope.author) this.reportRelayCount(id, envelope, expiresAt);
-      this.reportTraffic({
-        direction: 'relaying',
-        envelope,
-        peer: this.peerLabel(peer),
-        peerRole: 'to',
-        destinations: 1,
-        replayed: true,
-        bytes: envelopeBytes(envelope),
-      });
+      if (envelope.type !== 'MMMM' || this.options.acceptGameTraffic) {
+        this.reportTraffic({
+          direction: 'relaying',
+          envelope,
+          peer: this.peerLabel(peer),
+          peerRole: 'to',
+          destinations: 1,
+          replayed: true,
+          bytes: envelopeBytes(envelope),
+        });
+      }
     }
   }
 
@@ -934,7 +948,7 @@ export class MeshManager {
     const now = Date.now();
     for (const envelope of this.outbox) {
       if (expiryFor(envelope) <= now) continue;
-      if (envelope.payload.kind !== 'SIGNAL') continue;
+      if (envelope.payload.type !== 'SIGNAL') continue;
       if (!this.canSignalTo(envelope.payload.target)) continue;
       this.sendTo(peer, envelope);
     }
@@ -1124,14 +1138,16 @@ export class MeshManager {
   ): void {
     if (destinations <= 0 || envelope.author === this.identity.humanId) return;
     this.reportRelayCount(id, envelope, expiresAt);
-    this.reportTraffic({
-      direction: 'relaying',
-      envelope,
-      peer,
-      peerRole: peer ? 'from' : null,
-      destinations,
-      bytes,
-    });
+    if (envelope.type !== 'MMMM' || this.options.acceptGameTraffic) {
+      this.reportTraffic({
+        direction: 'relaying',
+        envelope,
+        peer,
+        peerRole: peer ? 'from' : null,
+        destinations,
+        bytes,
+      });
+    }
   }
 
   private reportRelayCount(id: string, envelope: Envelope, expiresAt: number): void {
@@ -1303,7 +1319,7 @@ function isIpv4(value: string): boolean {
 function expiryFor(envelope: Envelope): number {
   if (envelope.type === 'PING') return envelope.createdAt + 5 * 60_000;
   if (envelope.type === 'MMMM') return envelope.createdAt + MMMM_TTL_MS;
-  if (envelope.type === 'GOING' && envelope.payload.kind === 'GOING') {
+  if (envelope.type === 'GOING' && envelope.payload.type === 'GOING') {
     return envelope.payload.scheduledAt + 3 * 60_000;
   }
   return envelope.createdAt + SIGNAL_TTL_MS;

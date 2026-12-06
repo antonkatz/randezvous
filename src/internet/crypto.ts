@@ -74,7 +74,7 @@ export async function createEnvelope<T extends EnvelopePayload>(
 ): Promise<Envelope<T>> {
   const body: EnvelopeBody<T> = {
     v: 1,
-    type: payload.kind,
+    type: payload.type,
     author: identity.humanId,
     publicKey: identity.publicKey,
     createdAt: Date.now(),
@@ -94,7 +94,7 @@ export async function verifyEnvelope(value: unknown): Promise<Envelope | null> {
   if (value.createdAt <= 0) return null;
   if (!isRawP256Signature(value.signature)) return null;
   const payload = parseEnvelopePayload(value.payload);
-  if (!payload || payload.kind !== value.type) return null;
+  if (!payload || payload.type !== value.type) return null;
 
   let derived: string;
   try {
@@ -105,7 +105,7 @@ export async function verifyEnvelope(value: unknown): Promise<Envelope | null> {
   if (derived !== value.author) return null;
   const body: EnvelopeBody<EnvelopePayload> = {
     v: 1,
-    type: value.type as EnvelopePayload['kind'],
+    type: value.type as EnvelopePayload['type'],
     author: value.author,
     publicKey: value.publicKey,
     createdAt: value.createdAt,
@@ -163,7 +163,7 @@ export function isValidPing(envelope: Envelope, now = Date.now()): boolean {
 export function isValidGoing(envelope: Envelope, now = Date.now()): boolean {
   if (envelope.type !== 'GOING' || !isNotFromFuture(envelope, now)) return false;
   const payload = envelope.payload;
-  if (payload.kind !== 'GOING') return false;
+  if (payload.type !== 'GOING') return false;
   if (!isCanonicalId(payload.rendezvousId)) return false;
   if (payload.scheduledAt > envelope.createdAt + MAX_SCHEDULE_HORIZON_MS) return false;
   return now <= payload.scheduledAt + ANNOUNCEMENT_GRACE_MS;

@@ -24,37 +24,53 @@ describe('strict envelope validation', () => {
       author: identity.humanId,
       publicKey: identity.publicKey,
       createdAt: Date.now(),
-      payload: { kind: 'PING' as const },
+      payload: { type: 'PING' as const },
       extra: 'top-level',
     };
     const signature = await signText(identity.privateKey, canonicalJson(body));
     expect(await verifyEnvelope({ ...body, signature })).toBeNull();
 
     const payloadExtra = await createEnvelope(identity, {
-      kind: 'PING',
+      type: 'PING',
       extra: 'inside',
     } as never);
     expect(await verifyEnvelope(payloadExtra)).toBeNull();
   });
 
+  it('rejects the legacy payload.kind discriminant', async () => {
+    const identity = await createIdentity();
+    const body = {
+      v: 1 as const,
+      type: 'PING' as const,
+      author: identity.humanId,
+      publicKey: identity.publicKey,
+      createdAt: Date.now(),
+      payload: { kind: 'PING' },
+    };
+    const signature = await signText(identity.privateKey, canonicalJson(body));
+    expect(await verifyEnvelope({ ...body, signature })).toBeNull();
+
+    expect(await verifyEnvelope(await createEnvelope(identity, { type: 'PING' }))).not.toBeNull();
+  });
+
   it('accepts untrustable PING only as literal true', async () => {
     const identity = await createIdentity();
     const untrustable = await createEnvelope(identity, {
-      kind: 'PING',
+      type: 'PING',
       untrustable: true,
     });
     expect(await verifyEnvelope(untrustable)).toMatchObject({
-      payload: { kind: 'PING', untrustable: true },
+      payload: { type: 'PING', untrustable: true },
     });
 
     const falseValue = await createEnvelope(identity, {
-      kind: 'PING',
+      type: 'PING',
       untrustable: false,
     } as never);
     expect(await verifyEnvelope(falseValue)).toBeNull();
 
     const extraValue = await createEnvelope(identity, {
-      kind: 'PING',
+      type: 'PING',
       untrustable: 'yes',
     } as never);
     expect(await verifyEnvelope(extraValue)).toBeNull();
@@ -63,7 +79,7 @@ describe('strict envelope validation', () => {
   it('rejects unknown signals and unexpected signal data', async () => {
     const identity = await createIdentity();
     const base = {
-      kind: 'SIGNAL' as const,
+      type: 'SIGNAL' as const,
       target: identity.humanId,
       channelId: randomRendezvousId(),
       transferId: 'transfer-1',
@@ -90,7 +106,7 @@ describe('strict envelope validation', () => {
   it('requires the direct flag to match an empty channel', async () => {
     const identity = await createIdentity();
     const base = {
-      kind: 'SIGNAL' as const,
+      type: 'SIGNAL' as const,
       target: identity.humanId,
       signal: 'image-offer' as const,
       transferId: 'transfer-1',
@@ -127,7 +143,7 @@ describe('strict envelope validation', () => {
   it('requires exact SDP and candidate objects', async () => {
     const identity = await createIdentity();
     const base = {
-      kind: 'SIGNAL' as const,
+      type: 'SIGNAL' as const,
       target: identity.humanId,
       channelId: randomRendezvousId(),
       transferId: 'transfer-1',
@@ -163,7 +179,7 @@ describe('strict envelope validation', () => {
 
   it('validates key and signature encodings', async () => {
     const identity = await createIdentity();
-    const ping = await createEnvelope(identity, { kind: 'PING' });
+    const ping = await createEnvelope(identity, { type: 'PING' });
     expect(isRawP256PublicKey(identity.publicKey)).toBe(true);
     expect(isRawP256Signature(ping.signature)).toBe(true);
     expect(isRawP256PublicKey(identity.publicKey.slice(0, -1))).toBe(false);

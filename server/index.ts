@@ -254,7 +254,7 @@ function sendSeedEvents(session: Session): void {
 function cacheExpiry(envelope: Envelope): number {
   if (envelope.type === 'PING') return envelope.createdAt + PING_TTL_MS;
   if (envelope.type === 'MMMM') return envelope.createdAt + MMMM_TTL_MS;
-  if (envelope.type === 'GOING' && envelope.payload.kind === 'GOING') {
+  if (envelope.type === 'GOING' && envelope.payload.type === 'GOING') {
     return envelope.payload.scheduledAt + GOING_GRACE_MS;
   }
   return envelope.createdAt + SIGNAL_TTL_MS;
@@ -285,7 +285,7 @@ function replay(session: Session): void {
 async function publishSeedPing(): Promise<void> {
   try {
     const envelope = await createEnvelope(seedIdentity, {
-      kind: 'PING',
+      type: 'PING',
       untrustable: true,
     } as const);
     const id = await envelopeId(envelope);
@@ -400,7 +400,7 @@ async function processEnvelopeData(session: Session, parsed: unknown): Promise<v
   if (!envelope) return;
   if (envelope.createdAt > Date.now() + MAX_CLOCK_SKEW_MS) return;
 
-  if (envelope.type === 'GOING' && envelope.payload.kind === 'GOING') {
+  if (envelope.type === 'GOING' && envelope.payload.type === 'GOING') {
     if (envelope.payload.scheduledAt > envelope.createdAt + MAX_SCHEDULE_HORIZON_MS) return;
     if (envelope.payload.scheduledAt + GOING_GRACE_MS <= Date.now()) return;
   }
@@ -423,7 +423,7 @@ async function processEnvelopeData(session: Session, parsed: unknown): Promise<v
     return;
   }
   if (envelope.type === 'SIGNAL') {
-    if (envelope.payload.kind !== 'SIGNAL') return;
+    if (envelope.payload.type !== 'SIGNAL') return;
     const target = byHuman.get(envelope.payload.target);
     let destinations = 0;
     if (target && target !== session) {

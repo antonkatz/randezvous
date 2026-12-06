@@ -69,6 +69,8 @@ describe('verified-only mesh signalling', () => {
     const verified = new Set<string>();
     let verifiedOnly = false;
     const budget = new ConnectionBudget();
+    const onEnvelope = vi.fn();
+    const onTraffic = vi.fn();
     const onPeers = vi.fn();
     const onSeedStats = vi.fn();
     const onRelay = vi.fn();
@@ -78,10 +80,10 @@ describe('verified-only mesh signalling', () => {
       isVerified: (beingId) => verified.has(beingId),
       verifiedOnlySignalling: () => verifiedOnly,
       isBusy: () => false,
-      onEnvelope: vi.fn(),
+      onEnvelope,
       onStatus: vi.fn(),
       onPeers,
-      onTraffic: vi.fn(),
+      onTraffic,
       onRelay,
       onSeedStats,
       acceptGameTraffic: options.acceptGameTraffic ?? false,
@@ -92,6 +94,8 @@ describe('verified-only mesh signalling', () => {
       budget,
       peerId,
       verified,
+      onEnvelope,
+      onTraffic,
       onPeers,
       onSeedStats,
       onRelay,
@@ -208,7 +212,7 @@ describe('verified-only mesh signalling', () => {
   it('reports a distinct relay only after a successful peer send', async () => {
     const { mesh, onRelay } = await setup();
     const author = await createIdentity();
-    const envelope = await createEnvelope(author, { kind: 'PING' });
+    const envelope = await createEnvelope(author, { type: 'PING' });
     const send = vi.fn();
     const peer = {
       key: 'test-peer',
@@ -255,11 +259,56 @@ describe('verified-only mesh signalling', () => {
     mesh.stop();
   });
 
+  it('relays opaque MMMM through a base peer without exposing it to the base UI', async () => {
+    const { mesh, onEnvelope, onTraffic, onRelay } = await setup();
+    const author = await createIdentity();
+    const envelope = await createEnvelope(author, {
+      type: 'MMMM',
+      game: { kind: 'record-offer' },
+    });
+    const send = vi.fn();
+    const peer = {
+      key: 'test-peer',
+      humanId: author.humanId,
+      isSeed: false,
+      outbound: true,
+      attemptId: 'attempt',
+      pc: {},
+      channel: { readyState: 'open', send },
+      state: 'open',
+      remoteDescriptionSet: true,
+      signalReady: true,
+      seedReady: false,
+      pendingIce: [],
+      localCandidates: [],
+      connectTimer: 0,
+      openedAt: Date.now(),
+    };
+    (
+      mesh as unknown as {
+        peers: Map<string, typeof peer>;
+      }
+    ).peers.set(peer.key, peer);
+
+    await (
+      mesh as unknown as {
+        handleEnvelope(value: unknown, source: null): Promise<void>;
+      }
+    ).handleEnvelope(envelope, null);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(onRelay).toHaveBeenCalledTimes(1);
+    expect(onEnvelope).not.toHaveBeenCalled();
+    expect(onTraffic).not.toHaveBeenCalled();
+
+    mesh.stop();
+  });
+
   it('counts relayed MMMM game envelopes', async () => {
     const { mesh, onRelay } = await setup({ acceptGameTraffic: true });
     const author = await createIdentity();
     const envelope = await createEnvelope(author, {
-      kind: 'MMMM',
+      type: 'MMMM',
       game: { kind: 'record-offer' },
     });
     const send = vi.fn();

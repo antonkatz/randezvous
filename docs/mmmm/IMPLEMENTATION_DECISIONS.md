@@ -31,7 +31,7 @@ not rewrite history without a reason.
 ## 2026-12-02 — Gameplay implementation
 
 9. **Envelope body nesting.** MMMM uses the base envelope `type: "MMMM"` with payload
-   `{ kind: "MMMM", game: { kind: "room" | "roster" | ... } }`. The base validates only the
+   `{ type: "MMMM", game: { kind: "room" | "roster" | ... } }`. The base validates only the
    outer shape and signature; `src/mmmm/protocol.ts` strictly validates the game body.
 10. **Room defaults and bounds.** The implemented defaults are 4 players and 25 points.
     `maxPlayers` is 2–16 and `pointsTarget` is 1–1,000. Configuration is immutable for the
@@ -198,14 +198,37 @@ not rewrite history without a reason.
 ## 2026-12-03 — Relay-connected room presence
 
 41. **A fresh roster claim proves room presence.** FR-4's "connected to the room" includes
-    beings reached through the seed relay, not only an open direct data channel. Roster
-    claims travel flood-once through the mesh and are refreshed every two seconds; a claim
-    received within `ROSTER_LIVE_MS` (eight seconds, four missed heartbeats) keeps its author
-    in the local live set. Local receipt time is used so ordinary clock skew cannot make a
-    live peer look stale. A being must also have been heard for at least one roster interval
-    without a gap and after this client joined the room, so a seed cache replay of a departed
-    peer's old claims cannot look live. Direct links are still attempted and preferred for
-    latency and audio, but a NAT-blocked pair that can both reach the seed can confirm,
-    start, and play a game through relayed `MMMM` envelopes. Mutually fresh claims still
-    prove that traffic reached each peer in both directions. A peer that leaves stops
-    refreshing and drops out of the live set after the window.
+    beings reached through any connected relay peer, including the seed, not only an open
+    direct data channel. Roster claims travel flood-once through the mesh and are refreshed
+    every two seconds; a claim received within `ROSTER_LIVE_MS` (eight seconds, four missed
+    heartbeats) keeps its author in the local live set. Local receipt time is used so
+    ordinary clock skew cannot make a live peer look stale. A being must also have been
+    heard for at least one roster interval without a gap and after this client joined the
+    room, so a cache replay of a departed peer's old claims cannot look live. Direct links
+    are still attempted and preferred for latency and audio, but a NAT-blocked pair that can
+    both reach a common relay peer can confirm, start, and play a game through relayed
+    `MMMM` envelopes. The seed is the usual common peer, but any connected MMMM peer can
+    fill that role. Mutually fresh claims still prove that traffic reached each peer in both
+    directions. A peer that leaves stops refreshing and drops out of the live set after the
+    window.
+
+## 2026-12-05 — Envelope payload discriminant
+
+42. **The envelope payload uses `type`; the game body keeps `kind`.** MMMM envelopes now carry
+    `{ type: "MMMM", game: { kind: "room" | "roster" | ... } }`. The outer envelope and its
+    payload both use `type` and must match. Game messages continue to use `kind` because they
+    discriminate the game body, not the envelope family. This is the product 2.4.0 wire
+    break described in the base decisions; the envelope `v` field stays `1`. Records made
+    with `payload.kind` remain readable as local history but cannot gain new witnesses under
+    the current verifier.
+
+## 2026-12-06 — Per-being connection path
+
+43. **Every other being shows a direct or relay connection path.** Base being rows and MMMM
+    room player rows label a being `direct` when this browser has an open direct WebRTC data
+    channel to it, otherwise `relay` when the being is online or confirmed through relayed
+    presence or roster claims. The local mask row carries no network path label because it is
+    not a peer connection. Direct rows keep the coarse `v4`, `v6`, or `hidden` path family
+    when the selected pair is known. Relay detection is a session-only diagnostic: it says
+    that the observed path is indirect, not which peer forwarded the traffic, and it never
+    affects scoring, records, audio, trust, or routing.

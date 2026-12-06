@@ -9,7 +9,7 @@ function envelope<T extends PingPayload | GoingPayload | SignalPayload>(
 ): Envelope<T> {
   return {
     v: 1,
-    type: payload.kind,
+    type: payload.type,
     author,
     publicKey: `pk-${author}`,
     createdAt,
@@ -21,9 +21,9 @@ function envelope<T extends PingPayload | GoingPayload | SignalPayload>(
 describe('traffic log', () => {
   it('keeps newest events first and assigns sequence numbers', () => {
     const log = new TrafficLog();
-    log.record({ direction: 'coming', envelope: envelope({ kind: 'PING' }) }, 10);
+    log.record({ direction: 'coming', envelope: envelope({ type: 'PING' }) }, 10);
     log.record(
-      { direction: 'going', envelope: envelope({ kind: 'PING' }, 'self-id'), destinations: 2 },
+      { direction: 'going', envelope: envelope({ type: 'PING' }, 'self-id'), destinations: 2 },
       20,
     );
 
@@ -38,7 +38,7 @@ describe('traffic log', () => {
     const going = log.record({
       direction: 'coming',
       envelope: envelope({
-        kind: 'GOING',
+        type: 'GOING',
         rendezvousId: 'rendezvous-id',
         scheduledAt: 42_000,
       }),
@@ -48,7 +48,7 @@ describe('traffic log', () => {
     const signal = log.record({
       direction: 'relaying',
       envelope: envelope({
-        kind: 'SIGNAL',
+        type: 'SIGNAL',
         target: 'target-id',
         channelId: 'channel-id',
         signal: 'mesh-ice',
@@ -74,7 +74,7 @@ describe('traffic log', () => {
   it('caps retained events and counts only what remains', () => {
     const log = new TrafficLog(3);
     for (let index = 0; index < 5; index += 1) {
-      log.record({ direction: 'coming', envelope: envelope({ kind: 'PING' }) }, index);
+      log.record({ direction: 'coming', envelope: envelope({ type: 'PING' }) }, index);
     }
 
     expect(log.size).toBe(3);
@@ -84,9 +84,9 @@ describe('traffic log', () => {
 
   it('filters by direction and clears the log', () => {
     const log = new TrafficLog();
-    log.record({ direction: 'coming', envelope: envelope({ kind: 'PING' }) });
-    log.record({ direction: 'going', envelope: envelope({ kind: 'PING' }, 'self-id') });
-    log.record({ direction: 'relaying', envelope: envelope({ kind: 'PING' }), destinations: 2 });
+    log.record({ direction: 'coming', envelope: envelope({ type: 'PING' }) });
+    log.record({ direction: 'going', envelope: envelope({ type: 'PING' }, 'self-id') });
+    log.record({ direction: 'relaying', envelope: envelope({ type: 'PING' }), destinations: 2 });
 
     expect(log.filtered('coming')).toHaveLength(1);
     expect(log.filtered('going')).toHaveLength(1);

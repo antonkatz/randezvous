@@ -499,7 +499,7 @@ export class MmmmApp {
 
   private sendPing(): void {
     if (!this.mask) return;
-    void createEnvelope(this.mask, { kind: 'PING' })
+    void createEnvelope(this.mask, { type: 'PING' })
       .then((envelope) => this.mesh?.publish(envelope))
       .catch(() => undefined);
   }
@@ -1440,9 +1440,9 @@ export class MmmmApp {
   /**
    * A being is present when it has a direct data channel or has sent fresh
    * signed roster claims through the mesh after this client joined the room.
-   * The seed relays game traffic, so a mutually claimed but NAT-blocked pair
-   * can still confirm and play; claims refresh every two seconds and drop out
-   * after ROSTER_LIVE_MS.
+   * Any connected MMMM peer relays game traffic, so a mutually claimed but
+   * NAT-blocked pair can still confirm and play; the seed is only one possible
+   * relay. Claims refresh every two seconds and drop out after ROSTER_LIVE_MS.
    */
   private connectedRoomPeers(roomId: string): Set<string> {
     const live = new Set(this.mesh?.livePeerIds() ?? []);
@@ -2275,16 +2275,19 @@ export class MmmmApp {
       const totalRight = totals.get(right) ?? 0;
       return totalRight - totalLeft || left.localeCompare(right);
     });
+    const self = this.mask!.humanId;
+    const directPeers = new Set(this.mesh?.livePeerIds() ?? []);
     return `
       <section class="mmmm-players" aria-labelledby="mmmm-players-title">
         <div class="mmmm-side-head"><h2 id="mmmm-players-title">minds</h2><span class="mmmm-side-note">${players.length}</span></div>
         <div class="mmmm-player-list">
           ${sorted.map((player) => {
-            const route = player === this.mask!.humanId ? null : this.mesh?.routeFor(player) ?? null;
+            const direct = player !== self && directPeers.has(player);
+            const route = direct ? this.mesh?.routeFor(player) ?? null : null;
             return `
             <div class="mmmm-player">
-              <span class="mmmm-player-id">${escapeHtml(this.beingLabel(player))}${player === this.mask!.humanId ? ' · me' : ''}</span>
-              ${route ? `<span class="mmmm-route" title="${escapeAttr(this.routeTitle(route))}">${this.routeLabel(route)}</span>` : ''}
+              <span class="mmmm-player-id">${escapeHtml(this.beingLabel(player))}${player === self ? ' · me' : ''}</span>
+              ${player === self ? '' : this.renderPlayerConnection(direct, route)}
               <strong>${totals.get(player) ?? 0}</strong>
             </div>
           `;
@@ -2292,6 +2295,15 @@ export class MmmmApp {
         </div>
       </section>
     `;
+  }
+
+  private renderPlayerConnection(direct: boolean, route: PeerRoute | null): string {
+    if (direct) {
+      const detail = route ? this.routeTitle(route) : 'connected directly';
+      const family = route ? ` · ${this.routeLabel(route)}` : '';
+      return `<span class="mmmm-route is-direct" title="${escapeAttr(detail)}" aria-label="${escapeAttr(detail)}">direct${family}</span>`;
+    }
+    return '<span class="mmmm-route is-relay" title="connected through relay" aria-label="connected through relay">relay</span>';
   }
 
   private routeLabel(route: PeerRoute): string {
@@ -2309,7 +2321,7 @@ export class MmmmApp {
           : route.hiddenByMdns
             ? 'address family hidden by mDNS'
             : 'address family unavailable';
-    return `direct WebRTC path · ${family}`;
+    return `connected directly · ${family}`;
   }
 
   private renderDeadRoom(room: ActiveRoomState): string {
@@ -2622,7 +2634,7 @@ function dedupeEnvelopes(envelopes: Envelope[]): Envelope[] {
   const seen = new Set<string>();
   const result: Envelope[] = [];
   for (const envelope of envelopes) {
-    const key = `${envelope.author}:${envelope.createdAt}:${envelope.payload.kind}`;
+    const key = `${envelope.author}:${envelope.createdAt}:${envelope.payload.type}`;
     if (seen.has(key)) continue;
     seen.add(key);
     result.push(envelope);
@@ -2685,7 +2697,7 @@ function recordSignatureBody(digest: string): string {
 function hasGameEnd(record: GameRecord): boolean {
   return record.envelopes.some(
     (envelope) =>
-      envelope.payload.kind === 'MMMM' &&
+      envelope.payload.type === 'MMMM' &&
       typeof envelope.payload.game.kind === 'string' &&
       envelope.payload.game.kind === 'game-end',
   );

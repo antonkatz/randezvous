@@ -67,15 +67,15 @@ export class TrafficLog {
       peerRole: report.peerRole ?? null,
       destinations: Math.max(0, Math.floor(report.destinations ?? 0)),
       replayed: Boolean(report.replayed),
-      signal: payload.kind === 'SIGNAL' ? payload.signal : null,
-      target: payload.kind === 'SIGNAL' ? payload.target : null,
+      signal: payload.type === 'SIGNAL' ? payload.signal : null,
+      target: payload.type === 'SIGNAL' ? payload.target : null,
       channelId:
-        payload.kind === 'GOING'
+        payload.type === 'GOING'
           ? payload.rendezvousId
-          : payload.kind === 'SIGNAL' && payload.channelId
+          : payload.type === 'SIGNAL' && payload.channelId
             ? payload.channelId
             : null,
-      scheduledAt: payload.kind === 'GOING' ? payload.scheduledAt : null,
+      scheduledAt: payload.type === 'GOING' ? payload.scheduledAt : null,
     };
     this.nextSeq += 1;
     this.events.unshift(event);

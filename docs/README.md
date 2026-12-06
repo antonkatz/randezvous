@@ -2,6 +2,12 @@
 
 Two products share this repository and one peer-to-peer base.
 
+## Protocol reference
+
+- [`MESSAGES.md`](MESSAGES.md) — every wire message type with payload examples, from
+  `GOING` and `PING` through `SIGNAL`, `MMMM`, bootstrap, mesh control, and image transfer
+  frames.
+
 ## internet — the base
 
 - [`internet/SPEC.md`](internet/SPEC.md) — canonical product specification.

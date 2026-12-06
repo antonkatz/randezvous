@@ -438,8 +438,10 @@ that audio is never forced on me.
 - Roster claims are exchanged periodically, at most once every 2 seconds per player, and
   are applied at round boundaries. They do not change a round already in progress.
 - A player is **confirmed** when every member of the candidate set lists every other member
-  in its latest claim and is connected to the room. The confirmed roster is the largest
-  such mutually agreeing set.
+  in its latest claim and is connected to the room. Connected means an open direct data
+  channel or fresh, continuous signed roster claims arriving through any connected peer
+  relay. The seed is not required; any MMMM peer can relay. The confirmed roster is the
+  largest such mutually agreeing set.
 - If several sets have the same size, the set containing the lowest canonical being ID
   wins, then the set with the lowest canonical roster hash.
 - A peer only starts or continues a game with a confirmed roster it can verify. A peer
@@ -920,7 +922,11 @@ capacity, points target, audio availability, and current players. An open room o
 **join**. A full room says **full** and offers no join action. A dead room shows **dead** and
 opens its records. An audio room explains that audio stays off until the player enables it
 after joining. A waiting room explains that a game starts automatically at 2+ players.
-Current game rounds and witness-signed records are linked from the panel.
+Current game rounds and witness-signed records are linked from the panel. Each player row
+shows `direct` when this client has an open direct WebRTC data channel to that player,
+otherwise `relay` when the player is reachable through relayed roster claims. A direct row
+may add the coarse `v4`, `v6`, or `hidden` path family. The local player's row has no
+connection-path label.
 
 ## VS-5 — The round
 
@@ -994,14 +1000,14 @@ Envelope {
   author: <canonical being id>,
   publicKey: <raw P-256 public key>,
   createdAt: <Unix ms>,
-  payload: { kind: "MMMM", game: <game body below> },
+  payload: { type: "MMMM", game: <game body below> },
   signature: <raw P-256 signature>
 }
 ```
 
 Identifiers are canonical 15-character base64url encodings of 88-bit values. Commitments,
-nonces, and digests are base64url. Unknown fields and unknown payload kinds are rejected at
-the boundary.
+nonces, and digests are base64url. Unknown fields, unknown envelope payload types, and
+unknown game kinds are rejected at the boundary.
 
 ## Room
 

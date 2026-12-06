@@ -476,6 +476,15 @@ test('presence, channel, verification, and the unverified gate', async ({ browse
   await expect(beingRow(a.page, bWords)).toBeVisible();
   await expect(beingRow(b.page, aWords)).toBeVisible();
 
+  for (const [page, words] of [
+    [a.page, bWords],
+    [b.page, aWords],
+  ] as const) {
+    const route = beingRow(page, words).locator('.being-route');
+    await expect(route).toHaveText(/^(?:direct(?: · (?:v4|v6|hidden))?|relay)$/);
+    await expect(route).toHaveAttribute('title', /^connected (?:directly|through relay)/);
+  }
+
   const channel = await createChannel(a.page, time);
   await openChannel(b.page, channel);
   await expect(beingRow(b.page, aWords)).toBeVisible();

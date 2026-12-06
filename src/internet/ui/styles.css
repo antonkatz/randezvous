@@ -1095,6 +1095,10 @@ button.live:focus-visible {
   vertical-align: 1px;
 }
 
+.being-route.is-relay {
+  border-style: dashed;
+}
+
 .row-actions {
   display: flex;
   gap: 6px;

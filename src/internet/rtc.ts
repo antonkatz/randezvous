@@ -546,7 +546,7 @@ export class RtcManager {
   }
 
   async handleSignal(envelope: Envelope): Promise<void> {
-    if (envelope.payload.kind !== 'SIGNAL') return;
+    if (envelope.payload.type !== 'SIGNAL') return;
     const payload = envelope.payload;
     if (payload.target !== this.identity.humanId) return;
     if (!this.deps.isVerified(envelope.author)) return;

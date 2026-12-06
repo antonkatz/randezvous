@@ -74,7 +74,7 @@ As anyone on the board, I want to see every being currently online, so that I kn
 - A being banned on this browser never appears in the online list, search, a channel, a request, or a game surface. FR-28 overrides every visibility rule in this section.
 - The list includes the active mask, marked as me. It is not treated as another being.
 - The connected seed appears in the list while connected, labelled `seed: <domain>`. It declares itself untrustable by design, is never verified or pinned, and offers no direct media action.
-- A being with a direct WebRTC link may show the selected path's coarse address family (`v4`, `v6`, or `hidden`) beside its presence. The label is diagnostic only: no address, port, hostname, SDP, or ICE candidate is displayed. `hidden` covers mDNS and peer-reflexive candidates.
+- An online being shows the current connection path beside its presence: `direct` when a direct WebRTC data channel is open, otherwise `relay` when its presence reaches this browser through connected peers. The active mask has no connection-path label. A direct link may also show the selected path's coarse address family (`v4`, `v6`, or `hidden`). The labels are diagnostic only: no address, port, hostname, SDP, or ICE candidate is displayed. `hidden` covers mDNS and peer-reflexive candidates.
 - There is no cap or allowlist on the number of online beings.
 - Presence is best effort and limited to the connected peer graph.
 - Verified beings are shown before unverified beings.

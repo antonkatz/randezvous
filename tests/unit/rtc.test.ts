@@ -188,7 +188,7 @@ async function signalEnvelope(
   data?: unknown,
 ) {
   return createEnvelope(peer, {
-    kind: 'SIGNAL',
+    type: 'SIGNAL',
     target,
     channelId: 'channel',
     signal,
@@ -205,7 +205,7 @@ async function directSignalEnvelope(
   data?: unknown,
 ) {
   return createEnvelope(peer, {
-    kind: 'SIGNAL',
+    type: 'SIGNAL',
     target,
     channelId: '',
     signal,

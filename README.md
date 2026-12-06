@@ -47,6 +47,7 @@ npm run build        # typecheck, app build, server build
 npm start            # serve dist/ + headless WebRTC seed on :8787
 npm test             # unit tests
 npm run test:e2e     # build + Playwright end-to-end tests
+npm run test:e2e:group  # build + multi-browser group tests
 ```
 
 For E2E, install Chromium once:
@@ -56,6 +57,17 @@ npx playwright install chromium
 # or:
 PLAYWRIGHT_CHROMIUM_PATH=/usr/bin/chromium npm run test:e2e
 ```
+
+The group suite in `tests/e2e/group/` drives several isolated browser contexts at
+once. It builds and serves the app locally by default. To run the same suite
+against a deployed instance, point `E2E_BASE_URL` at the deployment root:
+
+```bash
+E2E_BASE_URL=https://example.com npm run test:e2e:group
+```
+
+The deployed app must be served at `<base>/mmmm/`. When `E2E_BASE_URL` is set,
+no local build or seed server is started.
 
 ## Repository layout
 
@@ -93,8 +105,10 @@ The base is a permissionless, peer-to-peer rendezvous board.
 
 The canonical specification is [`docs/internet/SPEC.md`](docs/internet/SPEC.md). Deferred
 features are in [`docs/internet/FUTURE_SPEC.md`](docs/internet/FUTURE_SPEC.md). The old spec
-is reference only in [`docs/internet/SPEC_v0.md`](docs/internet/SPEC_v0.md). Archived legacy
-code lives in [`archive/`](archive/README.md).
+is reference only in [`docs/internet/SPEC_v0.md`](docs/internet/SPEC_v0.md). The complete
+wire-format reference, with payload examples for every message type, is in
+[`docs/MESSAGES.md`](docs/MESSAGES.md). Archived legacy code lives in
+[`archive/`](archive/README.md).
 
 ### How the base works
 

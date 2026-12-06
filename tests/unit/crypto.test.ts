@@ -20,14 +20,14 @@ describe('identity and signed envelopes', () => {
     const identity = await createIdentity();
     expect(base64UrlToBytes(identity.humanId)).toHaveLength(11);
     expect(identity.publicKey.length).toBeGreaterThan(40);
-    const envelope = await createEnvelope(identity, { kind: 'PING' });
+    const envelope = await createEnvelope(identity, { type: 'PING' });
     expect(envelope.author).toBe(identity.humanId);
     expect(envelope.publicKey).toBe(identity.publicKey);
   });
 
   it('verifies a valid envelope', async () => {
     const identity = await createIdentity();
-    const envelope = await createEnvelope(identity, { kind: 'PING' });
+    const envelope = await createEnvelope(identity, { type: 'PING' });
     const verified = await verifyEnvelope(envelope);
     expect(verified).not.toBeNull();
     expect(verified?.author).toBe(identity.humanId);
@@ -35,30 +35,30 @@ describe('identity and signed envelopes', () => {
 
   it('rejects a tampered payload', async () => {
     const identity = await createIdentity();
-    const envelope = await createEnvelope(identity, { kind: 'PING' });
+    const envelope = await createEnvelope(identity, { type: 'PING' });
     const tampered = {
       ...envelope,
-      payload: { kind: 'GOING', rendezvousId: 'abc', scheduledAt: Date.now() },
+      payload: { type: 'GOING', rendezvousId: 'abc', scheduledAt: Date.now() },
     };
     expect(await verifyEnvelope(tampered)).toBeNull();
   });
 
   it('rejects a changed author', async () => {
     const identity = await createIdentity();
-    const envelope = await createEnvelope(identity, { kind: 'PING' });
+    const envelope = await createEnvelope(identity, { type: 'PING' });
     expect(await verifyEnvelope({ ...envelope, author: 'not-the-author' })).toBeNull();
   });
 
   it('is idempotent by envelope id', async () => {
     const identity = await createIdentity();
-    const envelope = await createEnvelope(identity, { kind: 'PING' });
+    const envelope = await createEnvelope(identity, { type: 'PING' });
     expect(await envelopeId(envelope)).toBe(await envelopeId(envelope));
   });
 
   it('rejects a GOING whose rendezvous id is not an 88-bit identifier', async () => {
     const identity = await createIdentity();
     const envelope = await createEnvelope(identity, {
-      kind: 'GOING',
+      type: 'GOING',
       rendezvousId: 'not-a-valid-id',
       scheduledAt: Date.now() + 60_000,
     });
@@ -72,7 +72,7 @@ describe('identity and signed envelopes', () => {
     const identity = await createIdentity();
     const build = (overrides: Record<string, unknown>) =>
       createEnvelope(identity, {
-        kind: 'SIGNAL',
+        type: 'SIGNAL',
         target: identity.humanId,
         channelId: randomRendezvousId(),
         signal: 'image-offer',
@@ -100,7 +100,7 @@ describe('identity and signed envelopes', () => {
   it('rejects unknown fields and signal shapes', async () => {
     const identity = await createIdentity();
     const valid = await createEnvelope(identity, {
-      kind: 'SIGNAL',
+      type: 'SIGNAL',
       target: identity.humanId,
       channelId: randomRendezvousId(),
       signal: 'image-offer',
@@ -134,9 +134,9 @@ describe('identity and signed envelopes', () => {
 
   it('does not let an injected __proto__ key bypass the signature', async () => {
     const identity = await createIdentity();
-    const envelope = await createEnvelope(identity, { kind: 'PING' });
+    const envelope = await createEnvelope(identity, { type: 'PING' });
     const wire = JSON.parse(JSON.stringify(envelope));
-    wire.payload = JSON.parse('{"kind":"PING","__proto__":{"injected":"unsigned"}}');
+    wire.payload = JSON.parse('{"type":"PING","__proto__":{"injected":"unsigned"}}');
     // Canonicalisation must include the key, so the signature no longer matches.
     expect(await verifyEnvelope(wire)).toBeNull();
   });
@@ -150,7 +150,7 @@ describe('message freshness', () => {
       author: 'a',
       publicKey: 'b',
       createdAt: Date.now(),
-      payload: { kind: 'PING' },
+      payload: { type: 'PING' },
       signature: 'c',
       ...overrides,
     }) as Envelope;
@@ -168,7 +168,7 @@ describe('message freshness', () => {
       createdAt: now + 30_000,
       type: 'SIGNAL',
       payload: {
-        kind: 'SIGNAL',
+        type: 'SIGNAL',
         target: 'target',
         channelId: 'channel',
         signal: 'audio-accept',
@@ -190,7 +190,7 @@ describe('message freshness', () => {
   it('keeps GOING until three minutes after the scheduled time', () => {
     const now = Date.now();
     const payload: GoingPayload = {
-      kind: 'GOING',
+      type: 'GOING',
       rendezvousId: randomRendezvousId(),
       scheduledAt: now,
     };
@@ -205,7 +205,7 @@ describe('message freshness', () => {
       base({
         type: 'GOING',
         createdAt: now,
-        payload: { kind: 'GOING', rendezvousId: randomRendezvousId(), scheduledAt },
+        payload: { type: 'GOING', rendezvousId: randomRendezvousId(), scheduledAt },
       });
     expect(isValidGoing(build(now), now)).toBe(true);
     expect(isValidGoing(build(now + MAX_SCHEDULE_HORIZON_MS), now)).toBe(true);
@@ -220,7 +220,7 @@ describe('message freshness', () => {
       createdAt: now,
       type: 'SIGNAL',
       payload: {
-        kind: 'SIGNAL',
+        type: 'SIGNAL',
         target: 'target',
         channelId: 'channel',
         signal: 'offer',

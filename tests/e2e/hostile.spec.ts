@@ -136,7 +136,7 @@ test('a malformed rendezvous id is dropped and never bricks the board', async ({
   const hostile = await connectHostilePeer();
   hostile.send(
     await createEnvelope(await createIdentity(), {
-      kind: 'GOING',
+      type: 'GOING',
       rendezvousId: 'not-a-valid-id',
       scheduledAt: Date.now() + 60 * 60_000,
     }),
@@ -169,7 +169,7 @@ test('a far-future rendezvous is dropped instead of filling the seed cache', asy
   for (let index = 0; index < 20; index += 1) {
     hostile.send(
       await createEnvelope(identity, {
-        kind: 'GOING',
+        type: 'GOING',
         rendezvousId: randomRendezvousId(),
         scheduledAt: Date.now() + 100 * 365 * 24 * 60 * 60 * 1000,
       }),
@@ -193,10 +193,10 @@ test('envelopes with extra fields are dropped before caching or rendering', asyn
   const hostile = await connectHostilePeer();
   const valid = await createIdentity();
   const padded = await createIdentity();
-  hostile.send(await createEnvelope(valid, { kind: 'PING' }));
+  hostile.send(await createEnvelope(valid, { type: 'PING' }));
   hostile.send(
     await createEnvelope(padded, {
-      kind: 'PING',
+      type: 'PING',
       padding: 'x'.repeat(1_000),
     } as never),
   );
@@ -221,7 +221,7 @@ test('envelopes with extra fields are dropped before caching or rendering', asyn
 test('a poisoned envelope already in local storage is purged instead of rendered', async ({ browser }) => {
   const victim = await openVictim(browser);
   const poisoned = await createEnvelope(await createIdentity(), {
-    kind: 'GOING',
+    type: 'GOING',
     rendezvousId: 'not-a-valid-id',
     scheduledAt: Date.now() + 60 * 60_000,
   });

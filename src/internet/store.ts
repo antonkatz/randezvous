@@ -405,7 +405,7 @@ async function pruneStoredEnvelopes(db: IDBDatabase): Promise<void> {
 
 function envelopeExpiry(record: StoredEnvelope): number {
   const envelope = record.envelope;
-  if (envelope.type === 'GOING' && envelope.payload.kind === 'GOING') {
+  if (envelope.type === 'GOING' && envelope.payload.type === 'GOING') {
     return envelope.payload.scheduledAt;
   }
   return envelope.createdAt;

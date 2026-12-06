@@ -381,11 +381,11 @@ export async function createGameEnvelope(
   identity: MaskRecord,
   game: MmmmGamePayload,
 ): Promise<Envelope> {
-  return createEnvelope(identity, { kind: 'MMMM', game: game as unknown as Record<string, unknown> });
+  return createEnvelope(identity, { type: 'MMMM', game: game as unknown as Record<string, unknown> });
 }
 
 export function gameFromEnvelope(envelope: Envelope): MmmmGamePayload | null {
-  if (envelope.type !== 'MMMM' || envelope.payload.kind !== 'MMMM') return null;
+  if (envelope.type !== 'MMMM' || envelope.payload.type !== 'MMMM') return null;
   return parseGamePayload(envelope.payload.game);
 }
 

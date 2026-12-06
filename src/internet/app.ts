@@ -611,7 +611,7 @@ export class RdzApp {
       void saveEnvelope(id, envelope);
     }
 
-    if (envelope.type === 'GOING' && envelope.payload.kind === 'GOING') {
+    if (envelope.type === 'GOING' && envelope.payload.type === 'GOING') {
       this.rememberGoing(id, envelope, {
         envelopeId: id,
         author: envelope.author,
@@ -637,7 +637,7 @@ export class RdzApp {
       (mask) => mask.id !== this.identity.id && mask.humanId === envelope.author,
     );
     let untrustable = existing?.untrustable === true;
-    if (envelope.type === 'PING' && envelope.payload.kind === 'PING') {
+    if (envelope.type === 'PING' && envelope.payload.type === 'PING') {
       untrustable = envelope.payload.untrustable === true;
       if (!untrustable) this.untrustableCleared.delete(envelope.author);
     }
@@ -766,7 +766,7 @@ export class RdzApp {
   }
 
   private sendPing(): void {
-    void this.buildAndSend({ kind: 'PING' }).then((envelope) => {
+    void this.buildAndSend({ type: 'PING' }).then((envelope) => {
       if (!envelope) return;
       const self = this.beings.get(this.identity.humanId);
       if (self) {
@@ -798,7 +798,7 @@ export class RdzApp {
       .then(async () => {
         if (generation !== this.runtimeGeneration) return;
         const envelope = await createEnvelope(this.identity, {
-          kind: 'SIGNAL',
+          type: 'SIGNAL',
           target,
           channelId,
           signal,
@@ -1441,7 +1441,7 @@ export class RdzApp {
   private async announceRendezvous(channelId: string | null, scheduledAt: number): Promise<void> {
     const id = channelId || randomRendezvousId();
     const envelope = await this.buildAndSend({
-      kind: 'GOING',
+      type: 'GOING',
       rendezvousId: id,
       scheduledAt,
     });
@@ -2379,22 +2379,38 @@ export class RdzApp {
     `;
   }
 
-  private renderBeingRoute(beingId: string, isSeed: boolean, isSelf: boolean): string {
+  private renderBeingConnection(
+    beingId: string,
+    isSeed: boolean,
+    isSelf: boolean,
+    online: boolean,
+  ): string {
     if (isSelf) return '';
-    const route = this.mesh?.routeFor(isSeed ? 'seed' : beingId) ?? null;
-    if (!route) return '';
-    const label =
-      route.family === 'ipv4' ? 'v4' : route.family === 'ipv6' ? 'v6' : 'hidden';
-    const family =
-      route.family === 'ipv4'
-        ? 'IPv4'
-        : route.family === 'ipv6'
-          ? 'IPv6'
-          : route.hiddenByMdns
-            ? 'address family hidden by mDNS'
-            : 'address family unavailable';
-    const detail = `direct WebRTC path · ${family}`;
-    return ` · <span class="being-route" title="${escapeAttr(detail)}">${label}</span>`;
+    const direct = isSeed
+      ? this.mesh?.seedConnected === true
+      : this.mesh?.isDirectPeer(beingId) === true;
+    if (!direct && !online) return '';
+    if (direct) {
+      const route = this.mesh?.routeFor(isSeed ? 'seed' : beingId) ?? null;
+      const family =
+        route?.family === 'ipv4'
+          ? 'IPv4'
+          : route?.family === 'ipv6'
+            ? 'IPv6'
+            : route?.hiddenByMdns
+              ? 'address family hidden by mDNS'
+              : 'address family unavailable';
+      const label = route ? `direct · ${this.routeFamilyLabel(route)}` : 'direct';
+      const detail = route ? `connected directly · ${family}` : 'connected directly';
+      return ` · <span class="being-route is-direct" title="${escapeAttr(detail)}">${label}</span>`;
+    }
+    return ' · <span class="being-route is-relay" title="connected through relay">relay</span>';
+  }
+
+  private routeFamilyLabel(route: PeerRoute): string {
+    if (route.family === 'ipv4') return 'v4';
+    if (route.family === 'ipv6') return 'v6';
+    return 'hidden';
   }
 
   private renderBeingRow(being: Being, channel: boolean, ids?: readonly string[]): string {
@@ -2414,7 +2430,7 @@ export class RdzApp {
           <span class="being-copy">
             <strong class="${nickname ? 'being-nickname' : ''}">${escapeHtml(displayName)}</strong>
             ${nickname || isSeed ? `<span class="being-words">${escapeHtml(words)}</span>` : ''}
-            <span>${isSelf ? 'me · active mask' : untrustable ? 'untrustable by design' : verifiedLabel(being.verified)}${this.renderBeingRoute(being.id, isSeed, isSelf)}</span>
+            <span>${isSelf ? 'me · active mask' : untrustable ? 'untrustable by design' : verifiedLabel(being.verified)}${this.renderBeingConnection(being.id, isSeed, isSelf, online)}</span>
           </span>
           <span class="presence ${online ? 'online' : ''}">${online ? 'here now' : 'away'}</span>
         </button>
@@ -3361,7 +3377,7 @@ function formatTrafficDate(at: number): string {
 
 function envelopeExpiry(envelope: Envelope): number {
   if (envelope.type === 'PING') return envelope.createdAt + PRESENCE_MS;
-  if (envelope.type === 'GOING' && envelope.payload.kind === 'GOING') {
+  if (envelope.type === 'GOING' && envelope.payload.type === 'GOING') {
     return envelope.payload.scheduledAt + ANNOUNCEMENT_GRACE_MS;
   }
   return envelope.createdAt + SIGNAL_TTL_MS;

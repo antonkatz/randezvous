@@ -1,6 +1,6 @@
 {
   "name": "rdz",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "The internet base and MMMM, a peer-to-peer word-chain game.",
   "type": "module",
   "private": true,
@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test",
+    "test:e2e:group": "playwright test -c playwright.group.config.ts",
     "preview": "vite preview"
   },
   "keywords": [
