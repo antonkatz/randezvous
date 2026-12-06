@@ -35,6 +35,7 @@ import {
 } from './events';
 import { ForceGraph, type ForceLink, type ForceRoom } from './force-graph';
 import {
+  canonicalRank,
   commitmentFor,
   computeThinkTiming,
   createGameEnvelope,
@@ -970,15 +971,13 @@ export class MmmmApp {
     const baseAt =
       game.phase === 'result' ? game.resultUntil : game.phase === 'waiting' ? game.startedAt : 0;
     if (!baseAt) return;
-    const players = room.confirmed.includes(this.mask!.humanId)
-      ? room.confirmed
-      : room.confirmed;
+    const players = room.confirmed;
+    const self = this.mask!.humanId;
+    if (!players.includes(self)) return;
     const lowest = lowestBeing(players);
     if (!lowest) return;
-    const index = players.indexOf(this.mask!.humanId);
-    if (index < 0) return;
-    const delay = Math.min(4_000, index * 2_000);
-    if (lowest === this.mask!.humanId ? now < baseAt : now < baseAt + delay) return;
+    const delay = Math.min(4_000, canonicalRank(players, self) * 2_000);
+    if (lowest === self ? now < baseAt : now < baseAt + delay) return;
     if (game.nextRoundAttempted === game.round + 1) return;
     game.nextRoundAttempted = game.round + 1;
     const nextRound = game.round + 1;
@@ -1013,9 +1012,9 @@ export class MmmmApp {
     const room = this.active;
     if (!room || room.game || room.dead || room.starting) return;
     if (room.confirmed.length < 2) return;
-    const index = room.confirmed.indexOf(this.mask!.humanId);
-    if (index < 0) return;
-    const delay = Math.min(6_000, index * 2_000);
+    const self = this.mask!.humanId;
+    if (!room.confirmed.includes(self)) return;
+    const delay = Math.min(6_000, canonicalRank(room.confirmed, self) * 2_000);
     if (this.now - room.confirmedSince < ROSTER_SETTLE_MS + delay) return;
     if (this.now - room.lastGameStartAttempt < 2_000) return;
     room.starting = true;

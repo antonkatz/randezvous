@@ -469,19 +469,24 @@ that audio is never forced on me.
 
 - A game starts automatically when the confirmed roster has at least 2 players and has been
   stable for 2 seconds.
-- The starter is the confirmed player with the lowest canonical being ID.
+- The starter is the confirmed player with the lowest canonical being ID. The role follows
+  the current confirmed roster and is re-evaluated at each game and round boundary; it is
+  not frozen by the game start.
 - The starter publishes `game-start` with a fresh random 88-bit game ID and the starting
-  roster. If the starter does not publish within 2 seconds, the next-lowest confirmed
-  player may publish it.
+  roster. The starter publishes as soon as the game is due. If it does not, the next-lowest
+  confirmed player may publish after 2 more seconds, the third-lowest after 4 more seconds,
+  and every later confirmed player after 6 more seconds.
 - Each peer accepts the first valid `game-start` it sees. A peer that has already accepted
   a game ignores a later start. The deterministic starter role and its escalating fallback
   are what keep honest peers converging.
 - A game starts with every player at 0 points and round 1.
-- The starter publishes each `round-start`. If the starter is absent, the next-lowest
-  confirmed player publishes it after a 2-second delay.
+- The starter publishes each `round-start` when the round is due. The current lowest
+  confirmed player publishes immediately. If the starter is present but slow, the
+  next-lowest confirmed player publishes after a 2-second fallback delay and every later
+  confirmed player after 4 seconds. If the starter is absent from the confirmed roster, the
+  new lowest confirmed player takes the role and publishes immediately.
 - Each peer accepts the first valid `round-start` it sees for a round. A later duplicate
-  for the same round is ignored. If the starter is slow, the next-lowest player starts after
-  a short fallback delay.
+  for the same round is ignored.
 - A game ends immediately after a round's scores are applied when at least one player has
   reached `pointsTarget`.
 - The winner is the player with the highest total. An exact tie for the highest total is a

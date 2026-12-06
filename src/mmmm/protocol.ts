@@ -846,6 +846,14 @@ export function lowestBeing(players: Iterable<string>): string | null {
   return lowest;
 }
 
+export function canonicalRank(players: Iterable<string>, being: string): number {
+  let rank = 0;
+  for (const player of players) {
+    if (player < being) rank += 1;
+  }
+  return rank;
+}
+
 export function isCanonicalGameId(value: unknown): value is string {
   return typeof value === 'string' && isCanonicalId(value) && value.length <= MAX_GAME_ID;
 }

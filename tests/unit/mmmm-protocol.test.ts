@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { randomRendezvousId } from '../../src/internet/ids';
 import {
+  canonicalRank,
   commitmentFor,
   computeThinkTiming,
   DEFAULT_MAX_PLAYERS,
@@ -241,6 +242,17 @@ describe('MMMM game payload validation', () => {
       kind: 'record-sign',
       target: gameId,
     });
+  });
+});
+
+describe('MMMM starter order', () => {
+  it('ranks confirmed players by canonical being ID, not locale order', () => {
+    const players = ['_b', 'a-', 'Z9', 'a_'];
+    expect(canonicalRank(players, 'Z9')).toBe(0);
+    expect(canonicalRank(players, '_b')).toBe(1);
+    expect(canonicalRank(players, 'a-')).toBe(2);
+    expect(canonicalRank(players, 'a_')).toBe(3);
+    expect(canonicalRank(players, 'zz')).toBe(4);
   });
 });
 
