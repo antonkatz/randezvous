@@ -1025,8 +1025,10 @@ that audio is never forced on me.
 - A banned being is never a room peer, confirmed roster member, starter, seal or reveal
   author, score row, audio peer, or witness.
 - If the banned being is in this client's active room when the ban is created, the client
-  leaves the room immediately and shows a notice that names the ban. The room remains
-  available to everyone else.
+  stays in the room. It removes them from the live roster and current round, drops their
+  seal or reveal, and recomputes. Play continues when at least 2 confirmed players remain.
+  If fewer remain, the normal abandoned/dead-room rules apply and the room stays visible as
+  a dead record. A ban never forces the banner back to the world map.
 - If a banned being attempts to join a room this client is in, this client ignores it.
   Other players may still confirm it, and the room may split under FR-4 rather than admit
   the banned being to this client's roster.
@@ -1248,11 +1250,12 @@ off** and stops every microphone track. When a text-only room is selected, the p
 ## VS-11 — Banning in a room
 
 A player's row in the room panel and the being panel offer **ban being** with the same
-confirmation as the base. Confirming removes the player from the room view immediately. If
-the banned player was in this client's active room, the client returns to the landing page
-with the notice **Banned. You left the room.** The room stays on the world map for everyone
-else. A banned player who tries to join later is never shown in this client's roster, and
-the room may split rather than include them.
+confirmation as the base. Confirming removes the player from the live roster and current
+round immediately, but keeps you in the room. If at least two confirmed players remain, play
+continues and the next round excludes the banned player. If fewer remain, the room ends as
+abandoned and stays visible as a dead record; you are not returned to the world map. The
+room stays on the world map for everyone else. A banned player who tries to join later is
+never shown in this client's roster, and the room may split rather than include them.
 
 ## VS-12 — The world map while in a room
 

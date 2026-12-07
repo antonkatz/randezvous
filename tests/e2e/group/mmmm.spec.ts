@@ -420,7 +420,7 @@ test('two lone rooms merge into the lower-ID room without swapping', async ({ br
   }
 });
 
-test('banning a room-mate leaves the room immediately', async ({ browser }) => {
+test('banning a room-mate keeps you in the room and hides them', async ({ browser }) => {
   const a = await newMmmmContext(browser);
   const b = await newMmmmContext(browser);
   const aPage = await a.newPage();
@@ -444,7 +444,7 @@ test('banning a room-mate leaves the room immediately', async ({ browser }) => {
     await aPage.getByRole('button', { name: 'ban being', exact: true }).click();
     await aPage.getByRole('button', { name: 'ban being', exact: true }).click();
 
-    await expect(aPage.locator('[data-region="room"]')).toBeHidden({ timeout: 15_000 });
+    await expect(aPage.locator('[data-region="room"]')).toBeVisible();
     await expect(aPage.locator('[data-region="bans"]')).toBeVisible();
     await expect(bPage.locator('.mmmm-room-head[data-room-id]')).toBeVisible();
 

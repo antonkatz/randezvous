@@ -678,14 +678,6 @@ export class MmmmApp {
       this.showNotice('That being is no longer available to ban.');
       return;
     }
-    const roomId = this.active?.config.roomId;
-    const inRoom = Boolean(
-      roomId &&
-        (this.active?.confirmed.includes(beingId) ||
-          this.active?.game?.players.includes(beingId) ||
-          this.active?.game?.roundPlayers.includes(beingId) ||
-          this.claims.get(roomId)?.has(beingId)),
-    );
     const bannedAt = Date.now();
     try {
       await saveBan({ humanId: beingId, publicKey, bannedAt });
@@ -696,7 +688,6 @@ export class MmmmApp {
     this.bans.set(beingId, { humanId: beingId, publicKey, bannedAt });
     this.applyBanState(beingId);
     this.broadcastBanChange();
-    if (!inRoom) this.showNotice('Banned. This being is hidden on this browser.');
   }
 
   private async unbanBeing(beingId: string): Promise<void> {
@@ -730,22 +721,25 @@ export class MmmmApp {
       this.selectedBeingId = null;
       this.modal = null;
     }
-    const roomId = this.active?.config.roomId;
-    const inRoom = Boolean(
-      roomId &&
-        (this.active?.confirmed.includes(beingId) ||
-          this.active?.game?.players.includes(beingId) ||
-          this.active?.game?.roundPlayers.includes(beingId) ||
-          this.claims.get(roomId)?.has(beingId)),
-    );
-    if (inRoom) {
-      this.leaveRoom(false);
-      this.showNotice('Banned. You left the room.');
+    if (this.active && !this.active.dead) {
+      this.excludeBannedFromLiveGame(beingId);
+      this.updateRoster();
     }
     this.mesh?.refreshSignallingPolicy();
     this.dirty = true;
     this.graphDirty = true;
+    this.showNotice('Banned. This being is hidden on this browser.');
     this.render();
+  }
+
+  private excludeBannedFromLiveGame(beingId: string): void {
+    const game = this.active?.game;
+    if (!game) return;
+    game.seals.delete(beingId);
+    game.reveals.delete(beingId);
+    game.roundPlayers = game.roundPlayers.filter((player) => player !== beingId);
+    if (game.phase === 'think') this.recomputeThinkEnd();
+    this.dirty = true;
   }
 
   private async handleMeshEnvelope(value: unknown): Promise<void> {
@@ -2891,7 +2885,10 @@ export class MmmmApp {
           <p class="mmmm-muted">${game.final.reason === 'abandoned' ? 'The room fell below two players. It is now dead.' : splits ? 'This full room splits into two rooms when the board closes.' : 'A new game starts automatically if two or more beings remain.'}</p>
           ${this.renderTarget(room.config.pointsTarget)}
           <div class="mmmm-score-list">
-            ${game.final.totals.map((entry) => `<div><span>${escapeHtml(this.beingLabel(entry.beingId))}</span><strong>${entry.total}${this.renderTargetDenominator(room.config.pointsTarget)}</strong></div>`).join('')}
+            ${game.final.totals
+              .filter((entry) => !this.isBanned(entry.beingId))
+              .map((entry) => `<div><span>${escapeHtml(this.beingLabel(entry.beingId))}</span><strong>${entry.total}${this.renderTargetDenominator(room.config.pointsTarget)}</strong></div>`)
+              .join('')}
           </div>
           <p class="mmmm-mono">${room.dead ? 'read-only record' : `${splits ? 'split' : 'next game'} in <span data-room-countdown="final">${Math.max(0, Math.ceil((game.finalUntil - this.now) / 1000))}s</span>`}</p>
           ${game.record ? `<button class="mmmm-chip" type="button" data-action="open-record" data-id="${escapeAttr(game.record.digest)}">open record</button>` : ''}
@@ -3024,11 +3021,13 @@ export class MmmmApp {
     totals: Map<string, number>,
     target: number,
   ): string {
-    const sorted = [...players].sort((left, right) => {
-      const totalLeft = totals.get(left) ?? 0;
-      const totalRight = totals.get(right) ?? 0;
-      return totalRight - totalLeft || left.localeCompare(right);
-    });
+    const sorted = [...players]
+      .filter((player) => !this.isBanned(player))
+      .sort((left, right) => {
+        const totalLeft = totals.get(left) ?? 0;
+        const totalRight = totals.get(right) ?? 0;
+        return totalRight - totalLeft || left.localeCompare(right);
+      });
     const self = this.mask!.humanId;
     const directPeers = new Set(this.mesh?.livePeerIds() ?? []);
     return `
@@ -3038,7 +3037,7 @@ export class MmmmApp {
             <h2 id="mmmm-players-title">beings</h2>
             <p class="mmmm-side-sub">one being is one browser identity</p>
           </div>
-          <span class="mmmm-side-note">${players.length}</span>
+          <span class="mmmm-side-note">${sorted.length}</span>
         </div>
         ${this.renderTarget(target)}
         <div class="mmmm-player-list">

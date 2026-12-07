@@ -431,3 +431,13 @@ not rewrite history without a reason.
     column on narrower panels and phones, where history stays below the word field as
     specified. The room panel can grow to 38rem before the 1180px breakpoint returns it to
     its previous 29rem ceiling. The map keeps its share of the viewport.
+
+## 2026-12-06 — A ban stays in the room
+
+72. **A ban no longer ejects the banner from the room.** This supersedes decision 36.
+    Banning a room-mate removes them from the live roster and the current round, drops their
+    seal and reveal, and recomputes the round. The banner stays in the room. If at least 2
+    confirmed players remain, play continues and the next round excludes the banned player.
+    If fewer remain, the normal abandoned/dead-room rules apply and the room stays visible as
+    a dead record. A ban never returns the banner to the world map. The room may still split
+    under the normal full-room rules when a game ends.
