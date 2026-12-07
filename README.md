@@ -98,6 +98,8 @@ The base is a permissionless, peer-to-peer rendezvous board.
 - A rendezvous is just beings announcing `GOING` to a channel at a time.
 - Each online being shows `direct` or `relay`. Relayed `PING`, `GOING`, and `MMMM` envelopes carry signed hop receipts, so the row can list observed relay peers; the seed is an ordinary hop. Paths are session-only observations of messages received from that being, never routing.
 - Images and live voice travel directly between browsers over WebRTC.
+- Any being can be banned locally. A ban is browser-wide, silent, one-way, not a report, and
+  drops that being's traffic and media without relaying it.
 - Local audio cues distinguish incoming media requests, voice start, and voice end.
 - The seed is a headless WebRTC peer with an ephemeral being identity. It appears as
   `seed: <domain>`, declares itself untrustable, is never verified or pinned, can replay
@@ -171,7 +173,9 @@ internet base.
   5–15. A room may also offer an optional live audio channel; audio is always off by default
   and each player opts in after joining.
 - Arriving clients join the open room with the fewest players automatically, or create and
-  join a five-player room when none is open.
+  join a five-player room when none is open. A client that stays alone in a waiting room for
+  8 seconds moves to a room with other players; if every other room is lone, the lowest room
+  ID stays and the higher room IDs move to it.
 - A game starts automatically with 2+ confirmed players. Players can join until the room is
   full; late joiners enter the next round.
 - A full room splits after its game into two child rooms: 5 players become 2+3, and 7 become
@@ -290,8 +294,8 @@ Alternatively use the production TLS deployment.
 - Messages dated more than one minute in the future are rejected. Ordinary phone/desktop
   clock skew up to one minute is tolerated; larger skew makes the affected request time out
   with a visible notice instead of hanging.
-- Personal being bans are specified in the base spec but not implemented yet. Auto-banning
-  peers that send invalid `PING` timestamps is a separate deferred feature.
+- Personal being bans are implemented and local to the browser profile. Auto-banning peers
+  that send invalid `PING` timestamps is a separate deferred feature.
 - MMMM rooms are live, but there is no global leaderboard or authoritative record store.
   Records are local transcripts with witness signatures. The World Map is local to the
   records and presence a peer has seen.

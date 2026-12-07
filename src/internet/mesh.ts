@@ -71,6 +71,7 @@ interface MeshOptions {
   budget: ConnectionBudget;
   bootstrapUrl: string;
   isVerified: (humanId: BeingId) => boolean;
+  isBanned: (humanId: BeingId) => boolean;
   verifiedOnlySignalling: () => boolean;
   isBusy: (humanId: BeingId) => boolean;
   onEnvelope: (value: unknown) => void;
@@ -237,7 +238,12 @@ export class MeshManager {
   }
 
   private canSignalTo(beingId: BeingId): boolean {
+    if (this.isBannedId(beingId)) return false;
     return !this.options.verifiedOnlySignalling() || this.options.isVerified(beingId);
+  }
+
+  private isBannedId(beingId: BeingId): boolean {
+    return beingId !== this.seedHumanId && this.options.isBanned(beingId);
   }
 
   get openPeerCount(): number {
@@ -336,6 +342,7 @@ export class MeshManager {
    */
   private rememberPeer(peer: MeshPeerInfo): void {
     if (peer.humanId === this.identity.humanId) return;
+    if (this.isBannedId(peer.humanId)) return;
     if (!this.registry.has(peer.humanId) && this.registry.size >= MAX_PEER_ANNOUNCEMENTS) {
       for (const humanId of this.registry.keys()) {
         if (this.peers.has(humanId)) continue;
@@ -780,6 +787,8 @@ export class MeshManager {
     if (envelope.type === 'GOING' && !isValidGoing(envelope)) return;
     if (envelope.type === 'SIGNAL' && Date.now() - envelope.createdAt > SIGNAL_TTL_MS) return;
     if (envelope.type === 'MMMM' && Date.now() - envelope.createdAt > MMMM_TTL_MS) return;
+    if (this.isBannedId(envelope.author)) return;
+    if (envelope.payload.type === 'SIGNAL' && this.isBannedId(envelope.payload.target)) return;
     if (
       envelope.payload.type === 'SIGNAL' &&
       (!this.canSignalTo(envelope.author) || !this.canSignalTo(envelope.payload.target))

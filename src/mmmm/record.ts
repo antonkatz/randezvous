@@ -371,6 +371,12 @@ export async function verifyRecordBody(
     }
   }
 
+  for (const roundNumber of evidence.keys()) {
+    if (!seenRounds.has(roundNumber)) {
+      return { ok: false, reason: 'A signed round is missing from the record.' };
+    }
+  }
+
   const expectedScores = [...totals]
     .map(([beingId, total]) => ({ beingId, total }))
     .sort((left, right) => left.beingId.localeCompare(right.beingId));

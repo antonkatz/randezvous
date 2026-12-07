@@ -9,6 +9,13 @@ export const MAX_NEW_ROOM_MAX_PLAYERS = 15;
 export const SPLIT_CAPACITY_GROWTH = 2;
 export const MIN_SPLIT_PLAYERS = 5;
 
+/** A lone room waits this long before it looks for company. */
+export const AUTO_MOVE_SETTLE_MS = 8_000;
+/** A target roster is fresh when every claim arrived this recently. */
+export const AUTO_MOVE_FRESH_MS = 4_000;
+/** A failed automatic move waits this long before trying again. */
+export const AUTO_MOVE_RETRY_MS = 5_000;
+
 const SPLIT_ROOM_DOMAIN = 'mmmm-room-split:v1';
 
 export interface AutoJoinCandidate {
@@ -85,4 +92,28 @@ export function chooseAutoJoinRoom(
     }
   }
   return best?.roomId ?? null;
+}
+
+/**
+ * Pick where a lone being should move. A room with 2+ players is the first
+ * choice because its occupants are not lone and do not move back. When only
+ * lone rooms remain, the lowest room ID is the anchor: it stays, and every
+ * higher room ID moves toward it. This order is one-way, so two lone beings
+ * cannot swap rooms even when they learn about each other at different times.
+ */
+export function chooseAutoMoveRoom(
+  selfRoomId: string,
+  candidates: readonly AutoJoinCandidate[],
+): string | null {
+  const others = candidates.filter((candidate) => candidate.roomId !== selfRoomId);
+  const busy = others.filter((candidate) => candidate.players >= 2);
+  if (busy.length > 0) return chooseAutoJoinRoom(busy);
+
+  let lowestLone = selfRoomId;
+  for (const candidate of others) {
+    if (candidate.players === 1 && candidate.roomId < lowestLone) {
+      lowestLone = candidate.roomId;
+    }
+  }
+  return lowestLone === selfRoomId ? null : lowestLone;
 }

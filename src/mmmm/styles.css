@@ -108,6 +108,7 @@ button {
 .mmmm-chip:focus-visible,
 .mmmm-room-row:focus-visible,
 .mmmm-record-row:focus-visible,
+.mmmm-video-button:focus-visible,
 .mmmm-dialog-close:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
@@ -371,6 +372,66 @@ button {
   font-size: 0.66rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.mmmm-side-title {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.mmmm-side-sub {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 0.66rem;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+}
+
+.mmmm-target {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0 0 0.8rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  background: rgb(255 255 255 / 24%);
+}
+
+.mmmm-target > strong {
+  color: var(--accent);
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 2.6rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  line-height: 0.82;
+}
+
+.mmmm-target-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.mmmm-target-copy b {
+  font-size: 0.7rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.mmmm-target-copy span {
+  color: var(--ink-quiet);
+  font-size: 0.68rem;
+  line-height: 1.35;
+}
+
+.mmmm-target-denominator {
+  color: var(--ink-faint);
+  font-size: 0.72em;
+  font-weight: 400;
 }
 
 .mmmm-muted {
@@ -785,8 +846,138 @@ button {
 
 .mmmm-group-word bdi,
 .mmmm-reveal strong bdi,
+.mmmm-history-word bdi,
 .mmmm-record-round bdi {
   unicode-bidi: isolate;
+}
+
+.mmmm-timeout-note {
+  margin: 0.65rem 0 0;
+  color: var(--accent);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.mmmm-game-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  align-items: start;
+  gap: 1rem 1.4rem;
+  margin-top: 1.2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.mmmm-game-meta > .mmmm-players,
+.mmmm-game-meta > .mmmm-round-history {
+  min-width: 0;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.mmmm-round-history {
+  margin-top: 1.2rem;
+}
+
+.mmmm-history-list {
+  display: flex;
+  max-height: 17rem;
+  flex-direction: column;
+  gap: 0.55rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mmmm-history-round {
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: rgb(255 255 255 / 14%);
+}
+
+.mmmm-history-round.is-current {
+  border-style: dashed;
+  border-color: var(--line-strong);
+  background: var(--accent-soft);
+}
+
+.mmmm-history-round.is-current .mmmm-history-head > span {
+  color: var(--accent);
+}
+
+.mmmm-history-note {
+  margin: 0.35rem 0 0;
+  color: var(--ink-quiet);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.mmmm-history-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.mmmm-history-head h3 {
+  margin: 0;
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 1.05rem;
+  font-weight: 400;
+}
+
+.mmmm-history-head > span {
+  color: var(--ink-faint);
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.mmmm-history-words {
+  margin-top: 0.35rem;
+}
+
+.mmmm-history-word {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.8rem;
+  padding: 0.3rem 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.74rem;
+}
+
+.mmmm-history-word:first-child {
+  border-top: 0;
+}
+
+.mmmm-history-word > span:first-child {
+  min-width: 0;
+  color: var(--ink-quiet);
+  overflow-wrap: anywhere;
+}
+
+.mmmm-history-word-value {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  text-align: right;
+}
+
+.mmmm-history-word-value bdi {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 1.05rem;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-history-word-value strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .mmmm-group-meta,
@@ -1141,6 +1332,281 @@ button {
   cursor: pointer;
 }
 
+/* The first-visit explainer. Shorts load only after a click, so the splash
+   itself stays light and does not contact a video player until asked. */
+.mmmm-welcome-backdrop {
+  padding: clamp(0.5rem, 2vw, 1.5rem);
+}
+
+.mmmm-welcome {
+  width: min(58rem, 100%);
+  max-height: calc(100svh - 1rem);
+  gap: clamp(1.2rem, 3vw, 1.75rem);
+  padding: clamp(1.2rem, 3.5vw, 2.4rem);
+  background:
+    radial-gradient(circle at 8% 0%, rgb(232 72 34 / 8%), transparent 34%),
+    var(--paper-raised);
+}
+
+.mmmm-welcome-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding-right: 2rem;
+}
+
+.mmmm-welcome h2 {
+  font-size: clamp(2.6rem, 6vw, 4.8rem);
+  line-height: 0.9;
+}
+
+.mmmm-welcome h2 em {
+  color: var(--accent);
+  font-weight: 400;
+}
+
+.mmmm-welcome-lead {
+  max-width: 46rem;
+  margin: 0;
+  color: var(--ink-quiet);
+  font-size: clamp(0.92rem, 1.7vw, 1.05rem);
+  line-height: 1.6;
+}
+
+.mmmm-welcome h3 {
+  margin: 0;
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: clamp(1.6rem, 3vw, 2.15rem);
+  font-weight: 400;
+  line-height: 1;
+}
+
+.mmmm-welcome-watch,
+.mmmm-welcome-how {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.mmmm-welcome-watch .mmmm-side-head {
+  align-items: flex-end;
+  margin-bottom: 0;
+}
+
+.mmmm-video-grid {
+  display: grid;
+  width: min(100%, 30rem);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(0.8rem, 2vw, 1.2rem);
+  margin: 0.15rem auto 0;
+}
+
+.mmmm-video {
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.mmmm-video-frame {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 9 / 16;
+  border: 1px solid var(--line-strong);
+  border-radius: 1rem;
+  background:
+    linear-gradient(180deg, rgb(21 19 16 / 8%), rgb(21 19 16 / 58%)),
+    radial-gradient(circle at 50% 22%, #3a444d, #151310 72%);
+  box-shadow: 0 14px 34px rgb(21 19 16 / 14%);
+}
+
+.mmmm-video-frame.is-playing {
+  background: #000;
+}
+
+.mmmm-video-button {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 1rem;
+  border: 0;
+  background-color: transparent;
+  background-position: center;
+  background-size: cover;
+  color: var(--paper);
+  cursor: pointer;
+}
+
+.mmmm-video-button::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgb(21 19 16 / 4%) 34%, rgb(21 19 16 / 76%));
+  content: '';
+}
+
+.mmmm-video-button:hover {
+  filter: brightness(1.04);
+}
+
+.mmmm-video-index,
+.mmmm-video-label,
+.mmmm-video-play {
+  position: absolute;
+  z-index: 1;
+}
+
+.mmmm-video-index {
+  top: 0.75rem;
+  left: 0.8rem;
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+}
+
+.mmmm-video-play {
+  top: 42%;
+  left: 50%;
+  display: grid;
+  width: 3.4rem;
+  height: 3.4rem;
+  place-items: center;
+  padding-left: 0.14rem;
+  border: 1px solid rgb(241 236 226 / 65%);
+  border-radius: 50%;
+  background: rgb(241 236 226 / 92%);
+  color: var(--ink);
+  font-size: 0.9rem;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 10px 30px rgb(21 19 16 / 24%);
+}
+
+.mmmm-video-label {
+  bottom: 0.9rem;
+  left: 1rem;
+  right: 1rem;
+  font-size: 0.64rem;
+  letter-spacing: 0.1em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.mmmm-video-frame iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.mmmm-video-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--ink-faint);
+  font-size: 0.6rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.mmmm-video-meta a {
+  flex-shrink: 0;
+  text-decoration: none;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.mmmm-welcome-steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: mmmm-step;
+}
+
+.mmmm-welcome-steps li {
+  position: relative;
+  padding: 0.1rem 0 0.1rem 2.25rem;
+  color: var(--ink-quiet);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  counter-increment: mmmm-step;
+}
+
+.mmmm-welcome-steps li::before {
+  position: absolute;
+  top: 0.12rem;
+  left: 0;
+  color: var(--accent);
+  content: counter(mmmm-step, decimal-leading-zero);
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.mmmm-welcome-steps strong {
+  display: block;
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+
+.mmmm-welcome-steps em {
+  color: var(--ink);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.mmmm-welcome-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.mmmm-welcome-actions .mmmm-muted {
+  max-width: 30rem;
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.mmmm-welcome-foot {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 0.66rem;
+  letter-spacing: 0.03em;
+}
+
+.mmmm-welcome-foot strong {
+  color: var(--ink-quiet);
+}
+
+@media (max-width: 620px) {
+  .mmmm-welcome-head {
+    padding-right: 1.5rem;
+  }
+
+  .mmmm-welcome-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .mmmm-welcome-actions .mmmm-button {
+    width: 100%;
+  }
+
+  .mmmm-video-play {
+    width: 2.8rem;
+    height: 2.8rem;
+  }
+}
+
 .mmmm-record-dialog {
   width: min(42rem, 100%);
 }
@@ -1314,11 +1780,17 @@ button {
 
 .mmmm-main.is-playing {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(21rem, 29rem);
+  grid-template-columns: minmax(0, 1fr) minmax(22rem, 38rem);
   grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
   gap: clamp(1rem, 2.5vw, 1.8rem);
   min-height: 0;
+}
+
+@media (max-width: 1180px) {
+  .mmmm-main.is-playing {
+    grid-template-columns: minmax(0, 1fr) minmax(21rem, 29rem);
+  }
 }
 
 .mmmm-main.is-playing .mmmm-landing {

@@ -1,5 +1,5 @@
 import { createIdentity } from './crypto';
-import { randomTransferId } from './ids';
+import { isCanonicalId, randomTransferId } from './ids';
 import { NICKNAME_MAX_LENGTH, normalizeNickname } from './nickname';
 import {
   MAX_STORED_RELAY_SEEN,
@@ -8,6 +8,7 @@ import {
   type RelaySeenEntry,
 } from './relay-stats';
 import type {
+  BanRecord,
   Envelope,
   MaskRecord,
   MaskState,
@@ -19,7 +20,7 @@ import type {
 } from './types';
 
 const DB_NAME = 'rdz';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const LEGACY_IDENTITY_STORE = 'identity';
 const MASK_STORE = 'masks';
 const META_STORE = 'meta';
@@ -30,6 +31,8 @@ const MESSAGE_STORE = 'messages';
 const PEER_STORE = 'peerRegistry';
 const RELAY_COUNTER_STORE = 'relayCounter';
 const RELAY_SEEN_STORE = 'relaySeen';
+const BAN_STORE = 'bans';
+export const MAX_BANS = 1024;
 const RELAY_COUNTER_ID = 'browser';
 const PEER_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PEER_RECORDS = 512;
@@ -82,6 +85,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(RELAY_SEEN_STORE)) {
         db.createObjectStore(RELAY_SEEN_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(BAN_STORE)) {
+        db.createObjectStore(BAN_STORE, { keyPath: 'humanId' });
       }
     };
     request.onerror = () => reject(request.error ?? new Error('Could not open local storage.'));
@@ -352,6 +358,35 @@ export async function removePin(channelId: string): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(PIN_STORE, 'readwrite');
   tx.objectStore(PIN_STORE).delete(channelId);
+  await transactionDone(tx);
+}
+
+export async function loadBans(): Promise<BanRecord[]> {
+  const db = await openDb();
+  const records = (await request(
+    db.transaction(BAN_STORE, 'readonly').objectStore(BAN_STORE).getAll(),
+  )) as BanRecord[];
+  return records.filter(
+    (record) =>
+      isCanonicalId(record.humanId) &&
+      typeof record.publicKey === 'string' &&
+      record.publicKey.length > 0 &&
+      Number.isSafeInteger(record.bannedAt) &&
+      record.bannedAt > 0,
+  );
+}
+
+export async function saveBan(record: BanRecord): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(BAN_STORE, 'readwrite');
+  tx.objectStore(BAN_STORE).put(record);
+  await transactionDone(tx);
+}
+
+export async function deleteBan(humanId: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(BAN_STORE, 'readwrite');
+  tx.objectStore(BAN_STORE).delete(humanId);
   await transactionDone(tx);
 }
 

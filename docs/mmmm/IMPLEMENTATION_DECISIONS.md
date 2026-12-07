@@ -319,8 +319,9 @@ not rewrite history without a reason.
     closes, and a player without a valid reveal scores 0. Completed rounds move down into a
     newest-first history for the current game, separated and labelled by round, reset when a
     new game starts, and kept visible through the final board. This supersedes decision 11's
-    separate 5-second reveal grace and 5-second result pause; the implementation must use
-    the single window and render the history.
+    separate 5-second reveal grace and 5-second result pause. A peer that receives the next
+    `round-start` before its own reveal window closes scores the current round before
+    applying it, so a faster peer cannot skip a completed round from totals or history.
 57. **The map dock and the room panel split the viewport on small screens.** While a room is
     open, the game shell fills `100svh` and the room panel owns vertical scrolling, so page
     scroll cannot carry the canvas away. Upright phones get a pinned map dock of roughly one
@@ -329,3 +330,104 @@ not rewrite history without a reason.
     drops below a usable strip. Compact dock canvases omit room detail text to keep labels
     readable. This refines decision 55 and supersedes decision 53's pause on entering a room;
     the map still pauses for reduced motion and a hidden tab.
+
+## 2026-12-06 — Word display and record evidence hardening
+
+58. **Word normalization is bounded before NFKC.** `normalizeWord` rejects input longer than
+    256 UTF-16 units before normalizing. This is deliberately generous: 32 decomposed Hangul
+    syllables need 96 units, and other composition sequences fit well inside the bound. The
+    existing 32-code-point cap still decides validity. The 200 KB envelope cap no longer
+    forces NFKC work on an oversized reveal.
+59. **Invisible and enclosing marks are rejected.** After the character allowlist,
+    `normalizeWord` rejects `Default_Ignorable_Code_Point` and `Me` (enclosing mark). That
+    removes variation selectors, combining grapheme joiners, enclosing circles, and the
+    keycap sequence that previously rendered as an emoji. Right-to-left letters remain valid;
+    display isolation handles them.
+60. **Word surfaces are bidirectional-isolated and wrap.** Live reveal words, result group
+    words, and record transcript words are wrapped in `<bdi>`, with `unicode-bidi: isolate`
+    made explicit. `.mmmm-group-word` and record transcript lines use
+    `overflow-wrap: anywhere`, so a 32-code-point token cannot widen the panel.
+61. **Record bodies are checked against signed evidence.** `verifyRecordBody` verifies every
+    envelope first, indexes signed seals and reveals by round, and then requires each body
+    seal/reveal to match a signed counterpart when that round has evidence. Every signed
+    seal/reveal present must also appear in the body. Body words are re-normalized even for
+    rounds whose envelopes were pruned. Duplicate round numbers, seals, and reveals are
+    rejected. Rounds with no retained envelopes still verify their canonical words and score
+    math, which keeps pruned legacy records readable.
+62. **Regression coverage.** Unit tests cover bidi controls, zero-width characters,
+    variation selectors, enclosing marks, keycaps, markup-shaped input, preserved RTL words,
+    decomposed Hangul, combining-mark spam, and the oversized input bound. Record tests cover
+    canonical words, rewritten seals/reveals, and duplicate rounds. The group MMMM E2E suite
+    asserts `<bdi>` isolation and `overflow-wrap: anywhere` on a revealed RTL word.
+
+## 2026-12-06 — Minimum round participation and timeout
+
+63. **A round waits for a second word and times out the game after five minutes.** The think
+    phase does not end with fewer than two valid seals. If the normal clock expires with 0 or
+    1 seals, the phase stays open; a second seal ends it immediately without restarting or
+    extending the expired deadline. If the round still has fewer than two seals five minutes
+    after its canonical round start, the game ends as abandoned. Every client leaves the
+    room, returns to the world map, suppresses automatic entry, and marks the room dead with
+    its records. The timeout is recorded as an abandonment; it adds no envelope kind or wire
+    reason.
+
+## 2026-12-06 — Lone-room consolidation
+
+64. **Lone rooms move toward a stable room-ID anchor.** A waiting room that has had exactly
+    one confirmed player for 8 seconds looks for company. It prefers an open room with 2+
+    fresh live participants, choosing the fewest players and then the lower room ID; a room
+    with 2+ players has no lone occupant to move back. If every other target is lone, the
+    lowest-ID lone room stays and only higher-ID lone rooms move to it. This makes solo moves
+    one-way in room-ID order, so two lone clients cannot swap rooms even when their roster
+    views arrive at different times. A 4-second freshness check on every target roster keeps
+    a departed player's 8-second claim from making a lone room look busy, and a failed target
+    is retried after 5 seconds without a join error. The move uses the ordinary leave-and-join
+    path and adds no envelope kind.
+65. **The lowest being ID is not the initiator.** Making the lowest being initiate would work
+    only while every client has the same view: a client that has not yet seen the lower being
+    can still move, and an initiator that leaves also removes the anchor. The room ID is
+    immutable and already orders automatic joins, so it is the anchor. Being IDs remain the
+    starter order for game and round starts, where the fallback delays already handle a
+    missing or slow starter.
+
+## 2026-12-06 — First-visit welcome
+
+66. **A local welcome explains the game before automatic entry.** A first visit opens a
+    dismissible splash over the world map with a short explanation, two live-game examples
+    from YouTube Shorts, and the round flow. The splash pauses automatic room entry until it
+    is dismissed so the game clock cannot run behind an unread screen. Dismissing it writes
+    `mmmm-welcome-seen-v1` to local storage; later loads go straight to the map. A **how it
+    works** action in the top bar reopens the same splash. The Shorts show only a local
+    poster until the player clicks one, then load a `youtube-nocookie.com` iframe with
+    autoplay. The splash adds no envelope, record, room, or storage row and has no effect on
+    gameplay, scoring, or trust.
+
+## 2026-12-06 — Being labels, visible history, and the target race
+
+67. **Player-facing copy says beings, not minds.** The room scoreboard heading, sealed count,
+    result groups, waiting copy, timeout notice, and hero tagline use **being/beings**, the
+    base's identity term. The scoreboard subtitle explains that one being is one browser
+    identity. The product name **Massively Multiplayer Mind Meld** and its `MMMM` wordmark
+    keep their name.
+68. **The round history exists from the first round.** The history panel is rendered for
+    every live game, including an empty or single-round game. The current round sits at the
+    top as a dashed entry with its phase and sealed count; completed rounds follow newest
+    first. During a short result phase the just-finished round is no longer sliced out of
+    the list, so history does not blink out when a round completes. The list is a labelled
+    `<ol>` so assistive technology reads it as rounds, not decorative text.
+69. **The target is part of the scoreboard.** A large card above the being rows reads
+    **points to win**, and every row shows `score / target`. The final board repeats the
+    target and the same denominators. This makes the distance to a win visible without
+    reading the room subtitle.
+70. **A received game end cannot erase the round it ends.** The starter can publish
+    `game-end` before a slower peer has closed its own reveal window. The receiving peer now
+    holds the signed end as pending, finishes the local round first, and only then applies
+    the final scores and phase. If the game end arrives during the think phase with two
+    seals, the round is closed first and the local reveal gets a short echo window. A
+    duplicate end or an end before any round still falls through to the direct final board,
+    so no game hangs.
+71. **The standings and history share a row.** On a wide room panel the being scoreboard and
+    round history are two columns in one `.mmmm-game-meta` grid; the grid collapses to one
+    column on narrower panels and phones, where history stays below the word field as
+    specified. The room panel can grow to 38rem before the 1180px breakpoint returns it to
+    its previous 29rem ceiling. The map keeps its share of the viewport.

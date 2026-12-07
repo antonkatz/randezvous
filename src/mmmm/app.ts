@@ -23,9 +23,9 @@ import {
   type MeshStatus,
   type PeerRoute,
 } from '../internet/mesh';
-import { loadMaskState, loadVerifications } from '../internet/store';
+import { loadMaskState, loadBans, loadVerifications, saveBan, deleteBan, MAX_BANS } from '../internet/store';
 import { stripRelayReceipts } from '../internet/relay-receipts';
-import type { Envelope, MaskRecord, VerificationRecord } from '../internet/types';
+import type { BanRecord, Envelope, MaskRecord, VerificationRecord } from '../internet/types';
 import { AudioChannel, type AudioChannelState } from './audio';
 import {
   formatEventCountdown,
@@ -56,13 +56,15 @@ import {
   gameWinner,
   lowestBeing,
   normalizeWord,
-  REVEAL_GRACE_MS,
-  RESULT_PAUSE_MS,
+  REVEAL_WINDOW_MS,
   ROOM_ANNOUNCEMENT_TTL_MS,
   ROOM_REFRESH_MS,
   ROSTER_INTERVAL_MS,
   ROSTER_LIVE_MS,
   ROSTER_SETTLE_MS,
+  roundHasMinimumSeals,
+  roundTimedOut,
+  roundTimeoutAt,
   scoreReveals,
   sortedRoster,
   THINK_BASE_MS,
@@ -89,8 +91,12 @@ import {
   type RoundRecord,
 } from './record';
 import {
+  AUTO_MOVE_FRESH_MS,
+  AUTO_MOVE_RETRY_MS,
+  AUTO_MOVE_SETTLE_MS,
   canSplitRoom,
   chooseAutoJoinRoom,
+  chooseAutoMoveRoom,
   isNewRoomMaxPlayers,
   splitRoomConfig,
   splitRoster,
@@ -109,6 +115,7 @@ import {
 } from './store';
 
 const CREATE_DISCOVERY_MS = 3_000;
+const BAN_CHANNEL_NAME = 'rdz-bans';
 const TICK_MS = 250;
 const MAX_PENDING = 64;
 const MAX_NOTICES = 3;
@@ -116,6 +123,11 @@ const MAX_ROOM_CLAIMS = 512;
 const MAX_ROOMS = 512;
 const MAX_ONLINE_BEINGS = 2048;
 const RECORD_CHUNK_BYTES = 32 * 1024;
+const WELCOME_SEEN_KEY = 'mmmm-welcome-seen-v1';
+const WELCOME_SHORTS = [
+  { id: 'WsLqI-i7wmU', label: 'example one' },
+  { id: 'sMQcO00ecmw', label: 'example two' },
+] as const;
 
 interface ClaimState {
   claim: RosterClaim;
@@ -169,8 +181,10 @@ interface LiveGame {
   totals: Map<string, number>;
   roundResult: RoundResult | null;
   rounds: RoundRecord[];
+  waitingShown: boolean;
   envelopes: Envelope[];
   final: { winner: string | null; totals: Array<{ beingId: string; total: number }>; reason: 'target' | 'abandoned' } | null;
+  pendingEnd: GameEndPayload | null;
   endedAt: number | null;
   record: GameRecord | null;
   endPublished: boolean;
@@ -207,7 +221,7 @@ interface PendingRecord {
   count: number;
 }
 
-type ModalKind = 'create' | 'room' | 'record' | 'being' | null;
+type ModalKind = 'welcome' | 'create' | 'room' | 'record' | 'being' | 'ban' | 'bans' | null;
 
 export class MmmmApp {
   private readonly root: HTMLElement;
@@ -223,6 +237,10 @@ export class MmmmApp {
   private deadRooms = new Map<string, DeadRoomRecord>();
   private registrations = new Set<string>();
   private presence = new Map<string, number>();
+  private beingKeys = new Map<string, string>();
+  private bans = new Map<string, BanRecord>();
+  private banChannel: BroadcastChannel | null = null;
+  private localMaskIds = new Set<string>();
   private events: EventSnapshot | null = null;
   private active: ActiveRoomState | null = null;
   private selectedRoomId: string | null = null;
@@ -232,7 +250,10 @@ export class MmmmApp {
   private notices: Notice[] = [];
   private pending = new Map<string, Envelope>();
   private pendingRecords = new Map<string, PendingRecord>();
-  private playerCountCache = new Map<string, { key: string; count: number }>();
+  private playerCountCache = new Map<
+    string,
+    { key: string; count: number; players: string[] }
+  >();
   private graph: WorldMap | null = null;
   private audio: AudioChannel | null = null;
   private untrustable = new Set<string>();
@@ -251,6 +272,8 @@ export class MmmmApp {
   private lastEventState = '';
   private createDismissed = false;
   private autoEntered = false;
+  private welcomeSeen = false;
+  private autoMoveBlockedUntil = 0;
   private discoveryAt = 0;
   private initialRender = false;
   private focusDialog = false;
@@ -268,6 +291,15 @@ export class MmmmApp {
     const state = await loadMaskState();
     this.mask = state.masks.find((mask) => mask.id === state.activeMaskId) ?? state.masks[0] ?? null;
     if (!this.mask) throw new Error('No active mask is available.');
+    this.welcomeSeen = readWelcomeSeen();
+    this.localMaskIds = new Set(state.masks.map((mask) => mask.humanId));
+    this.bans = new Map((await loadBans()).map((ban) => [ban.humanId, ban]));
+    try {
+      this.banChannel = new BroadcastChannel(BAN_CHANNEL_NAME);
+      this.banChannel.onmessage = () => void this.reloadBans();
+    } catch {
+      this.banChannel = null;
+    }
     this.verifications = await loadVerifications(this.mask.id).catch(
       () => new Map<string, VerificationRecord>(),
     );
@@ -292,6 +324,10 @@ export class MmmmApp {
       onNotice: (text) => this.showNotice(text),
     });
     this.discoveryAt = Date.now();
+    if (!this.welcomeSeen) {
+      this.modal = 'welcome';
+      this.focusDialog = true;
+    }
     this.renderShell();
     this.startMesh();
     this.startTimers();
@@ -305,6 +341,8 @@ export class MmmmApp {
     window.clearInterval(this.pingTimer);
     window.removeEventListener('resize', this.handleViewportChange);
     window.visualViewport?.removeEventListener('resize', this.handleViewportChange);
+    this.banChannel?.close();
+    this.banChannel = null;
     this.audio?.disable(false);
     this.graph?.destroy();
     this.mesh?.stop();
@@ -325,6 +363,8 @@ export class MmmmApp {
             <span class="mmmm-mask-emoji">${escapeHtml(formatEmoji(shortEmoji(emoji, 6)))}</span>
             <span class="mmmm-mask-words">${escapeHtml(shortWords(words, 3).join(' '))}</span>
           </span>
+          <button class="mmmm-chip mmmm-welcome-open" type="button" data-action="open-welcome" aria-haspopup="dialog">how it works</button>
+          <button class="mmmm-chip" type="button" data-action="open-bans" data-region="bans"${this.bans.size > 0 ? '' : ' hidden'}>banned ${this.bans.size}</button>
           <span class="mmmm-version">v${escapeHtml(version)}</span>
         </header>
 
@@ -334,7 +374,7 @@ export class MmmmApp {
               <div class="mmmm-graph-head">
                 <div>
                   <p class="mmmm-eyebrow">the world map</p>
-                  <h1>Every mind,<br /><em>connected by words.</em></h1>
+                  <h1>Every being,<br /><em>connected by words.</em></h1>
                 </div>
                 <button class="mmmm-button" type="button" data-action="create-room">create a room</button>
               </div>
@@ -356,7 +396,7 @@ export class MmmmApp {
         </main>
 
         <footer class="mmmm-footer">
-          <span>No accounts. No server game state. One word at a time.</span>
+          <span>No accounts. No server game state.</span>
           <span><a href="/internet/">the internet base</a> · rooms · 5 default players · 25 default points</span>
         </footer>
 
@@ -398,6 +438,7 @@ export class MmmmApp {
       budget: this.budget,
       bootstrapUrl: resolveBootstrapUrl(),
       isVerified: () => true,
+      isBanned: (humanId) => this.isBanned(humanId),
       verifiedOnlySignalling: () => false,
       isBusy: () => false,
       onEnvelope: (value) => void this.handleMeshEnvelope(value),
@@ -454,6 +495,7 @@ export class MmmmApp {
       if (this.mesh?.seedConnected) this.mesh.requestSeedEvents();
     }
     this.maybeAutoEnterRoom();
+    this.maybeAutoMoveRoom();
     if (this.now - this.lastGraphTick >= 1_000) {
       this.lastGraphTick = this.now;
       this.graphDirty = true;
@@ -479,7 +521,13 @@ export class MmmmApp {
     for (const node of this.root.querySelectorAll<HTMLElement>('[data-room-countdown]')) {
       if (!game) continue;
       const until =
-        node.dataset.roomCountdown === 'result' ? game.resultUntil : game.finalUntil;
+        node.dataset.roomCountdown === 'reveal'
+          ? game.revealEnd
+          : node.dataset.roomCountdown === 'result'
+            ? game.resultUntil
+            : node.dataset.roomCountdown === 'timeout'
+              ? roundTimeoutAt(game.roundStartedAt)
+              : game.finalUntil;
       node.textContent = `${Math.max(0, Math.ceil((until - this.now) / 1000))}s`;
     }
     for (const node of this.root.querySelectorAll<HTMLElement>('[data-event-countdown]')) {
@@ -577,9 +625,134 @@ export class MmmmApp {
     if (changed) this.graphDirty = true;
   }
 
+  private isBanned(beingId: string): boolean {
+    return beingId !== this.mesh?.seedBeingId && this.bans.has(beingId);
+  }
+
+  private async reloadBans(): Promise<void> {
+    try {
+      const records = await loadBans();
+      const next = new Map(records.map((ban) => [ban.humanId, ban]));
+      const added = [...next.keys()].filter((beingId) => !this.bans.has(beingId));
+      this.bans = next;
+      for (const beingId of added) this.applyBanState(beingId);
+      this.dirty = true;
+      this.graphDirty = true;
+      this.render();
+    } catch {
+      // Bans are best effort; a storage read failure must not stop the mesh.
+    }
+  }
+
+  private broadcastBanChange(): void {
+    try {
+      this.banChannel?.postMessage('changed');
+    } catch {
+      // Cross-tab propagation is best effort.
+    }
+  }
+
+  private async banBeing(beingId: string): Promise<void> {
+    if (
+      beingId === this.mask?.humanId ||
+      this.localMaskIds.has(beingId) ||
+      beingId === this.mesh?.seedBeingId
+    ) {
+      this.showNotice('That being cannot be banned from here.');
+      return;
+    }
+    if (this.isBanned(beingId)) return;
+    if (this.bans.size >= MAX_BANS) {
+      this.showNotice('The ban list is full. Unban someone before adding another.');
+      return;
+    }
+    const publicKey =
+      this.beingKeys.get(beingId) ??
+      [...this.claims.values()]
+        .map((claims) => claims.get(beingId)?.publicKey)
+        .find((key) => Boolean(key)) ??
+      this.records
+        .flatMap((record) => record.envelopes)
+        .find((envelope) => envelope.author === beingId)?.publicKey;
+    if (!publicKey) {
+      this.showNotice('That being is no longer available to ban.');
+      return;
+    }
+    const roomId = this.active?.config.roomId;
+    const inRoom = Boolean(
+      roomId &&
+        (this.active?.confirmed.includes(beingId) ||
+          this.active?.game?.players.includes(beingId) ||
+          this.active?.game?.roundPlayers.includes(beingId) ||
+          this.claims.get(roomId)?.has(beingId)),
+    );
+    const bannedAt = Date.now();
+    try {
+      await saveBan({ humanId: beingId, publicKey, bannedAt });
+    } catch {
+      this.showNotice('Could not save the ban.');
+      return;
+    }
+    this.bans.set(beingId, { humanId: beingId, publicKey, bannedAt });
+    this.applyBanState(beingId);
+    this.broadcastBanChange();
+    if (!inRoom) this.showNotice('Banned. This being is hidden on this browser.');
+  }
+
+  private async unbanBeing(beingId: string): Promise<void> {
+    try {
+      await deleteBan(beingId);
+    } catch {
+      this.showNotice('Could not remove the ban.');
+      return;
+    }
+    this.bans.delete(beingId);
+    this.broadcastBanChange();
+    this.showNotice('Unbanned. The being can appear again on its next announcement.');
+    this.dirty = true;
+    this.graphDirty = true;
+    this.render();
+  }
+
+  private applyBanState(beingId: string): void {
+    this.presence.delete(beingId);
+    this.untrustable.delete(beingId);
+    for (const byRoom of this.claims.values()) byRoom.delete(beingId);
+    for (const [roomId, room] of [...this.rooms]) {
+      if (room.author !== beingId) continue;
+      this.rooms.delete(roomId);
+      this.roomEnvelopes.delete(roomId);
+    }
+    for (const [digest, pending] of [...this.pendingRecords]) {
+      if (pending.from === beingId) this.pendingRecords.delete(digest);
+    }
+    if (this.selectedBeingId === beingId) {
+      this.selectedBeingId = null;
+      this.modal = null;
+    }
+    const roomId = this.active?.config.roomId;
+    const inRoom = Boolean(
+      roomId &&
+        (this.active?.confirmed.includes(beingId) ||
+          this.active?.game?.players.includes(beingId) ||
+          this.active?.game?.roundPlayers.includes(beingId) ||
+          this.claims.get(roomId)?.has(beingId)),
+    );
+    if (inRoom) {
+      this.leaveRoom(false);
+      this.showNotice('Banned. You left the room.');
+    }
+    this.mesh?.refreshSignallingPolicy();
+    this.dirty = true;
+    this.graphDirty = true;
+    this.render();
+  }
+
   private async handleMeshEnvelope(value: unknown): Promise<void> {
     const envelope = await verifyEnvelope(value);
     if (!envelope || !isNotFromFuture(envelope)) return;
+    if (this.isBanned(envelope.author)) return;
+    this.beingKeys.set(envelope.author, envelope.publicKey);
     if (envelope.type === 'PING') {
       if (envelope.payload.type === 'PING' && envelope.payload.untrustable === true) {
         this.untrustable.add(envelope.author);
@@ -594,6 +767,7 @@ export class MmmmApp {
   }
 
   private async handleGameEnvelope(envelope: Envelope, local: boolean): Promise<void> {
+    if (this.isBanned(envelope.author)) return;
     const game = gameFromEnvelope(envelope);
     if (!game) return;
     if (game.kind === 'room') {
@@ -695,19 +869,24 @@ export class MmmmApp {
   private handleRoster(envelope: Envelope, payload: RosterClaim): void {
     const now = this.now;
     if (now - envelope.createdAt > 5 * 60_000) return;
-    let byRoom = this.claims.get(payload.roomId);
+    if (this.isBanned(envelope.author)) return;
+    const claim: RosterClaim = {
+      ...payload,
+      players: payload.players.filter((player) => !this.isBanned(player)),
+    };
+    let byRoom = this.claims.get(claim.roomId);
     if (!byRoom) {
       byRoom = new Map();
-      this.claims.set(payload.roomId, byRoom);
+      this.claims.set(claim.roomId, byRoom);
     }
     const existing = byRoom.get(envelope.author);
-    if (existing && existing.claim.observedAt >= payload.observedAt) return;
+    if (existing && existing.claim.observedAt >= claim.observedAt) return;
     const receivedAt = Date.now();
     const continuing = Boolean(
       existing && receivedAt - existing.receivedAt <= ROSTER_LIVE_MS,
     );
     byRoom.set(envelope.author, {
-      claim: payload,
+      claim,
       publicKey: envelope.publicKey,
       createdAt: envelope.createdAt,
       receivedAt,
@@ -719,7 +898,7 @@ export class MmmmApp {
       )[0];
       if (oldest) byRoom.delete(oldest[0]);
     }
-    if (this.active?.config.roomId === payload.roomId) {
+    if (this.active?.config.roomId === claim.roomId) {
       this.updateRoster();
       this.considerRoomPeers();
     }
@@ -735,15 +914,16 @@ export class MmmmApp {
     const room = this.active;
     if (!room || room.dead || room.config.roomId !== payload.roomId) return;
     if (room.game) return;
-    if (payload.players.length < 2) return;
+    const players = payload.players.filter((player) => !this.isBanned(player));
+    if (players.length < 2) return;
     const totals = new Map<string, number>();
-    for (const player of payload.players) totals.set(player, 0);
+    for (const player of players) totals.set(player, 0);
     room.game = {
       gameId: payload.gameId,
-      players: [...payload.players],
+      players,
       startedAt: payload.startedAt,
       round: 0,
-      roundPlayers: [...payload.players],
+      roundPlayers: [...players],
       roundStartedAt: 0,
       phase: 'waiting',
       thinkEnd: 0,
@@ -761,8 +941,10 @@ export class MmmmApp {
       totals,
       roundResult: null,
       rounds: [],
+      waitingShown: false,
       envelopes: [stripRelayReceipts(envelope)],
       final: null,
+      pendingEnd: null,
       endedAt: null,
       record: null,
       endPublished: false,
@@ -781,15 +963,24 @@ export class MmmmApp {
     const room = this.active;
     const game = room?.game;
     if (!room || !game || room.dead || game.gameId !== payload.gameId) return;
+    if (game.phase === 'final') return;
     if (game.round > 0 && payload.round <= game.round) return;
-    for (const player of payload.players) {
+    // A faster peer can publish the next round before this client's five-second
+    // reveal window closes. Close and score the current round first so its
+    // words and points enter the history instead of being skipped.
+    if (payload.round > game.round && game.phase === 'reveal') {
+      this.computeResult();
+      if (this.active?.game?.phase === 'final') return;
+    }
+    const players = payload.players.filter((player) => !this.isBanned(player));
+    for (const player of players) {
       if (!game.players.includes(player)) {
         game.players.push(player);
         game.totals.set(player, 0);
       }
     }
     game.round = payload.round;
-    game.roundPlayers = [...payload.players];
+    game.roundPlayers = players;
     game.roundStartedAt = envelope.createdAt;
     game.phase = 'think';
     game.thinkEnd = envelope.createdAt + THINK_BASE_MS;
@@ -805,10 +996,11 @@ export class MmmmApp {
     game.lastSealRetry = 0;
     game.lastRevealRetry = 0;
     game.roundResult = null;
+    game.waitingShown = false;
     game.nextRoundAttempted = 0;
     this.addGameEnvelope(envelope);
     this.dirty = true;
-    if (this.mask && payload.players.includes(this.mask.humanId)) {
+    if (this.mask && players.includes(this.mask.humanId)) {
       void this.publishRoster();
     }
   }
@@ -877,6 +1069,31 @@ export class MmmmApp {
       return;
     }
     if (game.final?.reason === 'abandoned') return;
+    const roundFinalized = game.rounds.some((round) => round.round === game.round);
+    const canFinishLocalRound =
+      game.phase === 'reveal' ||
+      (game.phase === 'think' && roundHasMinimumSeals(game.seals.size));
+    if (!roundFinalized && game.round > 0 && canFinishLocalRound) {
+      // The starter can publish the final scores before this peer has closed
+      // its own reveal window. Keep the signed end and finish the round first
+      // so the game history does not vanish on the receiving peer.
+      game.pendingEnd = payload;
+      this.addGameEnvelope(envelope);
+      if (game.phase === 'think') {
+        this.endThink();
+        // Leave a moment for the local reveal to echo through the mesh.
+        game.revealEnd = this.now + 1_000;
+      }
+      if (
+        game.phase === 'reveal' &&
+        (this.now >= game.revealEnd || game.reveals.size >= game.roundPlayers.length)
+      ) {
+        this.computeResult();
+      } else {
+        this.dirty = true;
+      }
+      return;
+    }
     game.phase = 'final';
     game.endedAt = envelope.createdAt;
     game.finalUntil = envelope.createdAt + FINAL_PAUSE_MS;
@@ -931,7 +1148,15 @@ export class MmmmApp {
         game.lastSealRetry = this.now;
         void this.mesh?.publish(game.localSealEnvelope);
       }
-      if (this.now >= game.thinkEnd) this.endThink();
+      if (roundTimedOut(game.roundStartedAt, game.seals.size, this.now)) {
+        void this.timeoutRound(game);
+        return;
+      }
+      if (!roundHasMinimumSeals(game.seals.size) && this.now >= game.thinkEnd && !game.waitingShown) {
+        game.waitingShown = true;
+        this.dirty = true;
+      }
+      if (roundHasMinimumSeals(game.seals.size) && this.now >= game.thinkEnd) this.endThink();
       return;
     }
     if (game.phase === 'reveal') {
@@ -957,9 +1182,9 @@ export class MmmmApp {
 
   private endThink(): void {
     const game = this.active?.game;
-    if (!game || game.phase !== 'think') return;
+    if (!game || game.phase !== 'think' || !roundHasMinimumSeals(game.seals.size)) return;
     game.phase = 'reveal';
-    game.revealEnd = Math.max(this.now, game.thinkEnd) + REVEAL_GRACE_MS;
+    game.revealEnd = Math.max(this.now, game.thinkEnd) + REVEAL_WINDOW_MS;
     if (game.localSeal && !game.localRevealPublished && this.mask) {
       game.localRevealPublished = true;
       const reveal: RevealPayload = {
@@ -1016,16 +1241,30 @@ export class MmmmApp {
     };
     game.rounds.push(roundRecord);
     game.roundResult = result;
-    const end = gameWinner(game.totals, room.config.pointsTarget);
+    const pendingEnd = game.pendingEnd;
+    game.pendingEnd = null;
+    if (pendingEnd) {
+      for (const entry of pendingEnd.scores) game.totals.set(entry.beingId, entry.total);
+    }
+    const end = pendingEnd
+      ? { ended: true, winner: pendingEnd.winner, totals: pendingEnd.scores }
+      : gameWinner(game.totals, room.config.pointsTarget);
     if (end.ended) {
       game.phase = 'final';
       game.finalUntil = this.now + FINAL_PAUSE_MS;
       game.final = { winner: end.winner, totals: end.totals, reason: 'target' };
       game.splitPending = canSplitRoom(room.config.maxPlayers, room.confirmed.length);
-      this.maybePublishGameEnd();
+      if (pendingEnd) {
+        void this.saveGameRecordIfNeeded('target', true);
+      } else {
+        this.maybePublishGameEnd();
+      }
     } else {
+      // The reveal window already showed the result. The next round is due as
+      // soon as the window closes; this short result phase covers relay delay.
       game.phase = 'result';
-      game.resultUntil = this.now + RESULT_PAUSE_MS;
+      game.resultUntil = this.now;
+      this.maybeStartRound();
     }
     this.dirty = true;
   }
@@ -1164,6 +1403,27 @@ export class MmmmApp {
       } satisfies GameEndPayload,
       true,
     );
+  }
+
+  private async timeoutRound(game: LiveGame): Promise<void> {
+    const room = this.active;
+    if (
+      !room ||
+      room.dead ||
+      game.phase !== 'think' ||
+      roundHasMinimumSeals(game.seals.size)
+    ) {
+      return;
+    }
+    const roomId = room.config.roomId;
+    game.endedAt = this.now;
+    try {
+      await this.markRoomDead('abandoned', game, this.totalEntries(game));
+    } finally {
+      // A timeout is a forced exit for every client, not a rematch.
+      if (this.active?.config.roomId === roomId) this.leaveRoom(false);
+      this.showNotice('Not enough beings answered. The room closed; no one was placed in another room.');
+    }
   }
 
   private async markRoomDead(
@@ -1483,7 +1743,12 @@ export class MmmmApp {
     await this.replaceRecord(merged);
     const signed = new Set(merged.signatures.map((entry) => entry.author));
     const next = merged.players
-      .filter((player) => player !== this.mask!.humanId && !signed.has(player))
+      .filter(
+        (player) =>
+          player !== this.mask!.humanId &&
+          !this.isBanned(player) &&
+          !signed.has(player),
+      )
       .sort()[0];
     if (!next) {
       this.debugLog('signed', merged.digest.slice(0, 6), 'sigs', merged.signatures.length, 'no-next');
@@ -1561,7 +1826,9 @@ export class MmmmApp {
    * relay. Claims refresh every two seconds and drop out after ROSTER_LIVE_MS.
    */
   private connectedRoomPeers(roomId: string): Set<string> {
-    const live = new Set(this.mesh?.livePeerIds() ?? []);
+    const live = new Set(
+      (this.mesh?.livePeerIds() ?? []).filter((beingId) => !this.isBanned(beingId)),
+    );
     const claimMap = this.claims.get(roomId);
     if (!claimMap) return live;
     const joinedAt = this.active?.config.roomId === roomId ? this.active.joinedAt : 0;
@@ -1572,7 +1839,7 @@ export class MmmmApp {
       ROSTER_LIVE_MS,
       ROSTER_INTERVAL_MS,
     )) {
-      live.add(id);
+      if (!this.isBanned(id)) live.add(id);
     }
     return live;
   }
@@ -1582,11 +1849,14 @@ export class MmmmApp {
     if (!room || room.dead) return;
     const claimMap = this.claims.get(room.config.roomId) ?? new Map();
     const live = this.connectedRoomPeers(room.config.roomId);
+    const claimEntries = [...claimMap].filter(
+      ([id]) => !this.isBanned(id) && live.has(id),
+    );
     const selfPlayers = sortedRoster([
       this.mask!.humanId,
-      ...[...claimMap.keys()].filter((id) => live.has(id)),
+      ...claimEntries.map(([id]) => id),
     ]);
-    const claims = new Map([...claimMap].map(([id, state]) => [id, state.claim]));
+    const claims = new Map(claimEntries.map(([id, state]) => [id, state.claim]));
     const confirmed = confirmedRoster(
       this.mask!.humanId,
       selfPlayers,
@@ -1616,7 +1886,7 @@ export class MmmmApp {
     const live = this.connectedRoomPeers(room.config.roomId);
     const players = sortedRoster([
       this.mask!.humanId,
-      ...[...claimMap.keys()].filter((id) => live.has(id)),
+      ...[...claimMap.keys()].filter((id) => !this.isBanned(id) && live.has(id)),
     ]);
     await this.sendGame({
       kind: 'roster',
@@ -1661,6 +1931,7 @@ export class MmmmApp {
     target?: string,
   ): Promise<Envelope | null> {
     if (!this.mask) return null;
+    if (target && this.isBanned(target)) return null;
     const payload = target
       ? ({ ...game, target } as MmmmGamePayload)
       : game;
@@ -1696,7 +1967,8 @@ export class MmmmApp {
     const roomClaims = this.claims.get(this.active.config.roomId);
     if (!roomClaims) return;
     for (const peer of peers) {
-      if (peer.humanId === this.mask!.humanId) continue;
+      if (peer.humanId === this.mask!.humanId || this.isBanned(peer.humanId)) continue;
+      this.beingKeys.set(peer.humanId, peer.publicKey);
       if (roomClaims.has(peer.humanId)) this.mesh?.considerPeer(peer.humanId, peer.publicKey);
     }
   }
@@ -1727,6 +1999,39 @@ export class MmmmApp {
     void this.createRoom(DEFAULT_MAX_PLAYERS, DEFAULT_POINTS_TARGET, false);
   }
 
+  /**
+   * After a settle window, a lone waiting room looks for company. A room with
+   * 2+ players is preferred, because its occupants are not lone and do not
+   * move back. Otherwise the lowest-ID lone room is the anchor; moves between
+   * lone rooms only go down in room-ID order, so two clients cannot trade
+   * rooms while their views are still converging.
+   */
+  private maybeAutoMoveRoom(): void {
+    const room = this.active;
+    if (!room || room.dead || room.game || this.modal) return;
+    if (room.confirmed.length !== 1) return;
+    if (this.now - room.confirmedSince < AUTO_MOVE_SETTLE_MS) return;
+    if (this.now < this.autoMoveBlockedUntil) return;
+
+    const selfRoomId = room.config.roomId;
+    const candidates = this.openRooms()
+      .filter((candidate) => candidate.roomId !== selfRoomId)
+      .map((candidate) => {
+        const occupancy = this.roomOccupancy(candidate.roomId, AUTO_MOVE_FRESH_MS);
+        return { roomId: candidate.roomId, players: occupancy.count, fresh: occupancy.fresh };
+      })
+      .filter((candidate) => candidate.players > 0 && candidate.fresh)
+      .map(({ roomId, players }) => ({ roomId, players }));
+    candidates.push({ roomId: selfRoomId, players: 1 });
+
+    const target = chooseAutoMoveRoom(selfRoomId, candidates);
+    if (!target) return;
+    this.autoMoveBlockedUntil = this.now + AUTO_MOVE_RETRY_MS;
+    if (this.joinRoom(target, false, true)) {
+      this.showNotice('You were alone, so you moved to another room.');
+    }
+  }
+
   private knownDeadRooms(): DeadRoomRecord[] {
     const byId = new Map(this.deadRooms);
     for (const record of this.records) {
@@ -1751,8 +2056,15 @@ export class MmmmApp {
   }
 
   private roomPlayerCount(roomId: string): number {
+    return this.roomOccupancy(roomId, ROSTER_LIVE_MS).count;
+  }
+
+  private roomOccupancy(
+    roomId: string,
+    freshWithinMs: number,
+  ): { count: number; fresh: boolean } {
     const roomClaims = this.claims.get(roomId);
-    if (!roomClaims) return 0;
+    if (!roomClaims) return { count: 0, fresh: false };
     const live = new Set(
       relayLivePeers(roomClaims, this.now, 0, ROSTER_LIVE_MS, ROSTER_INTERVAL_MS),
     );
@@ -1766,16 +2078,36 @@ export class MmmmApp {
         .sort(),
     ].join('|');
     const cached = this.playerCountCache.get(roomId);
-    if (cached?.key === key) return cached.count;
-    const count = mutualRoster(
+    if (cached?.key === key) {
+      return {
+        count: cached.count,
+        fresh: this.claimsAreFresh(roomClaims, cached.players, freshWithinMs),
+      };
+    }
+    const players = mutualRoster(
       new Map(
         [...roomClaims]
           .filter(([id]) => live.has(id))
           .map(([id, state]) => [id, state.claim]),
       ),
-    ).length;
-    this.playerCountCache.set(roomId, { key, count });
-    return count;
+    );
+    this.playerCountCache.set(roomId, { key, count: players.length, players });
+    return {
+      count: players.length,
+      fresh: this.claimsAreFresh(roomClaims, players, freshWithinMs),
+    };
+  }
+
+  private claimsAreFresh(
+    roomClaims: ReadonlyMap<string, ClaimState>,
+    players: readonly string[],
+    withinMs: number,
+  ): boolean {
+    if (players.length === 0) return false;
+    return players.every((id) => {
+      const state = roomClaims.get(id);
+      return Boolean(state && this.now - state.receivedAt <= withinMs);
+    });
   }
 
   private openRooms(): RoomAnnouncement[] {
@@ -1787,26 +2119,26 @@ export class MmmmApp {
     });
   }
 
-  private joinRoom(roomId: string, allowEmpty = false): void {
+  private joinRoom(roomId: string, allowEmpty = false, quiet = false): boolean {
     const config = this.rooms.get(roomId);
-    if (!config) return;
+    if (!config) return false;
     const envelope = this.roomEnvelopes.get(roomId);
     if (!envelope) {
-      this.showNotice('This room is no longer reachable.');
-      return;
+      if (!quiet) this.showNotice('This room is no longer reachable.');
+      return false;
     }
     if (this.deadRooms.has(roomId)) {
-      this.showNotice('This room is dead and cannot be joined.');
-      return;
+      if (!quiet) this.showNotice('This room is dead and cannot be joined.');
+      return false;
     }
     const claims = this.roomPlayerCount(roomId);
     if (!allowEmpty && claims < 1) {
-      this.showNotice('This room is dead and cannot be joined.');
-      return;
+      if (!quiet) this.showNotice('This room is dead and cannot be joined.');
+      return false;
     }
     if (claims >= config.maxPlayers) {
-      this.showNotice('This room is full.');
-      return;
+      if (!quiet) this.showNotice('This room is full.');
+      return false;
     }
     this.autoEntered = true;
     if (this.active) this.leaveRoom(false);
@@ -1831,9 +2163,12 @@ export class MmmmApp {
     this.selectedRoomId = roomId;
     this.dirty = true;
     this.graphDirty = true;
+    const roomView = this.root.querySelector<HTMLElement>('[data-region="room"]');
+    if (roomView) roomView.scrollTop = 0;
     void this.publishRoster();
     this.maybeRefreshRoom();
     this.render();
+    return true;
   }
 
   private leaveRoom(render = true): void {
@@ -1866,6 +2201,10 @@ export class MmmmApp {
   }
 
   private openBeing(beingId: string): void {
+    if (this.isBanned(beingId)) {
+      this.showNotice('That being is banned on this browser.');
+      return;
+    }
     this.selectedBeingId = beingId;
     this.selectedRoomId = null;
     this.modal = 'being';
@@ -1887,8 +2226,9 @@ export class MmmmApp {
     this.render();
   }
 
-  private handleClick = (event: MouseEvent): void => {
+  private handleClick = async (event: MouseEvent): Promise<void> => {
     const target = event.target as HTMLElement;
+    if (target.closest('a[href]')) return;
     const actionElement = target.closest<HTMLElement>('[data-action]');
     if (
       actionElement?.classList.contains('mmmm-dialog-backdrop') &&
@@ -1900,6 +2240,18 @@ export class MmmmApp {
     const id = target.closest<HTMLElement>('[data-id]')?.dataset.id ?? '';
     if (!action) return;
     if (action === 'noop') return;
+    if (action === 'open-welcome') {
+      this.openWelcome();
+      return;
+    }
+    if (action === 'dismiss-welcome') {
+      this.dismissWelcome();
+      return;
+    }
+    if (action === 'play-short') {
+      this.playWelcomeShort(actionElement, id);
+      return;
+    }
     if (action === 'create-room') {
       this.modal = 'create';
       this.focusDialog = true;
@@ -1927,6 +2279,32 @@ export class MmmmApp {
     }
     if (action === 'open-being') {
       this.openBeing(id);
+      return;
+    }
+    if (action === 'ban-being') {
+      if (!id || this.isBanned(id)) return;
+      this.selectedBeingId = id;
+      this.modal = 'ban';
+      this.focusDialog = true;
+      this.render();
+      return;
+    }
+    if (action === 'confirm-ban') {
+      const beingId = this.selectedBeingId;
+      this.modal = null;
+      this.selectedBeingId = null;
+      if (beingId) await this.banBeing(beingId);
+      this.render();
+      return;
+    }
+    if (action === 'open-bans') {
+      this.modal = 'bans';
+      this.focusDialog = true;
+      this.render();
+      return;
+    }
+    if (action === 'unban-being') {
+      await this.unbanBeing(id);
       return;
     }
     if (action === 'recenter-world') {
@@ -2000,6 +2378,10 @@ export class MmmmApp {
 
   private handleKeydown = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || !this.modal) return;
+    if (this.modal === 'welcome') {
+      this.dismissWelcome();
+      return;
+    }
     this.modal = null;
     this.selectedRoomId = null;
     this.selectedBeingId = null;
@@ -2007,6 +2389,38 @@ export class MmmmApp {
     this.graphDirty = true;
     this.render();
   };
+
+  private openWelcome(): void {
+    this.modal = 'welcome';
+    this.focusDialog = true;
+    this.render();
+  }
+
+  private dismissWelcome(): void {
+    this.welcomeSeen = true;
+    rememberWelcomeSeen();
+    if (this.modal === 'welcome') this.modal = null;
+    this.graphDirty = true;
+    this.render();
+  }
+
+  /** Swap a short's designed poster for the real player only after a click. */
+  private playWelcomeShort(button: HTMLElement | null, id: string): void {
+    const short = WELCOME_SHORTS.find((entry) => entry.id === id);
+    const frame = button?.closest<HTMLElement>('.mmmm-video-frame');
+    if (!short || !frame) return;
+    frame.classList.add('is-playing');
+    frame.innerHTML = `
+      <iframe
+        src="https://www.youtube-nocookie.com/embed/${short.id}?autoplay=1&playsinline=1&rel=0"
+        title="MMMM welcome ${escapeAttr(short.label)}"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        referrerpolicy="strict-origin-when-cross-origin"
+        allowfullscreen
+      ></iframe>
+    `;
+    frame.querySelector<HTMLIFrameElement>('iframe')?.focus();
+  }
 
   private async createRoom(
     maxPlayers: number,
@@ -2130,9 +2544,15 @@ export class MmmmApp {
     this.graph?.setVisible(true);
     const focus = captureFocus();
     const roomScroll = room?.scrollTop ?? 0;
+    const historyScroll =
+      room?.querySelector<HTMLElement>('.mmmm-history-list')?.scrollTop ?? 0;
     if (playing) this.renderRoom(room);
     this.renderLanding();
-    if (room) room.scrollTop = roomScroll;
+    if (playing && room) {
+      room.scrollTop = roomScroll;
+      const history = room.querySelector<HTMLElement>('.mmmm-history-list');
+      if (history) history.scrollTop = historyScroll;
+    }
     this.renderNotices();
     if (this.graphDirty) {
       this.graphDirty = false;
@@ -2153,13 +2573,20 @@ export class MmmmApp {
       live.textContent = `${status} · ${this.openRooms().length} open`;
       live.classList.toggle('is-live', this.status === 'online');
     }
+    const bans = header.querySelector<HTMLElement>('[data-region="bans"]');
+    if (bans) {
+      bans.hidden = this.bans.size === 0;
+      bans.textContent = `banned ${this.bans.size}`;
+    }
   }
 
   private renderLanding(): void {
     const landing = this.root.querySelector<HTMLElement>('[data-region="landing"]');
     if (!landing) return;
     const side = landing.querySelector<HTMLElement>('[data-region="side"]');
-    if (side) side.innerHTML = this.renderSide();
+    // While a room is open the landing is compact and the room panel owns the
+    // room list. Leaving the room repopulates the side panel for the open map.
+    if (side) side.innerHTML = this.active ? '' : this.renderSide();
   }
 
   private renderSide(): string {
@@ -2267,7 +2694,7 @@ export class MmmmApp {
       <button class="mmmm-room-row" type="button" data-action="select-room" data-id="${escapeAttr(room.roomId)}">
         <span class="mmmm-room-label">${escapeHtml(roomLabel(room.roomId))}</span>
         <span class="mmmm-room-meta"><span>${escapeHtml(state)}</span><span>${claims}/${room.maxPlayers}</span></span>
-        <span class="mmmm-room-points">${room.pointsTarget} pts${room.audio ? ' · audio' : ''}</span>
+        <span class="mmmm-room-points">${room.pointsTarget} ${room.pointsTarget === 1 ? 'pt' : 'pts'}${room.audio ? ' · audio' : ''}</span>
       </button>
     `;
   }
@@ -2285,7 +2712,9 @@ export class MmmmApp {
     if (!container || !this.active) return;
     const room = this.active;
     const game = room.game;
-    const rules = `${room.config.maxPlayers} players · ${room.config.pointsTarget} points${room.config.audio ? ' · live audio' : ''}`;
+    const rules = `${room.config.maxPlayers} players · ${room.config.pointsTarget} ${
+      room.config.pointsTarget === 1 ? 'point' : 'points'
+    }${room.config.audio ? ' · live audio' : ''}`;
     container.innerHTML = `
       <div class="mmmm-room-head" data-room-id="${escapeAttr(room.config.roomId)}">
         <button class="mmmm-back" type="button" data-action="leave-room">← leave room</button>
@@ -2328,10 +2757,10 @@ export class MmmmApp {
       return `
         ${audio}
         <div class="mmmm-waiting">
-          <p>${room.confirmed.length < 2 ? 'Waiting for at least one more mind.' : 'A game starts automatically when the room settles.'}</p>
+          <p>${room.confirmed.length < 2 ? 'Waiting for at least one more being.' : 'A game starts automatically when the room settles.'}</p>
           <p class="mmmm-muted">Stay connected. The first two confirmed players start the game. Late players enter the next round.</p>
         </div>
-        ${this.renderPlayers(room.confirmed, new Map())}
+        ${this.renderPlayers(room.confirmed, new Map(), room.config.pointsTarget)}
       `;
     }
     const game = room.game;
@@ -2346,7 +2775,10 @@ export class MmmmApp {
         <span class="mmmm-timer ${timer <= 5 ? 'is-urgent' : ''}" data-room-timer>${timer}s</span>
       </div>
       ${this.renderRoundBody(room, game)}
-      ${this.renderPlayers(game.players, game.totals)}
+      <div class="mmmm-game-meta">
+        ${this.renderPlayers(game.players, game.totals, room.config.pointsTarget)}
+        ${this.renderRoundHistory(game)}
+      </div>
     `;
   }
 
@@ -2398,13 +2830,18 @@ export class MmmmApp {
     if (game.phase === 'think') {
       const sealed = game.roundPlayers.filter((player) => game.seals.has(player)).length;
       const canSeal = game.roundPlayers.includes(this.mask!.humanId) && !game.localSeal;
+      const waiting = this.waitingForSecondSeal(game);
+      const waitNote = waiting
+        ? `<p class="mmmm-timeout-note">The round needs 2 words. The room closes in <span data-room-countdown="timeout">${Math.max(0, Math.ceil((roundTimeoutAt(game.roundStartedAt) - this.now) / 1000))}s</span>.</p>`
+        : '';
       if (!game.roundPlayers.includes(this.mask!.humanId)) {
-        return `<p class="mmmm-muted">You are watching this round. You join the next one at 0 points.</p>${this.renderSealedCount(sealed, game.roundPlayers.length)}`;
+        return `<p class="mmmm-muted">You are watching this round. You join the next one at 0 points.</p>${this.renderSealedCount(sealed, game.roundPlayers.length)}${waitNote}`;
       }
       if (game.localSeal) {
         return `
           ${this.renderSealedCount(sealed, game.roundPlayers.length)}
           <div class="mmmm-sealed"><strong>sealed · waiting for the room</strong><span>Your word stays hidden until the reveal.</span></div>
+          ${waitNote}
         `;
       }
       return `
@@ -2417,9 +2854,12 @@ export class MmmmApp {
           <p class="mmmm-muted">Only the hash leaves your browser until the reveal.</p>
         </form>
         ${this.renderSealedCount(sealed, game.roundPlayers.length)}
+        ${waitNote}
       `;
     }
     if (game.phase === 'reveal') {
+      const preview = this.previewRoundResult(game);
+      const nextRound = Math.max(0, Math.ceil((game.revealEnd - this.now) / 1000));
       return `
         <div class="mmmm-reveal-grid">
           ${game.roundPlayers.map((player) => {
@@ -2432,13 +2872,14 @@ export class MmmmApp {
             `;
           }).join('')}
         </div>
-        <p class="mmmm-muted">Every peer is checking every hash. ${game.reveals.size}/${game.roundPlayers.length} revealed.</p>
+        ${game.reveals.size > 0 ? this.renderRoundResult(preview, game.totals) : '<p class="mmmm-muted">Waiting for the first word to verify.</p>'}
+        <p class="mmmm-muted">Every peer is checking every hash. ${game.reveals.size}/${game.roundPlayers.length} revealed. Next round in <span data-room-countdown="reveal">${nextRound}s</span>.</p>
       `;
     }
     if (game.phase === 'result' && game.roundResult) {
       return `
         ${this.renderRoundResult(game.roundResult, game.totals)}
-        <p class="mmmm-muted">Next round in <span data-room-countdown="result">${Math.max(0, Math.ceil((game.resultUntil - this.now) / 1000))}s</span>.</p>
+        <p class="mmmm-muted">${game.resultUntil <= this.now ? 'Next round is starting.' : `Next round in <span data-room-countdown="result">${Math.max(0, Math.ceil((game.resultUntil - this.now) / 1000))}s</span>.`}</p>
       `;
     }
     if (game.phase === 'final' && game.final) {
@@ -2447,9 +2888,10 @@ export class MmmmApp {
         <div class="mmmm-final">
           <p class="mmmm-eyebrow">game over</p>
           <h2>${game.final.winner ? `${escapeHtml(this.beingLabel(game.final.winner))} wins` : game.final.reason === 'abandoned' ? 'game abandoned' : 'draw'}</h2>
-          <p class="mmmm-muted">${game.final.reason === 'abandoned' ? 'The room fell below two players. It is now dead.' : splits ? 'This full room splits into two rooms when the board closes.' : 'A new game starts automatically if two players remain.'}</p>
+          <p class="mmmm-muted">${game.final.reason === 'abandoned' ? 'The room fell below two players. It is now dead.' : splits ? 'This full room splits into two rooms when the board closes.' : 'A new game starts automatically if two or more beings remain.'}</p>
+          ${this.renderTarget(room.config.pointsTarget)}
           <div class="mmmm-score-list">
-            ${game.final.totals.map((entry) => `<div><span>${escapeHtml(this.beingLabel(entry.beingId))}</span><strong>${entry.total}</strong></div>`).join('')}
+            ${game.final.totals.map((entry) => `<div><span>${escapeHtml(this.beingLabel(entry.beingId))}</span><strong>${entry.total}${this.renderTargetDenominator(room.config.pointsTarget)}</strong></div>`).join('')}
           </div>
           <p class="mmmm-mono">${room.dead ? 'read-only record' : `${splits ? 'split' : 'next game'} in <span data-room-countdown="final">${Math.max(0, Math.ceil((game.finalUntil - this.now) / 1000))}s</span>`}</p>
           ${game.record ? `<button class="mmmm-chip" type="button" data-action="open-record" data-id="${escapeAttr(game.record.digest)}">open record</button>` : ''}
@@ -2460,7 +2902,7 @@ export class MmmmApp {
   }
 
   private renderSealedCount(sealed: number, total: number): string {
-    return `<p class="mmmm-sealed-count">${sealed} of ${total} minds sealed</p>`;
+    return `<p class="mmmm-sealed-count">${sealed} of ${total} beings sealed</p>`;
   }
 
   private renderRoundResult(result: RoundResult, totals: Map<string, number>): string {
@@ -2469,17 +2911,119 @@ export class MmmmApp {
         ${result.groups.map((group) => `
           <div class="mmmm-group">
             <div class="mmmm-group-word"><bdi>${escapeHtml(group.word)}</bdi></div>
-            <div class="mmmm-group-meta">${group.players.length} minds · ${group.characters} characters · ${group.pointsEach} each</div>
+            <div class="mmmm-group-meta">${group.players.length} beings · ${group.characters} characters · ${group.pointsEach} each</div>
             <div class="mmmm-group-players">${group.players.map((player) => escapeHtml(this.beingLabel(player))).join(' · ')}</div>
           </div>
         `).join('')}
         ${result.groups.length === 0 ? '<p class="mmmm-muted">No words revealed. The round scored zero for everyone.</p>' : ''}
       </div>
-      <p class="mmmm-muted">${totals.size} players · target ${this.active?.config.pointsTarget ?? 25}</p>
+      <p class="mmmm-muted">${totals.size} ${totals.size === 1 ? 'being' : 'beings'} · target ${this.active?.config.pointsTarget ?? DEFAULT_POINTS_TARGET} points</p>
     `;
   }
 
-  private renderPlayers(players: string[], totals: Map<string, number>): string {
+  private previewRoundResult(game: LiveGame): RoundResult {
+    const words = new Map<string, string>();
+    for (const [author, reveal] of game.reveals) words.set(author, reveal.word);
+    return scoreReveals(words);
+  }
+
+  private renderRoundHistory(game: LiveGame): string {
+    const rounds = game.rounds;
+    const currentRound = game.round || 1;
+    const roundInProgress =
+      game.phase !== 'final' && !rounds.some((round) => round.round === game.round);
+    return `
+      <section class="mmmm-round-history" aria-labelledby="mmmm-round-history-title">
+        <div class="mmmm-side-head">
+          <div class="mmmm-side-title">
+            <h2 id="mmmm-round-history-title">round history</h2>
+            <p class="mmmm-side-sub">this game · newest first</p>
+          </div>
+          <span class="mmmm-side-note">${rounds.length}</span>
+        </div>
+        <ol class="mmmm-history-list">
+          ${
+            roundInProgress
+              ? `
+                <li class="mmmm-history-round is-current">
+                  <div class="mmmm-history-head">
+                    <h3>round ${currentRound}</h3>
+                    <span>${escapeHtml(this.historyRoundState(game))}</span>
+                  </div>
+                  <p class="mmmm-history-note">${escapeHtml(this.historyRoundNote(game))}</p>
+                </li>
+              `
+              : ''
+          }
+          ${[...rounds].reverse().map((round) => `
+            <li class="mmmm-history-round">
+              <div class="mmmm-history-head">
+                <h3>round ${round.round}</h3>
+                <span>${round.scores.reduce((sum, score) => sum + score.points, 0)} points</span>
+              </div>
+              <div class="mmmm-history-words">
+                ${round.scores.map((score) => `
+                  <div class="mmmm-history-word">
+                    <span>${escapeHtml(this.beingLabel(score.beingId))}</span>
+                    <span class="mmmm-history-word-value"><bdi>${escapeHtml(score.word || 'lost in thought')}</bdi><strong>${score.points}</strong></span>
+                  </div>
+                `).join('')}
+              </div>
+            </li>
+          `).join('')}
+        </ol>
+        ${
+          rounds.length === 0 && !roundInProgress
+            ? '<p class="mmmm-muted">No rounds were completed in this game.</p>'
+            : ''
+        }
+      </section>
+    `;
+  }
+
+  private historyRoundState(game: LiveGame): string {
+    if (game.phase === 'waiting') return 'starting';
+    if (game.phase === 'think') return 'thinking';
+    if (game.phase === 'reveal') return 'revealing';
+    if (game.phase === 'result') return 'result';
+    return 'in progress';
+  }
+
+  private historyRoundNote(game: LiveGame): string {
+    if (game.phase === 'waiting') return 'The first round is starting.';
+    if (game.phase === 'think') {
+      return `${game.seals.size} of ${game.roundPlayers.length} ${
+        game.roundPlayers.length === 1 ? 'being' : 'beings'
+      } sealed.`;
+    }
+    if (game.phase === 'reveal') {
+      return `${game.reveals.size} of ${game.roundPlayers.length} ${
+        game.roundPlayers.length === 1 ? 'word' : 'words'
+      } revealed.`;
+    }
+    return 'The round is in progress.';
+  }
+
+  private renderTarget(target: number): string {
+    return `
+      <p class="mmmm-target" role="note" aria-label="${escapeAttr(
+        `${target} points to win`,
+      )}">
+        <strong>${target}</strong>
+        <span class="mmmm-target-copy"><b>points to win</b><span>The first being to reach the target ends the game.</span></span>
+      </p>
+    `;
+  }
+
+  private renderTargetDenominator(target: number): string {
+    return `<span class="mmmm-target-denominator"> / ${target}</span>`;
+  }
+
+  private renderPlayers(
+    players: string[],
+    totals: Map<string, number>,
+    target: number,
+  ): string {
     const sorted = [...players].sort((left, right) => {
       const totalLeft = totals.get(left) ?? 0;
       const totalRight = totals.get(right) ?? 0;
@@ -2489,7 +3033,14 @@ export class MmmmApp {
     const directPeers = new Set(this.mesh?.livePeerIds() ?? []);
     return `
       <section class="mmmm-players" aria-labelledby="mmmm-players-title">
-        <div class="mmmm-side-head"><h2 id="mmmm-players-title">minds</h2><span class="mmmm-side-note">${players.length}</span></div>
+        <div class="mmmm-side-head">
+          <div class="mmmm-side-title">
+            <h2 id="mmmm-players-title">beings</h2>
+            <p class="mmmm-side-sub">one being is one browser identity</p>
+          </div>
+          <span class="mmmm-side-note">${players.length}</span>
+        </div>
+        ${this.renderTarget(target)}
         <div class="mmmm-player-list">
           ${sorted.map((player) => {
             const direct = player !== self && directPeers.has(player);
@@ -2498,7 +3049,7 @@ export class MmmmApp {
             <div class="mmmm-player">
               <button class="mmmm-player-id mmmm-player-link" type="button" data-action="open-being" data-id="${escapeAttr(player)}">${escapeHtml(this.beingLabel(player))}${player === self ? ' · me' : ''}</button>
               ${player === self ? '' : this.renderPlayerConnection(player, direct, route)}
-              <strong>${totals.get(player) ?? 0}</strong>
+              <strong class="mmmm-player-score">${totals.get(player) ?? 0}${this.renderTargetDenominator(target)}</strong>
             </div>
           `;
           }).join('')}
@@ -2630,25 +3181,102 @@ export class MmmmApp {
       .join('');
   }
 
+  private renderWelcomeDialog(): string {
+    return `
+      <div class="mmmm-dialog-backdrop mmmm-welcome-backdrop" data-action="dismiss-welcome">
+        <section class="mmmm-dialog mmmm-welcome" role="dialog" aria-modal="true" aria-labelledby="mmmm-welcome-title" aria-describedby="mmmm-welcome-lead">
+          <button class="mmmm-dialog-close" type="button" data-action="dismiss-welcome" aria-label="close welcome">×</button>
+          <header class="mmmm-welcome-head">
+            <p class="mmmm-eyebrow">welcome to MMMM</p>
+            <h2 id="mmmm-welcome-title">No prompt.<br /><em>One word. Everyone at once.</em></h2>
+            <p class="mmmm-welcome-lead" id="mmmm-welcome-lead">
+              MMMM is a live word-matching game played in public rooms on an open world map.
+              Every round, everyone in the room secretly seals one word, then the words reveal
+              together. Match another being's word to score; longer shared words are worth more.
+              The game ends when a being reaches the room's points target; the highest total
+              wins.
+            </p>
+          </header>
+          <section class="mmmm-welcome-watch" aria-labelledby="mmmm-watch-title">
+            <div class="mmmm-side-head">
+              <div>
+                <p class="mmmm-eyebrow">see it live</p>
+                <h3 id="mmmm-watch-title">Two examples of the game in motion.</h3>
+              </div>
+              <span class="mmmm-side-note">shorts</span>
+            </div>
+            <div class="mmmm-video-grid">
+              ${WELCOME_SHORTS.map((short, index) => this.renderWelcomeShort(short, index)).join('')}
+            </div>
+          </section>
+          <section class="mmmm-welcome-how" aria-labelledby="mmmm-how-title">
+            <p class="mmmm-eyebrow">how a live game works</p>
+            <h3 id="mmmm-how-title">Arrive, seal, reveal, score.</h3>
+            <ol class="mmmm-welcome-steps">
+              <li><strong>Arrive on the world map.</strong> Dots are beings and rings are public rooms. You are placed into an open room automatically, or you can create one.</li>
+              <li><strong>Seal one word.</strong> The room pins a dictionary. Choose one word from it; your browser sends a cryptographic commitment, never the word itself.</li>
+              <li><strong>Reveal together.</strong> When the round closes, every sealed word and proof appears at once. Every peer verifies every hash.</li>
+              <li><strong>Match to score.</strong> If a word is shared by <em>n</em> players, each of them scores <em>(n − 1) × letters</em>. A 3-way match on <em>planet</em> gives each player 12 points.</li>
+              <li><strong>Reach the target.</strong> Highest total wins and a tie is a draw. A full room splits into two rooms, while a finished room leaves its games on the world map as records.</li>
+            </ol>
+          </section>
+          <div class="mmmm-welcome-actions">
+            <button class="mmmm-button" type="button" data-action="dismiss-welcome">enter the world map</button>
+            <p class="mmmm-muted">You will be placed in an open room automatically. No account, no host, no central game server.</p>
+          </div>
+          <p class="mmmm-welcome-foot">Reopen this from <strong>how it works</strong> in the top bar.</p>
+        </section>
+      </div>
+    `;
+  }
+
+  private renderWelcomeShort(short: { id: string; label: string }, index: number): string {
+    const poster = `https://i.ytimg.com/vi/${short.id}/oar2.jpg`;
+    const youtube = `https://youtube.com/shorts/${short.id}`;
+    return `
+      <figure class="mmmm-video">
+        <div class="mmmm-video-frame">
+          <button class="mmmm-video-button" type="button" data-action="play-short" data-id="${escapeAttr(short.id)}" aria-label="Play ${escapeAttr(short.label)}" style="background-image: url('${poster}')">
+            <span class="mmmm-video-index">0${index + 1}</span>
+            <span class="mmmm-video-play" aria-hidden="true">▶</span>
+            <span class="mmmm-video-label">${escapeHtml(short.label)}</span>
+          </button>
+        </div>
+        <figcaption class="mmmm-video-meta">
+          <span>${escapeHtml(short.label)}</span>
+          <a href="${youtube}" target="_blank" rel="noopener noreferrer" aria-label="Open ${escapeAttr(short.label)} on YouTube">YouTube ↗</a>
+        </figcaption>
+      </figure>
+    `;
+  }
+
   private renderDialog(): void {
     const container = this.root.querySelector<HTMLElement>('[data-region="dialog"]');
     if (!container) return;
     const key = !this.modal
       ? ''
-      : this.modal === 'record'
-        ? `record:${this.recordView?.digest ?? ''}`
-        : this.modal === 'being'
-          ? `being:${this.selectedBeingId ?? ''}:${this.worldOnline.has(this.selectedBeingId ?? '') ? 1 : 0}:${this.worldHistory.beings.get(this.selectedBeingId ?? '')?.games ?? 0}`
-          : this.modal === 'room'
-            ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}`
-            : 'create';
+      : this.modal === 'welcome'
+        ? 'welcome'
+        : this.modal === 'record'
+          ? `record:${this.recordView?.digest ?? ''}`
+          : this.modal === 'being'
+            ? `being:${this.selectedBeingId ?? ''}:${this.worldOnline.has(this.selectedBeingId ?? '') ? 1 : 0}:${this.worldHistory.beings.get(this.selectedBeingId ?? '')?.games ?? 0}`
+            : this.modal === 'ban'
+              ? `ban:${this.selectedBeingId ?? ''}`
+              : this.modal === 'bans'
+                ? `bans:${this.bans.size}`
+                : this.modal === 'room'
+              ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}`
+              : 'create';
     if (key === this.dialogKey && (key !== '' || container.innerHTML === '')) return;
     this.dialogKey = key;
     if (!this.modal) {
       container.innerHTML = '';
       return;
     }
-    if (this.modal === 'create') {
+    if (this.modal === 'welcome') {
+      container.innerHTML = this.renderWelcomeDialog();
+    } else if (this.modal === 'create') {
       container.innerHTML = `
         <div class="mmmm-dialog-backdrop" data-action="dismiss-create">
           <form class="mmmm-dialog" data-form="create-room" role="dialog" aria-modal="true" aria-labelledby="mmmm-create-title">
@@ -2692,6 +3320,61 @@ export class MmmmApp {
       `;
     } else if (this.modal === 'being' && this.selectedBeingId) {
       container.innerHTML = this.renderBeingDialog(this.selectedBeingId);
+    } else if (this.modal === 'ban' && this.selectedBeingId) {
+      const beingId = this.selectedBeingId;
+      container.innerHTML = `
+        <div class="mmmm-dialog-backdrop" data-action="close-dialog">
+          <section class="mmmm-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-ban-title">
+            <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
+            <p class="mmmm-eyebrow">local safety</p>
+            <h2 id="mmmm-ban-title">Ban ${escapeHtml(this.beingLabel(beingId))}?</h2>
+            <div class="identity-words full">${escapeHtml(formatEmoji(idToEmoji(beingId)))}</div>
+            <div class="identity-words full mono">${escapeHtml(formatWords(idToWords(beingId)))}</div>
+            <ul class="mmmm-muted">
+              <li>This stays on this browser.</li>
+              <li>The being is not notified.</li>
+              <li>The ban is one-way and does not hide you from them.</li>
+              <li>Their traffic is dropped and never relayed.</li>
+              <li>If they are in your active room, you leave the room immediately.</li>
+              <li>You can undo this from the internet base mask surface.</li>
+              <li>A new mask is a new being ID and is not covered.</li>
+            </ul>
+            <div class="mmmm-dialog-actions">
+              <button class="mmmm-button" type="button" data-action="confirm-ban">ban being</button>
+              <button class="mmmm-chip" type="button" data-action="close-dialog">cancel</button>
+            </div>
+          </section>
+        </div>
+      `;
+    } else if (this.modal === 'bans') {
+      container.innerHTML = `
+        <div class="mmmm-dialog-backdrop" data-action="close-dialog">
+          <section class="mmmm-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-bans-title">
+            <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
+            <p class="mmmm-eyebrow">local safety</p>
+            <h2 id="mmmm-bans-title">Banned beings</h2>
+            <p class="mmmm-muted">This list is local to this browser. Bans are silent, one-way, and not reports. They can be bypassed by a new mask.</p>
+            ${
+              this.bans.size === 0
+                ? '<p class="mmmm-muted">No beings are banned.</p>'
+                : `<div class="mmmm-record-list">${[...this.bans.values()]
+                    .sort((left, right) => right.bannedAt - left.bannedAt)
+                    .map(
+                      (ban) => `
+                        <div class="mmmm-record-row">
+                          <span>${escapeHtml(formatEmoji(idToEmoji(ban.humanId)))} ${escapeHtml(formatWords(idToWords(ban.humanId)))}</span>
+                          <span>banned ${escapeHtml(new Date(ban.bannedAt).toLocaleDateString())}</span>
+                          <button class="mmmm-chip" type="button" data-action="unban-being" data-id="${escapeAttr(ban.humanId)}">unban</button>
+                        </div>`,
+                    )
+                    .join('')}</div>`
+            }
+            <div class="mmmm-dialog-actions">
+              <button class="mmmm-chip" type="button" data-action="close-dialog">close</button>
+            </div>
+          </section>
+        </div>
+      `;
     } else if (this.modal === 'record' && this.recordView) {
       container.innerHTML = `
         <div class="mmmm-dialog-backdrop" data-action="close-dialog">
@@ -2805,6 +3488,16 @@ export class MmmmApp {
                     : ''
                 }`
           }
+          ${
+            !isSelf &&
+            !this.localMaskIds.has(beingId) &&
+            beingId !== this.mesh?.seedBeingId &&
+            !this.isBanned(beingId)
+              ? `<div class="mmmm-dialog-actions">
+                   <button class="mmmm-chip" type="button" data-action="ban-being" data-id="${escapeAttr(beingId)}">ban being</button>
+                 </div>`
+              : ''
+          }
         </section>
       </div>
     `;
@@ -2828,7 +3521,7 @@ export class MmmmApp {
     const selfId = this.mask?.humanId ?? null;
     const seedId = this.mesh?.seedBeingId ?? null;
     const excluded = (beingId: string): boolean =>
-      beingId === seedId || this.untrustable.has(beingId);
+      beingId === seedId || this.untrustable.has(beingId) || this.isBanned(beingId);
     const online = (beingId: string): boolean => {
       if (beingId === selfId) return true;
       const seenAt = this.presence.get(beingId);
@@ -2954,9 +3647,18 @@ export class MmmmApp {
     return displayBeing(beingId);
   }
 
+  private waitingForSecondSeal(game: LiveGame): boolean {
+    return (
+      game.phase === 'think' &&
+      !roundHasMinimumSeals(game.seals.size) &&
+      this.now >= game.thinkEnd
+    );
+  }
+
   private phaseTimer(game: LiveGame): number {
-    const until =
-      game.phase === 'think'
+    const until = this.waitingForSecondSeal(game)
+      ? roundTimeoutAt(game.roundStartedAt)
+      : game.phase === 'think'
         ? game.thinkEnd
         : game.phase === 'reveal'
           ? game.revealEnd
@@ -2969,11 +3671,29 @@ export class MmmmApp {
   }
 
   private phaseLabel(game: LiveGame): string {
+    if (this.waitingForSecondSeal(game)) return 'waiting for one more being';
     if (game.phase === 'think') return 'thinking';
     if (game.phase === 'reveal') return 'revealing';
     if (game.phase === 'result') return 'round result';
     if (game.phase === 'final') return 'game over';
     return 'starting';
+  }
+}
+
+function readWelcomeSeen(): boolean {
+  try {
+    return window.localStorage.getItem(WELCOME_SEEN_KEY) === '1';
+  } catch {
+    // Private modes may deny storage. Showing the welcome for this load is safe.
+    return false;
+  }
+}
+
+function rememberWelcomeSeen(): void {
+  try {
+    window.localStorage.setItem(WELCOME_SEEN_KEY, '1');
+  } catch {
+    // A denied write only means the welcome appears again next load.
   }
 }
 

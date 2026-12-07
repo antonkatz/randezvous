@@ -9,6 +9,10 @@ import {
   gameWinner,
   normalizeWord,
   parseGamePayload,
+  roundHasMinimumSeals,
+  roundTimedOut,
+  roundTimeoutAt,
+  ROUND_TIMEOUT_MS,
   scoreReveals,
   THINK_BASE_MS,
   type RosterClaim,
@@ -145,6 +149,21 @@ describe('MMMM think timing', () => {
     ]);
     expect(timing.deadline).toBe(start + 30_000);
     expect(timing.allSubmitted).toBe(false);
+  });
+
+  it('requires two seals before the think phase may end', () => {
+    expect(roundHasMinimumSeals(0)).toBe(false);
+    expect(roundHasMinimumSeals(1)).toBe(false);
+    expect(roundHasMinimumSeals(2)).toBe(true);
+  });
+
+  it('times out only while fewer than two seals exist', () => {
+    expect(roundTimeoutAt(start)).toBe(start + ROUND_TIMEOUT_MS);
+    expect(roundTimedOut(start, 0, start + ROUND_TIMEOUT_MS - 1)).toBe(false);
+    expect(roundTimedOut(start, 1, start + ROUND_TIMEOUT_MS - 1)).toBe(false);
+    expect(roundTimedOut(start, 0, start + ROUND_TIMEOUT_MS)).toBe(true);
+    expect(roundTimedOut(start, 1, start + ROUND_TIMEOUT_MS)).toBe(true);
+    expect(roundTimedOut(start, 2, start + ROUND_TIMEOUT_MS)).toBe(false);
   });
 });
 

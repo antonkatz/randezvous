@@ -183,4 +183,13 @@ describe('record body verification', () => {
       reason: 'A record has more than one round with the same number.',
     });
   });
+
+  it('rejects a signed round omitted from the record body', async () => {
+    const body = await validRecord();
+    body.rounds = [];
+    await expect(verifyRecordBody(body)).resolves.toEqual({
+      ok: false,
+      reason: 'A signed round is missing from the record.',
+    });
+  });
 });

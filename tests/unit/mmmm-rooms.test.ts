@@ -3,6 +3,7 @@ import { isCanonicalId, randomRendezvousId } from '../../src/internet/ids';
 import {
   canSplitRoom,
   chooseAutoJoinRoom,
+  chooseAutoMoveRoom,
   isNewRoomMaxPlayers,
   splitRoomConfig,
   splitRoomId,
@@ -97,5 +98,53 @@ describe('MMMM automatic room choice', () => {
     ).toBe('a');
     expect(chooseAutoJoinRoom([{ roomId: 'empty', players: 0 }])).toBeNull();
     expect(chooseAutoJoinRoom([])).toBeNull();
+  });
+});
+
+describe('MMMM lone-room moves', () => {
+  it('prefers the least-populated busy room over another lone room', () => {
+    expect(
+      chooseAutoMoveRoom('solo', [
+        { roomId: 'solo', players: 1 },
+        { roomId: 'lone', players: 1 },
+        { roomId: 'busy-three', players: 3 },
+        { roomId: 'busy-two', players: 2 },
+      ]),
+    ).toBe('busy-two');
+  });
+
+  it('moves a higher-ID lone room to the lowest-ID lone anchor', () => {
+    expect(
+      chooseAutoMoveRoom('b', [
+        { roomId: 'b', players: 1 },
+        { roomId: 'a', players: 1 },
+      ]),
+    ).toBe('a');
+  });
+
+  it('keeps the lowest-ID lone room as the anchor', () => {
+    expect(
+      chooseAutoMoveRoom('a', [
+        { roomId: 'a', players: 1 },
+        { roomId: 'b', players: 1 },
+        { roomId: 'c', players: 1 },
+      ]),
+    ).toBeNull();
+  });
+
+  it('does not swap when only one client has seen the other yet', () => {
+    // B already sees A and moves down. A has not seen B, so it stays put.
+    expect(
+      chooseAutoMoveRoom('b', [
+        { roomId: 'a', players: 1 },
+        { roomId: 'b', players: 1 },
+      ]),
+    ).toBe('a');
+    expect(chooseAutoMoveRoom('a', [{ roomId: 'a', players: 1 }])).toBeNull();
+  });
+
+  it('stays when there is no other room', () => {
+    expect(chooseAutoMoveRoom('a', [{ roomId: 'a', players: 1 }])).toBeNull();
+    expect(chooseAutoMoveRoom('a', [])).toBeNull();
   });
 });

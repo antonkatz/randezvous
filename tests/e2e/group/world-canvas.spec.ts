@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { statSync } from 'node:fs';
+import { markWelcomeSeen } from '../welcome';
 
 async function leaveRoom(page: Page): Promise<void> {
   await page.locator('[data-action="leave-room"]').click();
@@ -76,6 +77,7 @@ test('two rounds play out and the world canvas is captured', async ({ browser },
   const contexts = await Promise.all(
     Array.from({ length: 3 }, () => browser.newContext()),
   );
+  await Promise.all(contexts.map((context) => markWelcomeSeen(context)));
   const errors: string[] = [];
   const pages = await Promise.all(
     contexts.map(async (context) => {
@@ -111,7 +113,7 @@ test('two rounds play out and the world canvas is captured', async ({ browser },
 
     await Promise.all([seal(aPage, 'meld'), seal(bPage, 'meld')]);
     for (const page of [aPage, bPage]) {
-      await expect(page.locator('.mmmm-result')).toContainText('2 minds · 4 characters · 4 each', {
+      await expect(page.locator('.mmmm-result')).toContainText('2 beings · 4 characters · 4 each', {
         timeout: 30_000,
       });
     }

@@ -1815,3 +1815,34 @@ test('landing rendezvous emoji prefixes are complete and unique', async ({ brows
 
   await a.context.close();
 });
+
+test('a being can be banned locally and restored from masks', async ({ browser }) => {
+  const a = await openPage(browser);
+  const b = await openPage(browser);
+  await expectLive(a.page);
+  await expectLive(b.page);
+
+  const aWords = (await identityWords(a.page)).split(' ').slice(0, 4).join(' ');
+  const bWords = (await identityWords(b.page)).split(' ').slice(0, 4).join(' ');
+  await expect(beingRow(a.page, bWords)).toBeVisible();
+  await verify(a.page, bWords);
+
+  await beingRow(a.page, bWords).locator('.being-main').click();
+  await a.page.getByRole('button', { name: 'ban being', exact: true }).click();
+  await expect(a.page.locator('.modal')).toContainText('Ban this being?');
+  await a.page.getByRole('button', { name: 'ban being', exact: true }).click();
+  await expect(beingRow(a.page, bWords)).toHaveCount(0);
+  await expect(beingRow(b.page, aWords)).toBeVisible();
+
+  await a.page.locator('.identity-chip').click();
+  await expect(a.page.locator('.modal')).toContainText('Banned beings');
+  await a.page.getByRole('button', { name: 'unban', exact: true }).click();
+  await expect(a.page.locator('.modal')).toContainText('Unban this being?');
+  await a.page.getByRole('button', { name: 'unban', exact: true }).click();
+  await expect(a.page.locator('.modal')).not.toContainText('Banned beings');
+
+  expect(a.errors).toEqual([]);
+  expect(b.errors).toEqual([]);
+  await a.context.close();
+  await b.context.close();
+});

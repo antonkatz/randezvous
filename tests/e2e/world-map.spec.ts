@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { markWelcomeSeen } from './welcome';
 
 async function leaveRoom(page: Page): Promise<void> {
   await page.locator('[data-action="leave-room"]').click();
@@ -12,6 +13,7 @@ async function waitForAutoRoom(page: Page): Promise<void> {
 }
 
 test('world map pans, recenters on you, and opens your being card', async ({ page }) => {
+  await markWelcomeSeen(page.context());
   await page.goto('/mmmm/?seed=off');
   await waitForAutoRoom(page);
   await leaveRoom(page);

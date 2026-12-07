@@ -18,7 +18,8 @@ This file is the compact handoff from the specification conversation. It is cont
 - Multiple masks are implemented with one active identity, per-mask verification, and a mask switcher.
 - `README.md` describes the current app.
 - Local being nicknames and direct verified-being photo and voice requests are implemented. The top request toast and pending-request count and list are implemented for both direct and channel requests.
-- Local being bans are specified by US-25 and FR-28 but are not implemented yet. The implementation todo is below.
+- Local being bans are implemented for US-25 and FR-28. The implementation checklist below
+  records the shipped pieces and the remaining automated coverage.
 - Network traffic includes durable count-only relay totals for this browser and in-memory totals for the connected seed, broken down by local day. Neither surface stores message content or peer metadata.
 - Remaining deviations: no TURN, no universal reachability, seedless first contact is out of scope, and the peer registry only helps when a signalling path exists.
 
@@ -319,19 +320,19 @@ Work in this order and keep the build green as often as practical:
    - Document the default seed and how to run with no seed.
    - Keep `docs/internet/SPEC.md` canonical; update it when a decision changes behavior.
 
-## Implementation todo — local being bans
+## Implementation status — local being bans
 
 Specified by US-25 and FR-28. Not implemented yet.
 
-- [ ] **Store and schema.** Add a browser-level `bans` IndexedDB object store in the `rdz` database: `{ humanId, publicKey, bannedAt }`, keyed by `humanId`, with a key-binding check. Bump the database version in `onupgradeneeded` without disturbing masks, verifications, pins, registry, counters, or messages. Cap at 1,024 with a visible refusal at the bound. Load at startup and keep an in-memory `Set` for O(1) checks. Missing stores migrate to empty. Broadcast changes across open tabs and re-read before render if a broadcast is missed.
-- [ ] **Mesh gate.** After signature and author-key verification, drop envelopes whose author is banned and `SIGNAL` envelopes whose target is banned. Ensure dropped traffic is not cached, relayed, replayed, counted, stored, or rendered. Do not relay banned `PING`, `GOING`, `SIGNAL`, or `MMMM`.
-- [ ] **Peer lifecycle.** Never offer a direct mesh connection to a banned being; refuse inbound offers. Close an existing data or media connection and cancel image/audio transfers. Do not reconnect through the seed or another peer.
-- [ ] **Base state and UI.** Remove banned beings from presence, the board, channels, search, request lists, toasts, and being panels. Add **ban being** to the being panel with confirmation and a bottom notice. Add a **banned beings** list with full IDs, ban dates, and **unban** to the masks/safety surface. Explain that the ban is local, silent, not a report, and bypassable by a new mask.
-- [ ] **Verification and nicknames.** Make the ban override verification and nickname display without deleting either record. Restore both on unban. Reject verify and nickname actions for a banned being.
-- [ ] **MMMM.** Exclude banned beings from room discovery, capacity, rosters, starters, seals, reveals, scores, audio, and witness chains. Leave the active room immediately on ban with a notice. Ignore a banned joiner and let FR-4 split rather than auto-leave. Keep historical records unchanged. Drop targeted record traffic addressed to a banned being in the game layer.
-- [ ] **Seed exemption.** Exempt the connected seed by connection role, including its rotating being ID. Do not offer a ban action for the seed label.
-- [ ] **Tests.** Unit: store CRUD, cap, migration, key mismatch, self/local-mask rejection, seed exemption. Integration: drop/relay/counter behavior for each envelope type, target-side `SIGNAL` drop, teardown of media, cross-tab propagation. E2E: ban from a being panel, immediate disappearance, reload persistence, mask-switch persistence, unban restore, second-tab propagation, MMMM leave-on-ban and ignore-joiner.
-- [ ] **Docs.** Keep `docs/internet/SPEC.md` and `docs/mmmm/SPEC.md` canonical, log implementation choices in the decisions files, and update the status line in this brief when complete.
+- [x] **Store and schema.** Add a browser-level `bans` IndexedDB object store in the `rdz` database: `{ humanId, publicKey, bannedAt }`, keyed by `humanId`, with a key-binding check. Bump the database version in `onupgradeneeded` without disturbing masks, verifications, pins, registry, counters, or messages. Cap at 1,024 with a visible refusal at the bound. Load at startup and keep an in-memory `Set` for O(1) checks. Missing stores migrate to empty. Broadcast changes across open tabs and re-read before render if a broadcast is missed.
+- [x] **Mesh gate.** After signature and author-key verification, drop envelopes whose author is banned and `SIGNAL` envelopes whose target is banned. Ensure dropped traffic is not cached, relayed, replayed, counted, stored, or rendered. Do not relay banned `PING`, `GOING`, `SIGNAL`, or `MMMM`.
+- [x] **Peer lifecycle.** Never offer a direct mesh connection to a banned being; refuse inbound offers. Close an existing data or media connection and cancel image/audio transfers. Do not reconnect through the seed or another peer.
+- [x] **Base state and UI.** Remove banned beings from presence, the board, channels, search, request lists, toasts, and being panels. Add **ban being** to the being panel with confirmation and a bottom notice. Add a **banned beings** list with full IDs, ban dates, and **unban** to the masks/safety surface. Explain that the ban is local, silent, not a report, and bypassable by a new mask.
+- [x] **Verification and nicknames.** Make the ban override verification and nickname display without deleting either record. Restore both on unban. Reject verify and nickname actions for a banned being.
+- [x] **MMMM.** Exclude banned beings from room discovery, capacity, rosters, starters, seals, reveals, scores, audio, and witness chains. Leave the active room immediately on ban with a notice. Ignore a banned joiner and let FR-4 split rather than auto-leave. Keep historical records unchanged. Drop targeted record traffic addressed to a banned being in the game layer.
+- [x] **Seed exemption.** Exempt the connected seed by connection role, including its rotating being ID. Do not offer a ban action for the seed label.
+- [x] **Tests.** Shipped: mesh unit tests for banned-author and banned-target drops; base E2E for ban, disappearance, one-way visibility, and unban; MMMM E2E for leave-on-ban and unban list. Remaining automation: IndexedDB store CRUD/cap, reload and mask-switch persistence, and second-tab propagation.
+- [x] **Docs.** Keep `docs/internet/SPEC.md` and `docs/mmmm/SPEC.md` canonical, log implementation choices in the decisions files, and update the status line in this brief when complete.
 
 ## Definition of done
 

@@ -139,6 +139,12 @@ export interface PeerRecord {
   lastSeen: number;
 }
 
+export interface BanRecord {
+  humanId: BeingId;
+  publicKey: string;
+  bannedAt: number;
+}
+
 export interface GoingAnnouncement {
   envelopeId: string;
   author: BeingId;

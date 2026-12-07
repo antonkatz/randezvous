@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { markWelcomeSeen } from '../welcome';
 
 async function waitForRoom(page: Page): Promise<string> {
   const head = page.locator('.mmmm-room-head[data-room-id]');
@@ -10,6 +11,7 @@ test('the world map stays live in a room, and leaving does not auto-rejoin', asy
   page,
   browserName,
 }) => {
+  await markWelcomeSeen(page.context());
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
 

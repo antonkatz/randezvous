@@ -15,10 +15,12 @@ MMMM is a permissionless, real-time word-matching game for rooms of beings.
 
 Players in a room seal one word each. When the round ends, the words reveal together and
 every peer verifies every hash. The revealed words hold for five seconds; then the next
-round begins and the finished round moves down into the game's visible history. A player
-scores once for every other player who chose the same word, multiplied by the number of
-characters in that word. Games end when a player reaches the room's points target. Rooms
-keep records of the games played in them, and dead rooms become the archive of the network.
+round begins and the finished round moves down into the game's visible history. A round
+needs at least two submitted words; if fewer than two players submit for five minutes, the
+game ends and the room empties. A player scores once for every other player who chose the
+same word, multiplied by the number of characters in that word. Games end when a player
+reaches the room's points target. Rooms keep records of the games played in them, and dead
+rooms become the archive of the network.
 
 The game is good-faith. It guarantees that honest clients share a rule set and can verify
 one another's signed submissions. It does not claim Byzantine consensus, a global
@@ -68,11 +70,13 @@ leaderboard, or protection against a modified client.
 | --- | --- |
 | **Room** | A public, channel-like entity with an 88-bit ID, immutable configuration, and a state: waiting, active, or dead. |
 | **Open room** | A room that is not dead and not full. |
+| **Lone room** | A room with exactly one confirmed player. |
 | **Full room** | A room whose confirmed roster has reached `maxPlayers`. |
 | **Split room** | A child room created when a full room's game ends. Two children keep the parent's rules, divide its roster, and add two capacity slots each. |
-| **Game** | One run in a room, from a confirmed roster of 2+ to the points target or room death. |
+| **Game** | One run in a room, from a confirmed roster of 2+ to the points target, a round timeout, or room death. |
 | **Round** | One seal, reveal, and score cycle. |
-| **Round history** | The visible, newest-first list of completed rounds in the current game, with each round's revealed words and points. |
+| **Round history** | The visible, newest-first list of rounds in the current game, with the current round at the top and completed rounds below it, including their revealed words and points. |
+| **Round timeout** | A round that has fewer than 2 valid seals for 5 minutes after its canonical start. It ends the game and empties the room. |
 | **Dictionary** | The content-addressed, immutable list of words a room accepts. |
 | **Seal** | A private commitment to one normalized word. |
 | **Reveal** | The word and nonce that open a seal. |
@@ -135,6 +139,9 @@ choosing a room or filling in a form first.
 - An automatic room uses the default points target and no live audio.
 - Automatic entry happens at most once per landing load. An explicit leave does not
   immediately re-enter a room.
+- A room that stays lone for the settle window looks for another open room automatically. A
+  room with 2+ players is preferred; when only lone rooms remain, the lowest room ID stays
+  as the anchor and higher room IDs move to it, so two lone clients cannot trade rooms.
 - Full rooms, dead rooms, and rooms with no live claimant are never selected automatically.
 - The manual **create a room** and **join** actions remain available.
 - The create-room dialog does not open automatically; the persistent **create a room**
@@ -205,10 +212,10 @@ a host to press start.
   being ID may publish it.
 - The creator has no special role in starting the game.
 
-## US-6 — A round ends when everyone submits or time runs out
+## US-6 — A round needs two words and ends when everyone submits or time runs out
 
 As a player, I want a round to move quickly when everyone is ready and to bound waiting
-when someone is not, so that the game keeps its rhythm.
+when someone is not, so that the game keeps its rhythm and never closes on a single word.
 
 **Acceptance criteria**
 
@@ -217,8 +224,15 @@ when someone is not, so that the game keeps its rhythm.
   from the round start.
 - If every player in the round roster has sealed, the think phase ends immediately, even
   before 20 seconds.
-- If the clock reaches its deadline first, the think phase ends with any missing answers
-  counted as no-answer.
+- If the clock reaches its deadline and at least 2 players have sealed, the think phase ends
+  with any missing answers counted as no-answer.
+- The think phase never ends with fewer than 2 valid seals. If the clock reaches its
+  deadline with 0 or 1 seals, the phase stays open.
+- When a second valid seal arrives after the clock has expired but before the five-minute
+  timeout, the think phase ends immediately. The late seal does not restart the clock or
+  extend the expired deadline.
+- A round that still has fewer than 2 valid seals 5 minutes after its canonical start ends
+  the game by timeout.
 - The word field accepts one word for the round. After submission it becomes sealed and
   does not accept a replacement until the next round.
 - Words reveal together when the think phase ends. A reveal that arrives during the reveal
@@ -252,7 +266,7 @@ pressure me before the round ends.
 - A seal or reveal that arrives too late is dropped and, when local, explained.
 - Words render as escaped plain text, never markup.
 
-## US-8 — I score when minds meet
+## US-8 — I score when beings meet
 
 As a player, I want matching words to reward everyone who matched, with longer words worth
 more, so that the game rewards both agreement and expressive words.
@@ -269,10 +283,11 @@ more, so that the game rewards both agreement and expressive words.
 - Round scores accumulate for the game.
 - Scores never go negative.
 
-## US-9 — The first player to the target ends the game
+## US-9 — The game ends at the target or a round timeout
 
-As a player, I want the game to end as soon as someone reaches the room's target, so that
-the finish is decisive.
+As a player, I want the game to end as soon as someone reaches the room's target, and to
+stop when a round cannot get two words, so that the finish is decisive and the room does not
+hang.
 
 **Acceptance criteria**
 
@@ -282,7 +297,12 @@ the finish is decisive.
   highest total, the game is a draw.
 - The final record shows every player's total and the winner or draw.
 - The game's round history stays visible with the final scoreboard.
-- The final scoreboard is shown for a short pause.
+- A round timeout ends the game as abandoned with no winner, even when no player reached the
+  target.
+- On a timeout, every client in the room leaves and returns to the world map. There is no
+  final pause or rematch. No player is automatically placed in another room. The room
+  becomes dead and keeps its records.
+- A game that ends at the target shows the final scoreboard for a short pause.
 - If the room was full and can split, it splits into two child rooms after the final pause.
   The parent room becomes dead.
 - Otherwise, if 2+ confirmed players remain, a new game starts automatically with scores
@@ -358,10 +378,13 @@ fails, so that I am never left guessing.
 **Acceptance criteria**
 
 - A full room, a dead room, an unreachable room, a rejected seal, a missed reveal, a
-  record verification failure, an unavailable seed event list, and a clock-skew warning are
-  all visible.
-- A dead link is not applicable: every round produces a result, even when nobody matches.
-- A round result is never silently removed.
+  round timeout and its forced room exit, a record verification failure, an unavailable
+  seed event list, and a clock-skew warning are all visible.
+- A dead link is not applicable: every completed round produces a result, even when nobody
+  matches. A timeout ends the game before the round completes and is shown as an
+  abandonment, not as a round result.
+- A round result is never silently removed. A timeout explains that the game ended because
+  fewer than 2 players submitted a word.
 - Notices are announced to assistive technology, do not block play, and remain readable for
   at least four seconds.
 - Malformed, duplicate, expired, or unauthorized traffic is dropped silently. It is not a
@@ -382,8 +405,9 @@ reader, so that the game is not limited to a desktop pointer.
   keyboard operable and focus-managed.
 - Phase changes and results are announced with a polite live region. Countdowns do not
   announce every second.
-- The round history is a labelled list of completed rounds, newest first. Moving a completed
-  round into it does not steal focus or re-announce the whole history.
+- The round history is a labelled list of this game's rounds, current first and completed
+  rounds newest first. Moving a completed round into it does not steal focus or re-announce
+  the whole history.
 - Meaning never depends on colour alone.
 - Reduced-motion preferences stop ambient drift, blinking, and non-essential animation.
 - The word field has a visible label and preserves input composition.
@@ -540,6 +564,11 @@ that audio is never forced on me.
   draw. There is no extra round.
 - If the confirmed roster drops below 2 during a game, the game ends as abandoned. No
   winner is declared for that game.
+- A round that has fewer than 2 valid seals for 5 minutes after its canonical round start
+  ends the game as abandoned. No winner is declared.
+- A timeout empties the room immediately. There is no final pause or rematch. Every client
+  leaves the room and returns to the world map, automatic entry is not re-armed, no player
+  is placed in another room, and the room becomes dead with its records.
 - After a normal game end, the final board is shown for 10 seconds. If the room was full and
   can split, it splits into two child rooms after the pause and the parent becomes dead.
   Otherwise, if 2+ confirmed players remain, a new game starts automatically with scores
@@ -549,9 +578,10 @@ that audio is never forced on me.
   scores, and record.
 - The room creator has no special authority after the announcement is signed.
 
-## FR-6 — Round clock
+## FR-6 — Round clock and timeout
 
 - One round has a think phase, a 5-second reveal-and-result window, and then the next round.
+  A round that times out ends the game instead.
 - The round start time is the canonical `round-start` envelope's signed `createdAt`.
 - The think clock starts at 20 seconds.
 - Every distinct player's valid seal adds 10 seconds to the clock, up to a maximum of 60
@@ -560,7 +590,16 @@ that audio is never forced on me.
   the deadline it would extend does not extend that deadline.
 - If every player in the round roster has a valid seal, the think phase ends immediately at
   the latest valid seal's `createdAt`, even if that is before 20 seconds.
-- Otherwise the think phase ends at the computed deadline.
+- If at least 2 players have sealed, the think phase ends at the computed deadline when not
+  everyone has sealed.
+- The think phase never ends with fewer than 2 valid seals. If the computed deadline passes
+  with 0 or 1 seals, the phase stays open.
+- When a second valid seal arrives after the computed deadline but before the five-minute
+  timeout, the think phase ends immediately. The late seal does not restart the clock or
+  extend the expired deadline.
+- A round that still has fewer than 2 valid seals 5 minutes after its canonical round start
+  ends the game by timeout under FR-5. The timeout is measured from the same round start as
+  the think clock and is never extended by seals.
 - A seal created or received after the think phase is invalid for that round.
 - At the end of the think phase, sealed players publish their reveals.
 - A single 5-second reveal-and-result window starts when the think phase ends. It collects
@@ -608,8 +647,9 @@ that audio is never forced on me.
   the local game state.
 - A player may not replace a seal or reveal after submission.
 - Missing reveals are **lost in thought** and score 0 for the round.
-- Words are rendered as escaped plain text. Markup, control characters, bidi overrides, and
-  remote content are never rendered as active content.
+- Words are rendered as escaped plain text inside bidirectional isolation. Markup, control
+  characters, bidi overrides, and remote content are never rendered as active content.
+- Every word box wraps long tokens so a submitted word cannot widen the layout.
 
 ## FR-8 — Word normalization, dictionary, and scoring
 
@@ -629,6 +669,12 @@ that audio is never forced on me.
   apostrophes, and hyphens. Curly apostrophes normalize to `'`.
 - Zero-width characters, bidi controls, emoji, punctuation other than apostrophe and
   hyphen, and line breaks are rejected.
+- Default-ignorable code points, variation selectors, and enclosing marks are rejected even
+  though they are combining marks. This keeps invisible and emoji-like sequences out of an
+  approved word.
+- An input longer than 256 UTF-16 units is rejected before NFKC normalization. This is a
+  generous bound for decomposed scripts and stops an oversized reveal payload from
+  reaching normalization work.
 - The token must contain 1–32 Unicode code points. The character count for scoring is the
   number of Unicode code points in the normalized token.
 - Dictionary entries are stored in the same normalized form. Membership is exact string
@@ -684,6 +730,13 @@ that audio is never forced on me.
     abandoned;
   - the record digest.
 - The record digest is SHA-256 over the canonical JSON record body.
+- Every round's body seals and reveals are re-checked against the signed envelopes for that
+  round. A body word must already be normalized, a body seal or reveal must match its
+  signed counterpart, and every signed seal or reveal present must appear in the body. A
+  round with no retained envelopes is checked only for canonical words and internal score
+  consistency.
+- A record rejects duplicate round numbers, more than one seal for an author in a round,
+  and more than one reveal for an author in a round.
 - A record may be incomplete if this peer missed traffic. It is still this peer's local
   record.
 - Records are stored in IndexedDB and survive reloads. A dead room's records persist until
@@ -901,9 +954,13 @@ that audio is never forced on me.
 
 - The room always shows whether the mesh is live, connecting, or offline.
 - A full room, a dead room, an unreachable room, a rejected seal, a missed reveal, a
-  record verification failure, a clock-skew warning, an unavailable seed event list,
-  microphone permission denial, a missing microphone, blocked audio playback, and an audio
-  connection failure each produce a visible, plain-language notice.
+  round timeout and its forced room exit, a record verification failure, a clock-skew
+  warning, an unavailable seed event list, microphone permission denial, a missing
+  microphone, blocked audio playback, and an audio connection failure each produce a
+  visible, plain-language notice.
+- A timeout notice remains readable after the client returns to the world map. It explains
+  that the game ended because fewer than 2 players submitted a word, and it is announced as
+  a game end rather than as an error.
 - A local cancellation or an explicit leave does not produce an error.
 - Invalid inbound traffic never produces user-facing error spam.
 - Notices use the base's bottom-centre status surface and never block the game.
@@ -913,8 +970,8 @@ that audio is never forced on me.
 
 - The current round, clock, sealed count, scoreboard, and round history are text, not colour
   alone.
-- The round history is a labelled list of completed rounds, newest first. An update does not
-  move focus or reset the player's scroll position.
+- The round history is a labelled list of this game's rounds, current first and completed
+  rounds newest first. An update does not move focus or reset the player's scroll position.
 - Countdowns are not announced every second.
 - Focus moves only when the player acts or when a dialog opens and closes.
 - Reduced-motion preferences stop world-map drift and blinking, and remove non-essential
@@ -999,11 +1056,32 @@ that audio is never forced on me.
 - Automatic entry is attempted at most once per landing load. A successful manual join or
   create also consumes the attempt. An explicit leave returns to the world map and does not
   immediately re-enter a room.
+- A round-timeout exit counts as an explicit leave for automatic entry: the client returns
+  to the world map and does not re-enter a room.
 - The world map stays on screen beside the active room panel. Creating a room or selecting
   another room from the map leaves the current room through the same teardown as an
   explicit leave, then enters the chosen room.
 - Manual **join** and **create a room** actions remain available.
 - Dead rooms are never selected automatically and are always refused by an explicit join.
+
+### Lone-room moves
+
+- A room with exactly one confirmed player is lone. After the room has been lone for 8
+  seconds, with no game, no dead state, and no room dialog open, the client looks for another
+  open room with at least one fresh live claimant.
+- A target roster is fresh when every participant's latest claim arrived within 4 seconds.
+  Stale, full, and dead rooms are not targets.
+- The client prefers a room with 2+ confirmed players, choosing the fewest players and then
+  the lower canonical room ID. A room with 2+ players has no lone occupant to move back.
+- If no such room exists, the lowest-ID lone room is the anchor. The client moves only when
+  its own room ID is higher than the anchor; the anchor stays. Every move between lone rooms
+  therefore goes to a lower room ID, and two lone clients cannot swap rooms even when their
+  roster views arrive at different times.
+- A move uses the ordinary leave-and-join path. If the target disappears or fills before the
+  join completes, the client stays in its current room, shows no join error, and retries
+  after 5 seconds. A successful move shows a short notice.
+- A move does not create a room, does not re-arm automatic entry, and does not count as an
+  explicit leave.
 
 ### Splitting a full room
 
@@ -1053,7 +1131,9 @@ keyboard and screen reader.
 After discovery the client joins the open room with the fewest participants. If none is
 available, it creates a five-player room automatically and opens it. The world map stays in
 view while the room is open and becomes the full destination again after an explicit leave;
-the event panel is a manual destination.
+the event panel is a manual destination. If the room stays lone for 8 seconds, the client
+moves to a room with other players, or to the lowest-ID lone room, and a quiet notice says
+that it moved because it was alone.
 
 The persistent **create a room** action opens a quiet modal: **start a room**. It asks for
 **players** (default 5, odd values 5–15) and **points to win** (default 25, 1–1,000), plus
@@ -1083,28 +1163,37 @@ automatic re-entry. An open room offers
 **join**. A full room says **full** and offers no join action. A dead room shows **dead** and
 opens its records. An audio room explains that audio stays off until the player enables it
 after joining. A waiting room explains that a game starts automatically at 2+ players.
-Current game rounds and witness-signed records are linked from the panel. Each player row
-shows `direct` when this client has an open direct WebRTC data channel to that player,
-otherwise `relay` when the player is reachable through relayed roster claims. A direct row
-may add the coarse `v4`, `v6`, or `hidden` path family. The local player's row has no
-connection-path label.
+Current game rounds and witness-signed records are linked from the panel. The player list is
+headed **beings**, with a one-line explanation that one being is one browser identity. A
+large target card reads **25 points to win** above the scores, and every being's total is
+shown against it as **7 / 25**. Each player row shows `direct` when this client has an open
+direct WebRTC data channel to that player, otherwise `relay` when the player is reachable
+through relayed roster claims. A direct row may add the coarse `v4`, `v6`, or `hidden` path
+family. The local player's row has no connection-path label.
 
 ## VS-5 — The round
 
 The room view shows **round 4 · 38s** above a large empty word field labelled **your word**.
-The sealed count reads **3 of 4 minds**. After sealing, the field becomes **sealed · waiting
+The sealed count reads **3 of 4 beings**. After sealing, the field becomes **sealed · waiting
 for the room**. When the round ends, every revealed word appears at once with its player's
 short identifier and local nickname. Matching groups are grouped together. Each player's
 round points are shown as **matches × characters**. Missing reveals read **lost in
 thought**. The clock is text, never a colour-only bar.
 
+If the clock expires with fewer than 2 seals, the room holds the round open and reads
+**waiting for one more being**. A second seal closes the round immediately. A quiet
+five-minute line shows how long the room has left before the game ends; if no second seal
+arrives, the game ends and the room closes.
+
 The revealed board stays for 5 seconds. A quiet line reads **next round in 4s**. When it
 reaches zero the next round begins with a fresh **your word** field. The finished round
-moves down beneath it into a scrollable history. The current round stays at the top; each
-earlier round keeps its round number, its words with their players, and its points, and a
-thin rule separates one round from the next. The history starts fresh with each new game,
-stays visible through the final board, and is also available in the saved record. On a
-phone the history scrolls below the field without pushing the clock or word field away.
+moves down beneath it into a scrollable history. The history is present from the first
+round: the current round sits at the top with its phase and sealed count, and each finished
+round keeps its round number, its words with their players, and its points. A thin rule
+separates one round from the next. It never disappears during a result phase; the latest
+finished round is visible immediately. The history starts fresh with each new game, stays
+visible through the final board, and is also available in the saved record. On a phone the
+history scrolls below the field without pushing the clock or word field away.
 
 ## VS-6 — The final board
 
@@ -1112,7 +1201,9 @@ When a player reaches the target, the room shows **game over**, the winner or **
 every player's total. The board also shows each player's match count and best word. A
 10-second line counts down to the next game. In a full room the line says **split in 10s**,
 and the room divides into two child rooms with two more capacity slots when it reaches zero.
-If fewer than 2 players remain, the room reads **dead** and offers its records.
+If fewer than 2 players remain, the room reads **dead** and offers its records. A timeout
+skips the final board: the room closes immediately and the world map shows the timeout
+notice.
 
 ## VS-7 — Records and witnesses
 
@@ -1127,9 +1218,11 @@ says **locally verified** and **witnessed by**.
 Failures use the base's bottom-centre status notice: **This room is full.**, **This room is
 dead and cannot be joined.**, **That word is not in the room's word list.**, **This room
 uses a word list this release does not have.**, **The thinking window closed before your
-word arrived.**, **Your seal did not reveal. The round scored you zero.**, **This record
-did not verify.**, and **The seed event list is unavailable.** Each explains the cause and
-the next step. They never cover the word field or block the next round.
+word arrived.**, **Your seal did not reveal. The round scored you zero.**, **Not enough
+beings answered. The room closed.**, **This record did not verify.**, and **The seed event
+list is unavailable.** Each explains the cause and the next step. They never cover the word
+field or block the next round. The timeout notice stays on the world map and says that no
+one was placed in another room.
 
 ## VS-9 — Phone and reduced motion
 

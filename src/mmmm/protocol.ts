@@ -28,8 +28,11 @@ export const AUDIO_CONNECT_TIMEOUT_MS = 20_000;
 export const THINK_BASE_MS = 20_000;
 export const SEAL_EXTENSION_MS = 10_000;
 export const THINK_MAX_MS = 60_000;
-export const REVEAL_GRACE_MS = 5_000;
-export const RESULT_PAUSE_MS = 5_000;
+/** Reveals and the round result share one window after the think phase. */
+export const REVEAL_WINDOW_MS = 5_000;
+/** A round with fewer than two seals for this long ends the game. */
+export const ROUND_TIMEOUT_MS = 5 * 60_000;
+export const MIN_ROUND_SEALS = 2;
 export const FINAL_PAUSE_MS = 10_000;
 export const ROSTER_SETTLE_MS = 2_000;
 export const ROSTER_INTERVAL_MS = 2_000;
@@ -352,6 +355,18 @@ export function computeThinkTiming(
     allSubmitted,
     thinkEnd: allSubmitted ? latestSeal : deadline,
   };
+}
+
+export function roundHasMinimumSeals(sealCount: number): boolean {
+  return sealCount >= MIN_ROUND_SEALS;
+}
+
+export function roundTimeoutAt(startedAt: number): number {
+  return startedAt + ROUND_TIMEOUT_MS;
+}
+
+export function roundTimedOut(startedAt: number, sealCount: number, now: number): boolean {
+  return !roundHasMinimumSeals(sealCount) && now >= roundTimeoutAt(startedAt);
 }
 
 export function totalScores(

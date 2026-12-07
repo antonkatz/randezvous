@@ -1,4 +1,11 @@
-import { test, expect, type Browser, type Page } from '@playwright/test';
+import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { markWelcomeSeen } from '../welcome';
+
+async function newMmmmContext(browser: Browser): Promise<BrowserContext> {
+  const context = await browser.newContext();
+  await markWelcomeSeen(context);
+  return context;
+}
 
 async function createRoom(
   page: Page,
@@ -82,7 +89,7 @@ async function openGroup(browser: Browser, count: number): Promise<{
   errors: string[];
 }> {
   const contexts = await Promise.all(
-    Array.from({ length: count }, () => browser.newContext()),
+    Array.from({ length: count }, () => newMmmmContext(browser)),
   );
   const errors: string[] = [];
   const pages = await Promise.all(
@@ -96,8 +103,8 @@ async function openGroup(browser: Browser, count: number): Promise<{
 }
 
 test('an audio room stays silent until each player enables audio', async ({ browser }) => {
-  const a = await browser.newContext();
-  const b = await browser.newContext();
+  const a = await newMmmmContext(browser);
+  const b = await newMmmmContext(browser);
   const aPage = await a.newPage();
   const bPage = await b.newPage();
   const errors: string[] = [];
@@ -139,8 +146,8 @@ test('an audio room stays silent until each player enables audio', async ({ brow
 });
 
 test('two beings play a game to the target and witness the record', async ({ browser }) => {
-  const a = await browser.newContext();
-  const b = await browser.newContext();
+  const a = await newMmmmContext(browser);
+  const b = await newMmmmContext(browser);
   const aPage = await a.newPage();
   const bPage = await b.newPage();
   const errors: string[] = [];
@@ -201,10 +208,10 @@ test('five beings fill a room, finish a game, and split into two rooms', async (
     await Promise.all(pages.map(waitForWordField));
     for (const page of pages) {
       await expect(page.locator('.mmmm-player')).toHaveCount(5);
-      await expect(page.locator('.mmmm-sealed-count')).toContainText('0 of 5 minds sealed');
+      await expect(page.locator('.mmmm-sealed-count')).toContainText('0 of 5 beings sealed');
     }
 
-    // Five four-letter minds count four matches each: (5 - 1) * 4 = 16 points.
+    // Five four-letter beings count four matches each: (5 - 1) * 4 = 16 points.
     await Promise.all(pages.map((page) => seal(page, 'meld')));
 
     for (const page of pages) {
@@ -212,7 +219,7 @@ test('five beings fill a room, finish a game, and split into two rooms', async (
       await expect(final).toBeVisible({ timeout: 30_000 });
       await expect(final.locator('.mmmm-score-list > div')).toHaveCount(5);
       const scores = await final.locator('.mmmm-score-list strong').allTextContents();
-      expect(scores.map((score) => score.trim())).toEqual(['16', '16', '16', '16', '16']);
+      expect(scores.map((score) => score.trim())).toEqual(['16 / 1', '16 / 1', '16 / 1', '16 / 1', '16 / 1']);
     }
 
     const childRoomIds = await Promise.all(
@@ -247,8 +254,8 @@ test('five beings fill a room, finish a game, and split into two rooms', async (
 });
 
 test('a finished game auto-rematches with zero scores', async ({ browser }) => {
-  const a = await browser.newContext();
-  const b = await browser.newContext();
+  const a = await newMmmmContext(browser);
+  const b = await newMmmmContext(browser);
   const aPage = await a.newPage();
   const bPage = await b.newPage();
   await aPage.goto('mmmm/');
@@ -257,9 +264,12 @@ test('a finished game auto-rematches with zero scores', async ({ browser }) => {
   await joinRoom(bPage, roomId);
   await waitForWordField(aPage);
   await waitForWordField(bPage);
+  await expect(aPage.locator('.mmmm-round-history')).toContainText('round 1');
+  await expect(aPage.locator('.mmmm-history-round.is-current')).toContainText('thinking');
   await seal(aPage, 'a');
   await seal(bPage, 'a');
   await expect(aPage.locator('.mmmm-final')).toBeVisible({ timeout: 30_000 });
+  await expect(aPage.locator('.mmmm-round-history')).toContainText('round 1');
   await waitForWordField(aPage);
   await waitForWordField(bPage);
   for (const page of [aPage, bPage]) {
@@ -269,14 +279,18 @@ test('a finished game auto-rematches with zero scores', async ({ browser }) => {
     await expect(direct).toHaveAttribute('title', /^connected directly/);
   }
   const scores = await aPage.locator('.mmmm-player strong').allTextContents();
-  expect(scores.every((score) => score.trim() === '0')).toBe(true);
+  expect(scores.every((score) => score.trim() === '0 / 1')).toBe(true);
+  await expect(aPage.locator('.mmmm-players .mmmm-target')).toContainText('1');
+  await expect(aPage.locator('.mmmm-players .mmmm-side-sub')).toContainText(
+    'one being is one browser identity',
+  );
   await a.close();
   await b.close();
 });
 
 test('relay-only peers confirm through the seed when direct links fail', async ({ browser }) => {
-  const a = await browser.newContext();
-  const b = await browser.newContext();
+  const a = await newMmmmContext(browser);
+  const b = await newMmmmContext(browser);
   const aPage = await a.newPage();
   const bPage = await b.newPage();
   const disableDirectPeers = () => {
@@ -351,10 +365,97 @@ test('revealed words are direction-isolated and wrap inside the result panel', a
       });
       expect(styles.bidi).toBe('isolate');
       expect(styles.wrap).toBe('anywhere');
+      await expect(page.locator('.mmmm-round-history')).toContainText('round 1', {
+        timeout: 20_000,
+      });
+      await expect(page.locator('.mmmm-history-word').first()).toContainText('שלום');
     }
 
     expect(errors).toEqual([]);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
+test('two lone rooms merge into the lower-ID room without swapping', async ({ browser }) => {
+  const a = await newMmmmContext(browser);
+  const b = await newMmmmContext(browser);
+  const aPage = await a.newPage();
+  const bPage = await b.newPage();
+  const errors: string[] = [];
+  for (const page of [aPage, bPage]) {
+    page.on('pageerror', (error) => errors.push(error.message));
+  }
+
+  try {
+    await aPage.goto('mmmm/');
+    const roomA = await createRoom(aPage);
+    await bPage.goto('mmmm/');
+    const roomB = await createRoom(bPage);
+    expect(roomA).not.toBe('');
+    expect(roomB).not.toBe('');
+    expect(roomA).not.toBe(roomB);
+
+    const [lowerPage, higherPage] = roomA < roomB ? [aPage, bPage] : [bPage, aPage];
+    const lowerRoomId = roomA < roomB ? roomA : roomB;
+
+    await expect(higherPage.locator('.mmmm-room-head[data-room-id]')).toHaveAttribute(
+      'data-room-id',
+      lowerRoomId,
+      { timeout: 40_000 },
+    );
+    await expect(lowerPage.locator('.mmmm-room-head[data-room-id]')).toHaveAttribute(
+      'data-room-id',
+      lowerRoomId,
+    );
+    for (const page of [lowerPage, higherPage]) {
+      await expect(page.locator('.mmmm-room-sub')).toContainText('2/5 confirmed', {
+        timeout: 30_000,
+      });
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await a.close();
+    await b.close();
+  }
+});
+
+test('banning a room-mate leaves the room immediately', async ({ browser }) => {
+  const a = await newMmmmContext(browser);
+  const b = await newMmmmContext(browser);
+  const aPage = await a.newPage();
+  const bPage = await b.newPage();
+  const errors: string[] = [];
+  for (const page of [aPage, bPage]) page.on('pageerror', (error) => errors.push(error.message));
+
+  try {
+    await aPage.goto('mmmm/');
+    await expect(aPage.locator('.mmmm-room-head[data-room-id]')).toBeVisible({
+      timeout: 30_000,
+    });
+    await bPage.goto('mmmm/');
+    await expect(bPage.locator('.mmmm-room-head[data-room-id]')).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(aPage.locator('.mmmm-player')).toHaveCount(2, { timeout: 30_000 });
+
+    const other = aPage.locator('.mmmm-player-link').filter({ hasNotText: '· me' }).first();
+    await other.click();
+    await aPage.getByRole('button', { name: 'ban being', exact: true }).click();
+    await aPage.getByRole('button', { name: 'ban being', exact: true }).click();
+
+    await expect(aPage.locator('[data-region="room"]')).toBeHidden({ timeout: 15_000 });
+    await expect(aPage.locator('[data-region="bans"]')).toBeVisible();
+    await expect(bPage.locator('.mmmm-room-head[data-room-id]')).toBeVisible();
+
+    await aPage.locator('[data-region="bans"]').click();
+    await expect(aPage.locator('.mmmm-dialog')).toContainText('Banned beings');
+    await aPage.getByRole('button', { name: 'unban', exact: true }).click();
+    await expect(aPage.locator('.mmmm-dialog')).toContainText('No beings are banned.');
+
+    expect(errors).toEqual([]);
+  } finally {
+    await a.close();
+    await b.close();
   }
 });

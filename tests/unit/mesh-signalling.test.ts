@@ -67,6 +67,7 @@ describe('verified-only mesh signalling', () => {
     };
     const peerId = randomRendezvousId();
     const verified = new Set<string>();
+    const banned = new Set<string>();
     let verifiedOnly = false;
     const budget = new ConnectionBudget();
     const onEnvelope = vi.fn();
@@ -78,6 +79,7 @@ describe('verified-only mesh signalling', () => {
       budget,
       bootstrapUrl: '',
       isVerified: (beingId) => verified.has(beingId),
+      isBanned: (beingId) => banned.has(beingId),
       verifiedOnlySignalling: () => verifiedOnly,
       isBusy: () => false,
       onEnvelope,
@@ -94,6 +96,7 @@ describe('verified-only mesh signalling', () => {
       budget,
       peerId,
       verified,
+      banned,
       onEnvelope,
       onTraffic,
       onPeers,
@@ -256,6 +259,99 @@ describe('verified-only mesh signalling', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(onRelay).toHaveBeenCalledTimes(1);
 
+    mesh.stop();
+  });
+
+  it('drops envelopes from a banned being and never relays them', async () => {
+    const { mesh, banned, onEnvelope, onRelay, onTraffic } = await setup();
+    const author = await createIdentity();
+    banned.add(author.humanId);
+    const envelope = await createEnvelope(author, { type: 'PING' });
+    const send = vi.fn();
+    const peer = {
+      key: 'banned-peer',
+      humanId: author.humanId,
+      isSeed: false,
+      outbound: true,
+      attemptId: 'attempt',
+      pc: {},
+      channel: { readyState: 'open', send },
+      state: 'open',
+      remoteDescriptionSet: true,
+      signalReady: true,
+      seedReady: false,
+      pendingIce: [],
+      localCandidates: [],
+      connectTimer: 0,
+      openedAt: Date.now(),
+    };
+    (
+      mesh as unknown as {
+        peers: Map<string, typeof peer>;
+        handleEnvelope(value: unknown, source: null): Promise<void>;
+      }
+    ).peers.set(peer.key, peer);
+
+    await (
+      mesh as unknown as {
+        handleEnvelope(value: unknown, source: null): Promise<void>;
+      }
+    ).handleEnvelope(envelope, null);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(onEnvelope).not.toHaveBeenCalled();
+    expect(onRelay).not.toHaveBeenCalled();
+    expect(onTraffic).not.toHaveBeenCalled();
+    mesh.stop();
+  });
+
+  it('drops traffic addressed to a banned being', async () => {
+    const { mesh, banned, onEnvelope, onRelay } = await setup();
+    const author = await createIdentity();
+    const target = await createIdentity();
+    banned.add(target.humanId);
+    const envelope = await createEnvelope(author, {
+      type: 'SIGNAL',
+      target: target.humanId,
+      channelId: '',
+      signal: 'audio-mute',
+      transferId: 'transfer',
+      data: { muted: true },
+    });
+    const send = vi.fn();
+    const peer = {
+      key: 'target-peer',
+      humanId: author.humanId,
+      isSeed: false,
+      outbound: true,
+      attemptId: 'attempt',
+      pc: {},
+      channel: { readyState: 'open', send },
+      state: 'open',
+      remoteDescriptionSet: true,
+      signalReady: true,
+      seedReady: false,
+      pendingIce: [],
+      localCandidates: [],
+      connectTimer: 0,
+      openedAt: Date.now(),
+    };
+    (
+      mesh as unknown as {
+        peers: Map<string, typeof peer>;
+        handleEnvelope(value: unknown, source: null): Promise<void>;
+      }
+    ).peers.set(peer.key, peer);
+
+    await (
+      mesh as unknown as {
+        handleEnvelope(value: unknown, source: null): Promise<void>;
+      }
+    ).handleEnvelope(envelope, null);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(onEnvelope).not.toHaveBeenCalled();
+    expect(onRelay).not.toHaveBeenCalled();
     mesh.stop();
   });
 

@@ -1,4 +1,5 @@
 import { test, expect, devices, type Page } from '@playwright/test';
+import { markWelcomeSeen } from './welcome';
 
 async function leaveRoom(page: Page): Promise<void> {
   await page.locator('[data-action="leave-room"]').click();
@@ -12,8 +13,9 @@ async function waitForAutoRoom(page: Page): Promise<void> {
 }
 
 test('MMMM creates and joins a five-player room when no room is open', async ({ page }) => {
+  await markWelcomeSeen(page.context());
   await page.goto('/mmmm/?seed=off');
-  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every mind');
+  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every being');
   await waitForAutoRoom(page);
   await expect(page.locator('.mmmm-room-sub')).toContainText('5 players');
   await expect(page.locator('.mmmm-room-sub')).toContainText('1/5 confirmed');
@@ -24,6 +26,7 @@ test('MMMM creates and joins a five-player room when no room is open', async ({ 
 });
 
 test('online being count sits above the seed events panel', async ({ page }) => {
+  await markWelcomeSeen(page.context());
   await page.goto('/mmmm/');
   await waitForAutoRoom(page);
   await leaveRoom(page);
@@ -49,9 +52,10 @@ test('the landing page stays within a phone viewport and scrolls to the footer',
   browser,
 }) => {
   const context = await browser.newContext({ ...devices['iPhone 13'] });
+  await markWelcomeSeen(context);
   const page = await context.newPage();
   await page.goto('/mmmm/?seed=off');
-  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every mind');
+  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every being');
   await waitForAutoRoom(page);
   await page.getByRole('button', { name: '← leave room' }).click();
   await expect(page.locator('[data-region="landing"]')).toBeVisible();
@@ -95,6 +99,7 @@ test('the world map stays pinned above an open room on a phone', async ({ browse
     isMobile: true,
     userAgent: devices['iPhone 13'].userAgent,
   });
+  await markWelcomeSeen(context);
   const page = await context.newPage();
   await page.goto('/mmmm/?seed=off');
   await waitForAutoRoom(page);
@@ -161,6 +166,7 @@ test('the world map stays pinned above an open room on a phone', async ({ browse
 });
 
 test('seed events are visible and registration survives a reload', async ({ page }) => {
+  await markWelcomeSeen(page.context());
   await page.goto('/mmmm/');
   await waitForAutoRoom(page);
   await leaveRoom(page);
@@ -181,4 +187,32 @@ test('seed events are visible and registration survives a reload', async ({ page
     'aria-pressed',
     'true',
   );
+});
+
+test('the welcome splash explains the game and embeds both examples', async ({ page }) => {
+  await page.goto('/mmmm/?seed=off');
+  const welcome = page.locator('.mmmm-welcome');
+  await expect(welcome).toBeVisible();
+  await expect(welcome.locator('h2')).toContainText('One word. Everyone at once.');
+  await expect(welcome.locator('.mmmm-welcome-lead')).toContainText('secretly seals one word');
+  await expect(welcome).toContainText('Two examples of the game in motion');
+  await expect(welcome.locator('.mmmm-video-button[style*="i.ytimg.com"]')).toHaveCount(
+    2,
+  );
+  await expect(welcome.locator('.mmmm-video-frame iframe')).toHaveCount(0);
+
+  // The short loads only after a click, so the first paint stays light.
+  await welcome.locator('[data-action="play-short"]').first().click();
+  await expect(welcome.locator('iframe[src*="WsLqI-i7wmU"]')).toHaveCount(1);
+
+  await welcome.getByRole('button', { name: /enter the world map/i }).click();
+  await expect(welcome).toHaveCount(0);
+  await waitForAutoRoom(page);
+
+  await page.reload();
+  await expect(page.locator('.mmmm-welcome')).toHaveCount(0);
+  await page.locator('[data-action="open-welcome"]').click();
+  await expect(page.locator('.mmmm-welcome')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.mmmm-welcome')).toHaveCount(0);
 });

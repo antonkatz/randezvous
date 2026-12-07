@@ -65,16 +65,20 @@ import {
 import { TrafficLog, type TrafficEvent, type TrafficFilter } from './traffic';
 import {
   createMaskRecord,
+  deleteBan,
   deleteEnvelopes,
+  loadBans,
   loadEnvelopes,
   loadMaskState,
   loadPeerRegistry,
   loadPins,
   loadRelayCounterState,
   loadVerifications,
+  MAX_BANS,
   pruneRelaySeen,
   removeMaskRecord,
   removePin,
+  saveBan,
   saveEnvelope,
   saveMask,
   savePeerRegistryEntries,
@@ -88,6 +92,7 @@ import {
 } from './store';
 import type {
   AudioSession,
+  BanRecord,
   ChannelView,
   Envelope,
   GoingAnnouncement,
@@ -110,6 +115,7 @@ const MAX_DECODE_PIXELS = 4_000_000;
 // Browser-local so the first-load introduction survives reloads but returns
 // when site data is cleared with the masks.
 const MASK_INTRO_KEY = 'rdz.mask-intro.dismissed';
+const BAN_CHANNEL_NAME = 'rdz-bans';
 const MAX_ANNOUNCEMENTS = 512;
 const MAX_SEEN_ENVELOPES = 4096;
 const MAX_BEINGS = 2048;
@@ -129,6 +135,8 @@ type Modal =
   | { type: 'set-time'; channelId: string | null }
   | { type: 'pin'; channelId: string }
   | { type: 'being'; humanId: string }
+  | { type: 'ban'; humanId: string }
+  | { type: 'unban'; humanId: string }
   | { type: 'identity' }
   | { type: 'connection' }
   | { type: 'requests' }
@@ -181,6 +189,8 @@ export class RdzApp {
   private masks: MaskRecord[] = [];
   private identity!: MaskRecord;
   private verifications = new Map<string, VerificationRecord>();
+  private bans = new Map<string, BanRecord>();
+  private banChannel: BroadcastChannel | null = null;
   private pins: PinRecord[] = [];
   private beings = new Map<string, Being>();
   private announcements = new Map<string, GoingAnnouncement>();
@@ -246,6 +256,7 @@ export class RdzApp {
     this.masks = maskState.masks;
     this.identity = this.masks.find((mask) => mask.id === maskState.activeMaskId) ?? this.masks[0]!;
     this.verifications = await loadVerifications(this.identity.id);
+    this.bans = new Map((await loadBans()).map((ban) => [ban.humanId, ban]));
     this.pins = await loadPins();
     try {
       this.relayCounter = new RelayCounter(await loadRelayCounterState());
@@ -264,7 +275,8 @@ export class RdzApp {
       if (
         !envelope ||
         envelope.type !== 'GOING' ||
-        !isValidGoing(envelope)
+        !isValidGoing(envelope) ||
+        this.isBanned(envelope.author)
       ) {
         expired.push(entry.id);
         continue;
@@ -277,6 +289,12 @@ export class RdzApp {
 
     this.mesh.start();
     void this.considerKnownPeers();
+    try {
+      this.banChannel = new BroadcastChannel(BAN_CHANNEL_NAME);
+      this.banChannel.onmessage = () => void this.reloadBans();
+    } catch {
+      this.banChannel = null;
+    }
 
     this.ticker = window.setInterval(() => this.tick(), 10_000);
     this.pingTicker = window.setInterval(() => this.sendPing(), PING_INTERVAL_MS);
@@ -284,6 +302,7 @@ export class RdzApp {
       if (document.visibilityState === 'visible') {
         this.sendPing();
         this.tick();
+        void this.reloadBans();
         if (this.requestToast?.waitingForVisible) {
           this.requestToast = { ...this.requestToast, waitingForVisible: false };
           this.armRequestToastTimer();
@@ -344,6 +363,7 @@ export class RdzApp {
       budget: this.budget,
       bootstrapUrl: resolveBootstrapUrl(),
       isVerified: (humanId) => this.isVerified(humanId),
+      isBanned: (humanId) => this.isBanned(humanId),
       verifiedOnlySignalling: () => this.identity.verifiedOnlySignalling,
       isBusy: (humanId) => this.rtc.busyPeers().has(humanId),
       onEnvelope: (value) => {
@@ -357,7 +377,7 @@ export class RdzApp {
         const records: PeerRecord[] = [];
         const now = Date.now();
         for (const peer of peers) {
-          if (this.isLocalMask(peer.humanId)) continue;
+          if (this.isLocalMask(peer.humanId) || this.isBanned(peer.humanId)) continue;
           this.mesh?.considerPeer(peer.humanId, peer.publicKey);
           records.push({ humanId: peer.humanId, publicKey: peer.publicKey, lastSeen: now });
         }
@@ -593,6 +613,8 @@ export class RdzApp {
     if (envelope.type === 'PING' && !isValidPing(envelope)) return;
     if (envelope.type === 'GOING' && !isValidGoing(envelope)) return;
     if (envelope.type === 'SIGNAL' && Date.now() - envelope.createdAt > SIGNAL_TTL_MS) return;
+    if (this.isBanned(envelope.author)) return;
+    if (envelope.payload.type === 'SIGNAL' && this.isBanned(envelope.payload.target)) return;
 
     const id = await envelopeId(envelope);
     const expiresAt = envelopeExpiry(envelope);
@@ -634,6 +656,7 @@ export class RdzApp {
   }
 
   private upsertBeing(envelope: Envelope): boolean {
+    if (this.isBanned(envelope.author)) return false;
     const existing = this.beings.get(envelope.author);
     const verification = this.verifications.get(envelope.author);
     const otherLocalMask = this.masks.some(
@@ -815,12 +838,162 @@ export class RdzApp {
   }
 
   private isVerified(humanId: string): boolean {
+    if (this.isBanned(humanId)) return false;
     if (humanId === this.identity.humanId) return true;
     const record = this.verifications.get(humanId);
     const being = this.beings.get(humanId);
     return Boolean(
       !being?.untrustable && record?.verifiedAt && being?.publicKey === record.publicKey,
     );
+  }
+
+  private isBanned(humanId: string): boolean {
+    return humanId !== this.seedBeingId && this.bans.has(humanId);
+  }
+
+  private async reloadBans(): Promise<void> {
+    try {
+      const records = await loadBans();
+      const next = new Map(records.map((ban) => [ban.humanId, ban]));
+      const added = [...next.keys()].filter((humanId) => !this.bans.has(humanId));
+      this.bans = next;
+      for (const humanId of added) this.applyBanState(humanId);
+      this.mesh?.refreshSignallingPolicy();
+      if (added.length > 0) this.scheduleRender();
+    } catch {
+      // Bans are best effort; a storage read failure must not stop the mesh.
+    }
+  }
+
+  private broadcastBanChange(): void {
+    try {
+      this.banChannel?.postMessage('changed');
+    } catch {
+      // Cross-tab propagation is best effort.
+    }
+  }
+
+  private async banBeing(humanId: string): Promise<void> {
+    if (humanId === this.identity.humanId || this.isLocalMask(humanId)) {
+      this.showToast('You cannot ban your own mask.');
+      return;
+    }
+    if (humanId === this.seedBeingId) {
+      this.showToast('The connected seed is infrastructure and is not bannable.');
+      return;
+    }
+    if (this.isBanned(humanId)) return;
+    if (this.bans.size >= MAX_BANS) {
+      this.showToast('The ban list is full. Unban someone before adding another.');
+      return;
+    }
+    const being = this.beings.get(humanId);
+    if (!being) {
+      this.showToast('That being is no longer available to ban.');
+      return;
+    }
+    const bannedAt = Date.now();
+    try {
+      await saveBan({ humanId, publicKey: being.publicKey, bannedAt });
+    } catch {
+      this.showToast('Could not save the ban.');
+      return;
+    }
+    this.bans.set(humanId, { humanId, publicKey: being.publicKey, bannedAt });
+    this.applyBanState(humanId);
+    this.broadcastBanChange();
+    this.showToast('Banned. This being is hidden on this browser.');
+  }
+
+  private async unbanBeing(humanId: string): Promise<void> {
+    try {
+      await deleteBan(humanId);
+    } catch {
+      this.showToast('Could not remove the ban.');
+      return;
+    }
+    this.bans.delete(humanId);
+    this.broadcastBanChange();
+    this.showToast('Unbanned. The being can appear again on its next announcement.');
+    this.scheduleRender();
+  }
+
+  private applyBanState(humanId: string): void {
+    this.beings.delete(humanId);
+    for (const [id, entry] of [...this.announcements]) {
+      if (entry.author !== humanId) continue;
+      this.announcements.delete(id);
+      this.goingEnvelopes.delete(id);
+    }
+    for (const [transferId, offer] of [...this.incomingImages]) {
+      if (offer.sender !== humanId) continue;
+      this.incomingImages.delete(transferId);
+      this.rtc?.cancelImage(transferId);
+    }
+    for (const [transferId, request] of [...this.incomingAudio]) {
+      if (request.sender !== humanId) continue;
+      this.incomingAudio.delete(transferId);
+      this.rtc?.declineAudio(transferId);
+    }
+    for (const [transferId, progress] of [...this.imageProgress]) {
+      if (progress.peer !== humanId) continue;
+      this.rtc?.cancelImage(transferId);
+      this.imageProgress.delete(transferId);
+    }
+    if (this.audioSession?.peer === humanId) {
+      this.rtc?.endAudio();
+      this.audioSession = null;
+    }
+    if (this.requestToast?.sender === humanId) {
+      this.requestToast = null;
+      window.clearTimeout(this.requestToastTimer);
+    }
+    if (this.pendingSend?.humanId === humanId) this.pendingSend = null;
+    if (
+      (this.modal?.type === 'being' ||
+        this.modal?.type === 'ban' ||
+        this.modal?.type === 'unban' ||
+        this.modal?.type === 'send-photo') &&
+      this.modal.humanId === humanId
+    ) {
+      this.modal = null;
+    }
+    this.mesh?.refreshSignallingPolicy();
+    this.scheduleRender();
+  }
+
+  private renderBannedBeings(): string {
+    if (this.bans.size === 0) return '';
+    return `
+      <section class="signal-policy" aria-labelledby="banned-beings-title">
+        <div class="signal-policy-copy">
+          <p class="eyebrow">local safety</p>
+          <h3 id="banned-beings-title">Banned beings</h3>
+          <p>These beings are hidden on this browser. Their traffic is dropped and never relayed. This list is local, silent, and not a report.</p>
+        </div>
+        <div class="mask-list">
+          ${[...this.bans.values()]
+            .sort((left, right) => right.bannedAt - left.bannedAt)
+            .map((ban) => {
+              const words = formatWords(idToWords(ban.humanId));
+              const emoji = formatEmoji(idToEmoji(ban.humanId));
+              return `
+                <div class="mask-row">
+                  <div class="mask-copy">
+                    <span class="mask-emoji">${escapeHtml(emoji)}</span>
+                    <strong>${escapeHtml(words)}</strong>
+                    <span class="modal-copy">banned ${escapeHtml(new Date(ban.bannedAt).toLocaleDateString())}</span>
+                  </div>
+                  <div class="row-actions">
+                    <button class="small ghost" data-action="unban-being" data-id="${escapeAttr(ban.humanId)}" type="button">unban</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </section>
+    `;
   }
 
   private markUntrustable(humanId: string, publicKey: string): void {
@@ -845,7 +1018,7 @@ export class RdzApp {
   }
 
   private nicknameFor(humanId: string): string | null {
-    if (humanId === this.identity.humanId) return null;
+    if (humanId === this.identity.humanId || this.isBanned(humanId)) return null;
     const record = this.verifications.get(humanId);
     if (!record?.verifiedAt) return null;
     const being = this.beings.get(humanId);
@@ -1162,6 +1335,30 @@ export class RdzApp {
     }
     if (action === 'open-being') {
       this.modal = { type: 'being', humanId: id };
+      this.render();
+      return;
+    }
+    if (action === 'ban-being') {
+      this.modal = { type: 'ban', humanId: id };
+      this.render();
+      return;
+    }
+    if (action === 'unban-being') {
+      this.modal = { type: 'unban', humanId: id };
+      this.render();
+      return;
+    }
+    if (action === 'confirm-ban') {
+      const humanId = this.modal?.type === 'ban' ? this.modal.humanId : id;
+      this.modal = null;
+      await this.banBeing(humanId);
+      this.render();
+      return;
+    }
+    if (action === 'confirm-unban') {
+      const humanId = this.modal?.type === 'unban' ? this.modal.humanId : id;
+      this.modal = null;
+      await this.unbanBeing(humanId);
       this.render();
       return;
     }
@@ -2901,11 +3098,52 @@ export class RdzApp {
         `,
       );
     }
+    if (this.modal.type === 'ban') {
+      const being = this.beings.get(this.modal.humanId);
+      if (!being) return '';
+      return this.modalShell(
+        'Ban this being?',
+        `
+          <p class="modal-copy">This stays on this browser. ${escapeHtml(this.nicknameFor(being.id) ?? '')}</p>
+          <div class="identity-words full">${escapeHtml(formatEmoji(being.emoji))}</div>
+          <div class="identity-words full mono">${escapeHtml(formatWords(being.words))}</div>
+          <ul class="modal-copy">
+            <li>The being is not notified.</li>
+            <li>The ban is one-way and does not hide you from them.</li>
+            <li>Their traffic is dropped and never relayed by this browser.</li>
+            <li>Active media and game sessions close immediately.</li>
+            <li>You can undo this from Masks at any time.</li>
+            <li>A new mask creates a new being ID and is not covered by this ban.</li>
+          </ul>
+          <div class="modal-actions">
+            <button class="small" data-action="confirm-ban" data-id="${escapeAttr(being.id)}" type="button">ban being</button>
+            <button class="small ghost" data-action="close-modal" type="button">cancel</button>
+          </div>
+        `,
+      );
+    }
+    if (this.modal.type === 'unban') {
+      const ban = this.bans.get(this.modal.humanId);
+      if (!ban) return '';
+      return this.modalShell(
+        'Unban this being?',
+        `
+          <p class="modal-copy">Their verification and nickname will return. They will reappear on their next announcement.</p>
+          <div class="identity-words full">${escapeHtml(formatEmoji(idToEmoji(ban.humanId)))}</div>
+          <div class="identity-words full mono">${escapeHtml(formatWords(idToWords(ban.humanId)))}</div>
+          <div class="modal-actions">
+            <button class="small" data-action="confirm-unban" data-id="${escapeAttr(ban.humanId)}" type="button">unban</button>
+            <button class="small ghost" data-action="close-modal" type="button">cancel</button>
+          </div>
+        `,
+      );
+    }
     if (this.modal.type === 'being') {
       const being = this.beings.get(this.modal.humanId);
       if (!being) return '';
       if (being.untrustable) {
         const isSeed = being.id === this.seedBeingId;
+        const canBan = !isSeed && !this.isLocalMask(being.id);
         return this.modalShell(
           isSeed && this.seedOrigin ? `seed: ${this.seedOrigin}` : 'Untrustable peer',
           `
@@ -2915,12 +3153,17 @@ export class RdzApp {
             <p class="presence ${isOnline(being, this.now) ? 'online' : ''}">${isOnline(being, this.now) ? 'here now' : 'away'}</p>
           ${this.renderBeingRelayPaths(being)}
             <div class="modal-actions">
+              ${canBan ? `<button class="small" data-action="ban-being" data-id="${escapeAttr(being.id)}" type="button">ban being</button>` : ''}
               <button class="small ghost" data-action="close-modal" type="button">close</button>
             </div>
           `,
         );
       }
       const nickname = this.nicknameFor(being.id);
+      const canBan =
+        being.id !== this.identity.humanId &&
+        being.id !== this.seedBeingId &&
+        !this.isLocalMask(being.id);
       return this.modalShell(
         being.verified ? '✓ Verified being' : 'Verify this being',
         `
@@ -2957,6 +3200,7 @@ export class RdzApp {
                 ? `<button class="small" data-action="unverify-being" data-id="${escapeAttr(being.id)}" type="button">unverify</button>`
                 : `<button class="primary" data-action="verify-being" data-id="${escapeAttr(being.id)}" type="button">mark as verified</button>`
             }
+            ${canBan ? `<button class="small ghost" data-action="ban-being" data-id="${escapeAttr(being.id)}" type="button">ban being</button>` : ''}
             <button class="small ghost" data-action="close-modal" type="button">close</button>
           </div>
         `,
@@ -3020,6 +3264,7 @@ export class RdzApp {
               })
               .join('')}
           </div>
+          ${this.renderBannedBeings()}
           <p class="modal-copy">Full verification set for the active mask:</p>
           <div class="identity-words full">${escapeHtml(formatEmoji(idToEmoji(this.identity.humanId)))}</div>
           <div class="identity-words full mono">${escapeHtml(formatWords(idToWords(this.identity.humanId)))}</div>
