@@ -1,4 +1,5 @@
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { closeContexts } from '../close-contexts';
 import { markWelcomeSeen } from '../welcome';
 
 const PLAYERS = 5;
@@ -69,7 +70,58 @@ async function seal(page: Page, word: string): Promise<void> {
   await page.getByRole('button', { name: 'seal', exact: true }).click();
 }
 
-test('a refresh rejoins the same full room and restores the local seal', async ({ browser }) => {
+test('a refresh mid-game rebuilds the earlier round and its score', async ({ browser }) => {
+  const a = await newMmmmContext(browser);
+  const b = await newMmmmContext(browser);
+  const aPage = await a.newPage();
+  const bPage = await b.newPage();
+  const errors: string[] = [];
+  for (const page of [aPage, bPage]) {
+    page.on('pageerror', (error) => errors.push(error.message));
+  }
+
+  try {
+    await aPage.goto('mmmm/?noauto');
+    const roomId = await createRoom(aPage, PLAYERS, 25);
+    await bPage.goto('mmmm/?noauto');
+    await joinRoom(bPage, roomId);
+
+    await waitForWordField(aPage);
+    await waitForWordField(bPage);
+    await Promise.all([seal(aPage, 'a'), seal(bPage, 'a')]);
+
+    const historyA = aPage.locator('.mmmm-history-round').filter({ hasText: 'round 1' });
+    await expect(historyA).toContainText('2 points', { timeout: 30_000 });
+    await waitForWordField(bPage);
+
+    const gameLine = bPage.locator('.mmmm-round-head .mmmm-eyebrow');
+    const gameLabel = ((await gameLine.textContent()) ?? '').trim();
+    const gameToken = gameLabel.replace(/^round \d+ · /u, '');
+    expect(gameToken).toMatch(/^game /u);
+
+    await bPage.reload();
+    await expect(bPage.locator('.mmmm-room-head[data-room-id]')).toHaveAttribute(
+      'data-room-id',
+      roomId,
+      { timeout: 20_000 },
+    );
+    await expect(bPage.locator('.mmmm-round-head .mmmm-eyebrow')).toContainText(gameToken, {
+      timeout: 20_000,
+    });
+    const selfRow = bPage.locator('.mmmm-player').filter({ hasText: '· me' });
+    await expect(selfRow).toContainText('1 / 25', { timeout: 20_000 });
+
+    const historyB = bPage.locator('.mmmm-history-round').filter({ hasText: 'round 1' });
+    await expect(historyB).toContainText('2 points');
+    await expect(historyB.locator('.mmmm-history-word-value bdi').first()).toHaveText('a');
+
+    expect(errors).toEqual([]);
+  } finally {
+    await closeContexts([a, b]);
+  }
+});
+
+test('a refresh rejoins the same full room', async ({ browser }) => {
   const contexts = await Promise.all(
     Array.from({ length: PLAYERS }, () => newMmmmContext(browser)),
   );
@@ -83,11 +135,11 @@ test('a refresh rejoins the same full room and restores the local seal', async (
   );
 
   try {
-    await pages[0]!.goto('mmmm/');
+    await pages[0]!.goto('mmmm/?noauto');
     const roomId = await createRoom(pages[0]!, PLAYERS, 25);
     expect(roomId).not.toBe('');
 
-    await Promise.all(pages.slice(1).map((page) => page.goto('mmmm/')));
+    await Promise.all(pages.slice(1).map((page) => page.goto('mmmm/?noauto')));
     await Promise.all(pages.slice(1).map((page) => joinRoom(page, roomId)));
     for (const page of pages) {
       await expect(page.locator('.mmmm-room-sub')).toContainText(`${PLAYERS}/${PLAYERS} confirmed`, {
@@ -95,53 +147,65 @@ test('a refresh rejoins the same full room and restores the local seal', async (
       });
     }
 
-    const reloaded = pages[1]!;
-    await waitForWordField(reloaded);
-    const gameLine = reloaded.locator('.mmmm-round-head .mmmm-eyebrow');
-    await expect(gameLine).toContainText(/game/u);
-    const gameLabel = ((await gameLine.textContent()) ?? '').trim();
-    expect(gameLabel).not.toBe('');
-
     // The room is full. The reloaded being already owns a seat, so the room
     // must accept it back instead of falling through to automatic entry.
-    await seal(reloaded, 'meld');
-    await expect(reloaded.locator('.mmmm-sealed')).toContainText('sealed');
-
+    const reloaded = pages[1]!;
     await reloaded.reload();
     await expect(reloaded.locator('.mmmm-room-head[data-room-id]')).toHaveAttribute(
       'data-room-id',
       roomId,
       { timeout: 20_000 },
     );
-    await expect(reloaded.locator('.mmmm-round-head .mmmm-eyebrow')).toContainText(
-      gameLabel.replace(/^round \d+ · /u, ''),
-      { timeout: 20_000 },
-    );
-    await expect(reloaded.locator('.mmmm-sealed')).toContainText('sealed', {
-      timeout: 20_000,
-    });
     await expect(reloaded.locator('.mmmm-room-sub')).toContainText(`${PLAYERS}/${PLAYERS} confirmed`, {
       timeout: 20_000,
     });
-
-    for (const page of pages) {
-      if (page === reloaded) continue;
-      await waitForWordField(page);
-      await seal(page, 'meld');
-    }
-
-    // Five matching four-letter words score (5 - 1) * 4 = 16 each. If the
-    // reloaded seal had been lost, the group would have four players and 12
-    // points each instead.
-    for (const page of pages) {
-      const round = page.locator('.mmmm-history-round').filter({ hasText: 'round 1' });
-      await expect(round).toContainText('meld', { timeout: 30_000 });
-      await expect(round).toContainText('80 points');
-      await expect(round).toContainText('16');
-    }
-
+    await expect(reloaded.locator('.mmmm-notices')).toContainText('Rejoined your room.', {
+      timeout: 10_000,
+    });
     expect(errors).toEqual([]);
   } finally {
-    await Promise.all(contexts.map((context) => context.close()));
+    await closeContexts(contexts);
+  }
+});
+
+test('a sealed word survives a refresh before the reveal', async ({ browser }) => {
+  const a = await newMmmmContext(browser);
+  const b = await newMmmmContext(browser);
+  const aPage = await a.newPage();
+  const bPage = await b.newPage();
+  const errors: string[] = [];
+  for (const page of [aPage, bPage]) {
+    page.on('pageerror', (error) => errors.push(error.message));
+  }
+
+  try {
+    await aPage.goto('mmmm/?noauto');
+    const roomId = await createRoom(aPage, PLAYERS, 25);
+    await bPage.goto('mmmm/?noauto');
+    await joinRoom(bPage, roomId);
+    await waitForWordField(aPage);
+    await waitForWordField(bPage);
+
+    // Only one being seals. The round stays open across the reload.
+    await seal(bPage, 'a');
+    await expect(bPage.locator('.mmmm-sealed')).toContainText('sealed');
+
+    await bPage.reload();
+    await expect(bPage.locator('.mmmm-room-head[data-room-id]')).toHaveAttribute(
+      'data-room-id',
+      roomId,
+      { timeout: 20_000 },
+    );
+    await expect(bPage.locator('.mmmm-sealed')).toContainText('sealed', {
+      timeout: 20_000,
+    });
+
+    await seal(aPage, 'a');
+    const history = bPage.locator('.mmmm-history-round').filter({ hasText: 'round 1' });
+    await expect(history).toContainText('2 points', { timeout: 30_000 });
+    await expect(history.locator('.mmmm-history-word-value bdi').first()).toHaveText('a');
+    expect(errors).toEqual([]);
+  } finally {
+    await closeContexts([a, b]);
   }
 });

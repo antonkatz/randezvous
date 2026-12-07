@@ -208,7 +208,9 @@ export function roundReceiptFromRound(
 }
 
 export function roundReceiptsFromRecord(record: GameRecord): RoundReceipt[] {
-  return record.rounds.map((round) => roundReceiptFromRound(record.roomId, record.gameId, round, record.endedAt));
+  return record.rounds.map((round) =>
+    roundReceiptFromRound(record.roomId, record.gameId, round, record.endedAt),
+  );
 }
 
 export function isRoundReceipt(value: unknown): value is RoundReceipt {

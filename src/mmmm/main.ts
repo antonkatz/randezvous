@@ -16,6 +16,11 @@ if (!window.isSecureContext || !globalThis.crypto?.subtle) {
   }
 } else if (root) {
   const app = new MmmmApp(root);
+  // Close WebRTC peers, audio, and timers before the page goes away so a
+  // closed tab releases its seats and does not leave connections to time out.
+  window.addEventListener('pagehide', (event) => {
+    if (!event.persisted) app.stop();
+  });
   void app.start().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : 'Could not start MMMM.';
     root.innerHTML = `

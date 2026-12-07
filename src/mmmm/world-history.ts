@@ -161,8 +161,10 @@ export function buildWorldHistory(
 
     for (const id of participants) {
       const stats = ensureBeing(beings, id);
+      const final = game.finalScores?.get(id);
+      const fromRounds = roundTotals.get(id) ?? 0;
       stats.games += 1;
-      stats.points += game.finalScores?.get(id) ?? roundTotals.get(id) ?? 0;
+      stats.points += final === undefined ? fromRounds : Math.max(final, fromRounds);
       stats.rooms.add(game.roomId);
       stats.lastPlayed = Math.max(stats.lastPlayed, game.endedAt);
     }

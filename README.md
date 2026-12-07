@@ -176,6 +176,9 @@ internet base.
   join a five-player room when none is open. A client that stays alone in a waiting room for
   8 seconds moves to a room with other players; if every other room is lone, the lowest room
   ID stays and the higher room IDs move to it.
+- A page reload rejoins the room the active mask was in before the reload, including a full
+  room that still lists it, and rebuilds the live game from the signed traffic still
+  available. A seal made before the reload can still be revealed in the same round.
 - A game starts automatically with 2+ confirmed players. Players can join until the room is
   full; late joiners enter the next round.
 - A full room splits after a normal target game into two child rooms when its confirmed roster

@@ -26,6 +26,24 @@ test('MMMM creates and joins a five-player room when no room is open', async ({ 
   await expect(page.locator('[data-region="side"]')).toContainText(/event list is unavailable/i);
 });
 
+test('a solo room survives a page reload', async ({ page }) => {
+  await markWelcomeSeen(page.context());
+  await page.goto('/mmmm/');
+  await waitForAutoRoom(page);
+  const roomId = await page.locator('.mmmm-room-head[data-room-id]').getAttribute('data-room-id');
+  expect(roomId).toBeTruthy();
+
+  await page.reload();
+  await expect(page.locator('.mmmm-room-head[data-room-id]')).toHaveAttribute(
+    'data-room-id',
+    roomId!,
+    { timeout: 15_000 },
+  );
+  await expect(page.locator('.mmmm-room-sub')).toContainText('1/5 confirmed', {
+    timeout: 15_000,
+  });
+});
+
 test('the create dialog suggests the doubling target for each capacity', async ({ page }) => {
   await markWelcomeSeen(page.context());
   await page.goto('/mmmm/?seed=off');

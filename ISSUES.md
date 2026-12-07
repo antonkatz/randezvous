@@ -277,6 +277,40 @@ this work is in the current tree yet.
 - Residual: owned records can grow past the archive budget up to the browser quota; export
   and explicit user deletion are the only hard guarantees.
 
+## 2026-12-06 — Round closeness receipts (design)
+
+### C1. Receipts fix local loss, not cross-peer discovery — **PLANNED**
+
+Round receipts are now persisted locally at every completed round and merged into world
+history, so an early end, timeout, reload, or later game-record eviction no longer removes
+the rounds that already scored. The remaining gap is distribution:
+
+- There is no `round-receipt` wire kind or offer/fetch flow. A peer only holds receipts for
+  rounds it observed live or reconstructed from a final game record.
+- The seed can cache opaque MMMM envelopes, but it has no record/receipt index. A peer that
+  does not know a receipt ID cannot ask for it, and a receipt cached for someone else is
+  ignored by target checks.
+- The local cap is 8,192 receipts, evicting the oldest `endedAt` first. Owned or especially
+  close pair history may need pinning or a larger browser quota.
+- Final records duplicate their rounds' receipts. A future compaction step must choose
+  between deleting covered receipts, retaining them as a local backup, or rolling them into
+  a pair ledger without losing evidence.
+
+Required follow-up:
+
+- Add a signed receipt offer/fetch path, either as a new MMMM kind or as an extension of the
+  existing record offer/chunk flow, with target binding and a bounded response.
+- Add a manifest or digest discovery path so receipts can be requested without already
+  knowing every ID.
+- Verify the full round evidence before accepting a receipt, dedupe by room/game/round, and
+  cap requests, bytes, and per-publisher share.
+- Decide how receipts interact with record witnesses, pinning, and the planned 200 MB
+  browser archive budget.
+- Keep the axiom: the world map remains local and never becomes complete.
+
+Residual: even with receipt sharing, a peer can only display history it has actually
+received and verified.
+
 ## 2026-12-06 — Local bans and roster divergence (design review)
 
 ### B1. A local ban can fragment the room and strand a player — **ACCEPTED FOR NOW**

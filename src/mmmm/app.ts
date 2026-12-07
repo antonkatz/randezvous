@@ -134,6 +134,8 @@ import {
 const CREATE_DISCOVERY_MS = 3_000;
 /** Let seed and peer replay deliver game traffic before the local clock advances. */
 const JOIN_SYNC_MS = 2_000;
+/** A game room waits this long after its roster drops below two before dying. */
+const ROOM_DROP_GRACE_MS = 10_000;
 const BAN_CHANNEL_NAME = 'rdz-bans';
 const TICK_MS = 250;
 const MAX_PENDING = 64;
@@ -223,6 +225,8 @@ interface ActiveRoomState {
   syncingUntil: number;
   /** Roster convergence can take a heartbeat; do not read an empty room as dead. */
   arrivalUntil: number;
+  /** When a game room below two players is due to die, or 0 while healthy. */
+  abandonAt: number;
   dead: boolean;
   starting: boolean;
   splitting: boolean;
@@ -283,6 +287,7 @@ export class MmmmApp {
   private audio: AudioChannel | null = null;
   private untrustable = new Set<string>();
   private worldHistory: WorldHistory = { beings: new Map(), pairs: new Map() };
+  private historyDirty = true;
   private worldOnline = new Set<string>();
   private worldRooms = new Map<string, WorldRoom>();
   private worldMemberships = new Map<string, string>();
@@ -302,6 +307,8 @@ export class MmmmApp {
   private discoveryAt = 0;
   private savedRoomId: string | null = null;
   private rejoinDeadline = 0;
+  /** Test and development control: keep automatic entry from racing manual joins. */
+  private autoEntryDisabled = false;
   private initialRender = false;
   private focusDialog = false;
   private historyExpanded = false;
@@ -356,6 +363,7 @@ export class MmmmApp {
     });
     this.discoveryAt = Date.now();
     this.rejoinDeadline = this.discoveryAt + ROOM_RESUME_WAIT_MS;
+    this.autoEntryDisabled = new URLSearchParams(window.location.search).has('noauto');
     this.loadSavedRoom();
     if (!this.welcomeSeen) {
       this.modal = 'welcome';
@@ -1265,13 +1273,9 @@ export class MmmmApp {
     // A reload receives cached game traffic before the live roster confirms.
     // Hold the local clock so replay cannot close or abandon the room.
     if (this.now < room.syncingUntil) return;
-    if (room.confirmed.length < 2 && (game.phase !== 'final' || game.final?.reason === 'abandoned')) {
-      if (this.now < room.arrivalUntil) return;
-      if (game.phase !== 'final') {
-        void this.markRoomDead('abandoned', game, this.totalEntries(game));
-      }
-      return;
-    }
+    // A reload can briefly drop the room to one confirmed peer. Let
+    // updateRoster apply the reconnect grace instead of ending the game here.
+    if (room.confirmed.length < 2) return;
     // The room has already moved past this round. Wait for the signed
     // round-start instead of timing out or advancing from partial traffic.
     const remoteRound =
@@ -1315,12 +1319,6 @@ export class MmmmApp {
       return;
     }
     if (game.phase === 'final') {
-      if (room.confirmed.length < 2) {
-        if (this.now >= room.arrivalUntil) {
-          void this.markRoomDead('abandoned', game, this.totalEntries(game));
-        }
-        return;
-      }
       if (this.now >= game.finalUntil) this.finishFinal();
     }
   }
@@ -1633,8 +1631,12 @@ export class MmmmApp {
   }
 
   private rememberRoundReceipt(receipt: RoundReceipt): void {
-    this.roundReceipts = [receipt, ...this.roundReceipts.filter((entry) => entry.id !== receipt.id)];
+    this.roundReceipts = [
+      receipt,
+      ...this.roundReceipts.filter((entry) => entry.id !== receipt.id),
+    ];
     this.trimRoundReceipts();
+    this.historyDirty = true;
     this.graphDirty = true;
     this.dirty = true;
     void saveRoundReceipts([receipt]).catch(() => {
@@ -1653,6 +1655,7 @@ export class MmmmApp {
     if (missing.length === 0) return;
     this.roundReceipts = [...missing, ...this.roundReceipts];
     this.trimRoundReceipts();
+    this.historyDirty = true;
     this.graphDirty = true;
     this.dirty = true;
     void saveRoundReceipts(missing).catch(() => undefined);
@@ -1666,6 +1669,7 @@ export class MmmmApp {
     if (missing.length === 0) return;
     this.roundReceipts = [...missing, ...this.roundReceipts];
     this.trimRoundReceipts();
+    this.historyDirty = true;
     await saveRoundReceipts(missing).catch(() => undefined);
   }
 
@@ -1706,6 +1710,7 @@ export class MmmmApp {
       if (existing && existing.digest !== digest) {
         await deleteRecord(existing.digest).catch(() => undefined);
         this.records = this.records.filter((entry) => entry.digest !== existing.digest);
+        this.historyDirty = true;
       }
       const record: GameRecord = {
         ...body,
@@ -1716,6 +1721,7 @@ export class MmmmApp {
       this.rememberRecordReceipts(record);
       game.record = record;
       this.records = [record, ...this.records.filter((entry) => entry.digest !== digest)];
+      this.historyDirty = true;
       this.graphDirty = true;
       this.dirty = true;
       this.maybeOfferRecord(record);
@@ -1889,12 +1895,14 @@ export class MmmmApp {
       }
       await deleteRecord(existing.digest).catch(() => undefined);
       this.records = this.records.filter((entry) => entry.digest !== existing.digest);
+      this.historyDirty = true;
     }
     const same = this.records.find((entry) => entry.digest === digest);
     const record: GameRecord = { ...incoming, signatures: same?.signatures ?? [] };
     await saveRecord(record);
     this.rememberRecordReceipts(record);
     this.records = [record, ...this.records.filter((entry) => entry.digest !== digest)];
+    this.historyDirty = true;
     this.graphDirty = true;
     this.pendingRecords.delete(digest);
     await this.signAndForward(record, pending.offer);
@@ -2107,14 +2115,24 @@ export class MmmmApp {
     if (changed) {
       room.confirmed = confirmed;
       room.confirmedSince = this.now;
+      // Once the room has confirmed a real pair, a later drop below two is a
+      // real abandonment rather than a resume still waiting for claims.
+      if (confirmed.length >= 2) room.arrivalUntil = 0;
       this.dirty = true;
       this.graphDirty = true;
-      if (room.game && confirmed.length < 2) {
+    }
+    if (room.game && !room.dead) {
+      if (confirmed.length < 2) {
         if (this.now >= room.arrivalUntil) {
-          void this.markRoomDead('abandoned', room.game, this.totalEntries(room.game));
+          if (room.abandonAt === 0) {
+            room.abandonAt = this.now + ROOM_DROP_GRACE_MS;
+            this.dirty = true;
+          } else if (this.now >= room.abandonAt) {
+            void this.markRoomDead('abandoned', room.game, this.totalEntries(room.game));
+          }
         }
-      } else if (room.game) {
-        // Roster changes are applied when the next round starts.
+      } else {
+        room.abandonAt = 0;
       }
     }
     this.audio?.setRoster(confirmed);
@@ -2291,7 +2309,7 @@ export class MmmmApp {
 
   private maybeAutoEnterRoom(): void {
     if (this.active || this.modal || this.autoEntered || this.createDismissed) return;
-    if (this.savedRoomId) return;
+    if (this.autoEntryDisabled || this.savedRoomId) return;
     if (this.now - this.discoveryAt < CREATE_DISCOVERY_MS) return;
     this.autoEntered = true;
     const roomId = chooseAutoJoinRoom(
@@ -2461,6 +2479,7 @@ export class MmmmApp {
       joinedAt,
       syncingUntil: joinedAt + JOIN_SYNC_MS,
       arrivalUntil: joinedAt + ROSTER_LIVE_MS,
+      abandonAt: 0,
       dead: false,
       starting: false,
       splitting: false,
@@ -3960,8 +3979,11 @@ export class MmmmApp {
 
   private updateGraph(): void {
     if (!this.graph) return;
-    const history = buildWorldHistory(this.records, this.roundReceipts);
-    this.worldHistory = history;
+    if (this.historyDirty) {
+      this.worldHistory = buildWorldHistory(this.records, this.roundReceipts);
+      this.historyDirty = false;
+    }
+    const history = this.worldHistory;
     const selfId = this.mask?.humanId ?? null;
     const seedId = this.mesh?.seedBeingId ?? null;
     const excluded = (beingId: string): boolean =>

@@ -484,3 +484,78 @@ not rewrite history without a reason.
     same ladder when the player changes capacity, but stops following it as soon as the
     creator types a custom target. This supersedes decision 10's 25-point default and
     decision 47's split rule that kept the parent target unchanged.
+
+## 2026-12-06 — Durable round receipts
+
+77. **A completed round is saved before the game ends.** `computeResult` writes a
+    `RoundReceipt` to IndexedDB immediately, keyed by room, game, and round. The receipt
+    carries the same roster, seals, reveals, and scores as the eventual `RoundRecord`. The
+    store is capped at 8,192 receipts, evicting the oldest `endedAt` first. A final game
+    record no longer has to arrive for a completed round to survive an early end, timeout,
+    reload, or record trimming.
+78. **World history merges records and receipts without double counting.** `buildWorldHistory`
+    takes final game records plus round receipts. A final record wins for a game's metadata
+    and totals; receipts fill in rounds the record does not contain. Games and rounds are
+    keyed by room, game, and round, so a later record supersedes the receipts that built the
+    same history. Saving or receiving a final record backfills any missing receipts, and
+    startup backfills receipts for older local records. Closeness remains derived; only the
+    completed-round evidence is stored. This supersedes decision 50's "world history is
+    derived, never stored" for the round evidence itself.
+79. **Receipts are local-only for now.** No envelope kind, offer, fetch, or seed-side index is
+    added. Sharing receipts so another peer can rebuild the same closeness is tracked as C1
+    in `ISSUES.md`; until then, the world map remains local and incomplete by axiom.
+
+## 2026-12-06 — A reload rejoins the room and live game
+
+80. **A reload resumes the remembered room before automatic entry.** The active mask writes
+    its joined room ID to browser-local storage (`mmmm-active-room-v1`) whenever `joinRoom`
+    succeeds. A load waits up to six seconds for that announcement, then rejoins it even if
+    automatic entry would choose another room, including a full room whose roster still
+    lists this being. A room with no live claimant is only resumed when its announcement is
+    at most two refresh intervals old, which resumes a solo room across a refresh without
+    reviving a room that has been empty for longer. An explicit leave, room death, a failed
+    resume, a room that filled without this being's seat, or a stale or unreachable
+    announcement clears both the room memory and the saved seal. The room memory is keyed to
+    the mask and is never announced.
+81. **Game traffic that arrives during the resume is not dropped.** The seed replays the room
+    announcement before cached game envelopes, but the tick that used to join a room could
+    run after those envelopes. A saved-room announcement now joins immediately from the
+    announcement handler, and a saved-room game envelope retries the join before it checks
+    the active room. Joining starts a two-second sync window in which the local game clock,
+    game starts, round timeouts, and abandonment do not run. The roster gets up to the
+    eight-second liveness window to confirm before a restored game can be read as dead.
+82. **A resume rebuilds the game from signed traffic.** The cached `game-start` and
+    `round-start` envelopes replay in order and rebuild players, totals, history, and the
+    current phase. A later `round-start` finalizes any unrecorded previous round first, even
+    when the local client is still in its think phase; a round with fewer than two local
+    seals is left unscored rather than inventing evidence. If the original `game-start` has
+    aged out of the relay cache, a `round-start` is adopted only when fresh live claims name
+    the same game ID. A rejoining client never starts a second game while fresh claims name
+    an existing one, never times out a round that started before it rejoined, and moves from
+    a finished game to a newer `game-start` when the room already rematched.
+83. **A seal survives a refresh in the same tab.** `sealWord` writes the word, nonce, and
+    commitment to `sessionStorage` (`mmmm-active-seal-v1`) for the current room, game, and
+    round. `handleRoundStart` restores it only when all four identifiers match, republishes
+    the same commitment if the original seal envelope is no longer replayed, and lets the
+    ordinary reveal path publish when the round closes. The word never leaves the browser
+    before the reveal. The saved seal is cleared when the round is scored, the game ends, the
+    room is left or dies, or a different room is joined. If the seal is present but its
+    local reveal is gone, the round shows **sealed** with a plain-language explanation
+    instead of offering a replacement word that could not score.
+84. **`?noauto` is a test-only load control.** It skips automatic room entry so a multiplayer
+    E2E setup can create and join one specific room without automatic placement racing the
+    manual join. It adds no wire or storage state, does not disable a saved-room resume, and
+    changes nothing when the parameter is absent.
+85. **MMMM stops cleanly when the page goes away.** `main.ts` listens for a non-persisted
+    `pagehide` and calls `MmmmApp.stop()`, which clears timers and closes the mesh, audio
+    tracks, relay identity, and local map animation. A closed or reloaded tab therefore stops
+    refreshing its roster claims and drops its WebRTC peers immediately instead of leaving
+    them to time out. The handler does not stop a page restored from the back/forward cache.
+86. **A game room waits ten seconds before a roster drop kills it.** A roster claim keeps its
+    author live for eight seconds, and a browser reload can take a moment longer under load.
+    When a game room's confirmed roster falls below two, `updateRoster` records the first
+    time and marks the room dead only after `ROOM_DROP_GRACE_MS` (ten seconds) unless a
+    second peer reconfirms first. A waiting room with one player is still not dead, and the
+    five-minute round timeout still ends an abandoned game. The ten-second grace gives a
+    reloading peer up to eighteen seconds from its last claim to return without losing the
+    room.

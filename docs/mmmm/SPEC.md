@@ -114,7 +114,7 @@ can understand the network at a glance and join a room.
 - Online beings are filled and pulse gently; offline beings are hollow.
 - A gray link joins each pair of beings with recorded matching points. Line width, opacity,
   and attraction grow with the sum of the points each earned from matching the other across
-  every local record.
+  every local record and completed-round receipt.
 - A room holds its confirmed players inside while they remain in the room. Members cannot
   leave the rim; outsiders are repelled by the rim and cannot pass through.
 - Rooms are pulled by the external attractions of their members, so occupants can tug a
@@ -199,6 +199,18 @@ play without juggling membership.
   the map first.
 - An explicit leave returns me to the open world and does not immediately auto-join another
   room. Creating or joining another room is itself an exit from the current room.
+- A reload rejoins the room my active being was in before the reload while that room is still
+  open, even when automatic entry would otherwise choose another room. A full room accepts
+  back a being it still lists, and a room with no live claimant is resumed only while its
+  announcement is recent.
+- A reload during a game rebuilds the current game from the signed traffic still available.
+  The rejoining being keeps its room; if its seat must be confirmed again, it enters the
+  next round at 0 points.
+- A seal made before a reload can be republished and revealed in the same round. The saved
+  word and nonce stay in tab-local browser storage, are never sent before the reveal, and are
+  cleared when the round ends.
+- An explicit leave, room death, an unreachable announcement, or a room that filled without
+  this being's seat clears the remembered room.
 - Leaving a room with an active game keeps my recorded participation in that room.
 - A peer may advertise that it is in a full room. Honest peers do not confirm it, do not
   count it toward capacity, and do not add it to the game roster.
@@ -318,7 +330,8 @@ hang.
   slots and double the points target after the final pause. The parent room becomes dead.
 - Otherwise, if 2+ confirmed players remain, a new game starts automatically with scores
   reset.
-- If fewer than 2 remain, the room becomes dead.
+- If fewer than 2 remain, the room becomes dead after a short reconnect grace that lets a
+  reloading peer return.
 
 ## US-10 — A dead room keeps its record
 
@@ -491,7 +504,13 @@ that audio is never forced on me.
   collision.
 - Rooms are discovered from valid announcements carried by the mesh or replayed by the
   seed. A room may also be opened by exact identifier.
-- Room announcements are held in memory and are never written to IndexedDB.
+- Room announcements are held in memory and are never written to IndexedDB. A client
+  remembers the last room its active being joined in browser-local storage, keyed to that
+  being. The memory is an identifier, is never announced or relayed, and is cleared by an
+  explicit leave, room death, or a failed or expired resume. On page load the client
+  prefers the remembered room for a bounded wait, rejoins it before automatic entry, and
+  falls back to automatic entry when the room is dead, full without the being's seat, or no
+  longer announced.
 - A room with no game yet and at least one confirmed player is **waiting**.
 - A room whose confirmed roster has reached `maxPlayers` is **full**.
 - A room with no confirmed players is **dead**, even if it never had a game.
@@ -544,8 +563,14 @@ that audio is never forced on me.
   - a joiner enters the next round at 0 points;
   - a leaver is removed after the current round;
   - a leaver in the current round is treated as no-answer.
-- If the confirmed roster drops below 2 during a game, the game ends as abandoned and the
-  room becomes dead.
+- A rejoining client does not start another game while fresh live claims name an existing
+  game. It rebuilds the game from available `game-start` and `round-start` traffic, or adopts
+  the current game from a live `round-start` when the original start is no longer available.
+- A round that started before the client rejoined is neither finalized nor timed out by the
+  rejoining client. The peers present for its start enforce the round rules.
+- If the confirmed roster drops below 2 during a game, the game ends as abandoned after the
+  reconnect grace and the room becomes dead. A peer that reconfirms inside the grace keeps
+  the game alive.
 - No passive membership exists. A being is listed in a room only while it is an active
   player there. Historical room memberships live in records.
 
@@ -575,8 +600,8 @@ that audio is never forced on me.
   reached `pointsTarget`.
 - The winner is the player with the highest total. An exact tie for the highest total is a
   draw. There is no extra round.
-- If the confirmed roster drops below 2 during a game, the game ends as abandoned. No
-  winner is declared for that game.
+- If the confirmed roster drops below 2 during a game, the game ends as abandoned after the
+  reconnect grace. No winner is declared for that game.
 - A round that has fewer than 2 valid seals for 5 minutes after its canonical round start
   ends the game as abandoned. No winner is declared.
 - A timeout empties the room immediately. There is no final pause or rematch. Every client
@@ -613,6 +638,9 @@ that audio is never forced on me.
 - A round that still has fewer than 2 valid seals 5 minutes after its canonical round start
   ends the game by timeout under FR-5. The timeout is measured from the same round start as
   the think clock and is never extended by seals.
+- A client that rejoins a room does not apply the round timeout to a round whose canonical
+  start predates its rejoin. The peers present for the start enforce the timeout; if they are
+  gone, the ordinary roster-drop abandonment applies.
 - A seal created or received after the think phase is invalid for that round.
 - At the end of the think phase, sealed players publish their reveals.
 - A single 5-second reveal-and-result window starts when the think phase ends. It collects
@@ -660,6 +688,10 @@ that audio is never forced on me.
 - A seal or reveal authored by a banned being is dropped by the base mesh and never enters
   the local game state.
 - A player may not replace a seal or reveal after submission.
+- A local seal may be kept in tab-local browser storage for the current room, game, and
+  round. After a reload it may republish the same commitment and reveal in the same round.
+  The word and nonce are never sent before the reveal and are cleared when the round ends,
+  the game ends, or the client leaves the room.
 - Missing reveals are **lost in thought** and score 0 for the round.
 - Words are rendered as escaped plain text inside bidirectional isolation. Markup, control
   characters, bidi overrides, and remote content are never rendered as active content.
@@ -744,6 +776,17 @@ that audio is never forced on me.
     abandoned;
   - the record digest.
 - The record digest is SHA-256 over the canonical JSON record body.
+- A completed round is also persisted immediately as a local **round receipt**, before the
+  game ends. The receipt is keyed by room, game, and round and carries the round roster,
+  seals, reveals, and scores. It is local evidence, not a new wire message or witness-
+  signed object.
+- Round receipts survive reloads, abandonment, timeouts, and later record eviction. The
+  world map derives being history, pair history, and closeness from local receipts and game
+  records, counting every game and round once. A final game record is not required for a
+  completed round to count.
+- The current unfinished round has no receipt and contributes nothing until it completes.
+- Storing a final game record backfills any missing receipts for its rounds. The final
+  record remains the complete game transcript.
 - Every round's body seals and reveals are re-checked against the signed envelopes for that
   round. A body word must already be normalized, a body seal or reveal must match its
   signed counterpart, and every signed seal or reveal present must appear in the body. A
@@ -797,22 +840,24 @@ that audio is never forced on me.
 - The MMMM landing page is a canvas world map. It is endless, pannable, and zooms with the
   wheel or a pinch. The camera starts centered on this client's own being, and a recenter
   control returns the camera to it.
-- The map is local. Two peers may see different maps if they hold different records or see
-  different presence. A fresh browser sees only itself, live rooms, and currently online
-  beings.
+- The map is local. Two peers may see different maps if they hold different records, round
+  receipts, or presence. A fresh browser sees only itself, live rooms, and currently online
+  beings. A completed round held locally contributes to its pair history even when the game
+  never reaches a final record.
 - A being is drawn for every being in the base five-minute presence window, every confirmed
-  member of a live room, every participant in a local record, and this client itself. Online
-  strangers with no history appear as isolated circles. Beings that declare themselves
-  untrustable, including the seed, are excluded.
+  member of a live room, every participant in a local record or completed-round receipt, and
+  this client itself. Online strangers with no history appear as isolated circles. Beings
+  that declare themselves untrustable, including the seed, are excluded.
 - A being's circle has a constant radius. **Online** means this client, fresh base presence,
   or confirmed membership in a live room: the circle is filled and pulses gently.
-  **Offline** means known only from local records: the circle is hollow. Names appear on
-  hover or selection, and selecting a being opens its full card.
-- A gray link joins two beings when both appear in a local record and matched at least once.
-  The pair weight is the sum, across every locally held record and every round in which they
-  revealed the same normalized word, of both players' stored points earned from that match.
-  Records with the same room and game ID count once. The link's width, opacity, and spring
-  strength grow with a log-scaled weight, so one long history does not swallow the map.
+  **Offline** means known only from local records or receipts: the circle is hollow. Names
+  appear on hover or selection, and selecting a being opens its full card.
+- A gray link joins two beings when both appear in a local record or receipt-backed round
+  and matched at least once. The pair weight is the sum, across every locally held record,
+  receipt, and round in which they revealed the same normalized word, of both players'
+  stored points earned from that match. Games and rounds with the same room, game, and round
+  ID count once. The link's width, opacity, and spring strength grow with a log-scaled
+  weight, so one long history does not swallow the map.
 - A room is a large circle, and only populated rooms are drawn. Room states are distinct:
   - **waiting**: no game yet, fewer than 2 confirmed players;
   - **active**: a game is in progress or 2+ players are present;
@@ -944,6 +989,8 @@ that audio is never forced on me.
 - A round roster is at most `maxPlayers`.
 - At most 512 room announcements, 512 roster claims, and 512 game records are retained per
   client. Oldest inactive entries evict first.
+- At most 8,192 completed-round receipts are retained per client, evicting the oldest
+  `endedAt` first.
 - A record body is at most 512 KiB and at most 64 chunks.
 - A client accepts at most one room announcement refresh per room per 30 seconds per
   author.
@@ -1523,8 +1570,8 @@ The seed sends this as a `mesh-events` control frame over WebRTC, not as an `MMM
 
 - `/internet/` serves the complete base.
 - `/mmmm/` serves the playable game: world-map landing, create/join room flow, optional
-  opt-in room audio, automatic games, sealed rounds, scoring, records, witness signatures,
-  seed events, and dead rooms.
+  opt-in room audio, automatic games, sealed rounds, scoring, records, round receipts,
+  witness signatures, seed events, and dead rooms.
 - `docs/mmmm/IMPLEMENTATION_DECISIONS.md` records the implemented constants and protocol
   decisions.
 

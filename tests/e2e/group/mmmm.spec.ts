@@ -1,4 +1,5 @@
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { closeContexts } from '../close-contexts';
 import { markWelcomeSeen } from '../welcome';
 
 async function newMmmmContext(browser: Browser): Promise<BrowserContext> {
@@ -112,13 +113,13 @@ test('an audio room stays silent until each player enables audio', async ({ brow
     page.on('pageerror', (error) => errors.push(error.message));
   }
 
-  await aPage.goto('mmmm/');
+  await aPage.goto('mmmm/?noauto');
   const roomId = await createRoom(aPage, true);
   const audioA = aPage.locator('.mmmm-audio');
   await expect(audioA).toContainText('audio off');
   await expect(aPage.locator('audio[data-audio-peer]')).toHaveCount(0);
 
-  await bPage.goto('mmmm/');
+  await bPage.goto('mmmm/?noauto');
   await joinRoom(bPage, roomId);
   await expect(bPage.locator('.mmmm-dialog')).toHaveCount(0);
   await expect(bPage.locator('.mmmm-audio')).toContainText('audio off');
@@ -141,8 +142,7 @@ test('an audio room stays silent until each player enables audio', async ({ brow
   await aPage.getByRole('button', { name: '← leave room' }).click();
   await expect(aPage.locator('[data-region="landing"]')).toBeVisible();
   expect(errors).toEqual([]);
-  await a.close();
-  await b.close();
+  await closeContexts([a, b]);
 });
 
 test('two beings play a game to the target and witness the record', async ({ browser }) => {
@@ -155,11 +155,11 @@ test('two beings play a game to the target and witness the record', async ({ bro
     page.on('pageerror', (error) => errors.push(error.message));
   }
 
-  await aPage.goto('mmmm/');
+  await aPage.goto('mmmm/?noauto');
   const roomId = await createRoom(aPage);
   expect(roomId).not.toBe('');
 
-  await bPage.goto('mmmm/');
+  await bPage.goto('mmmm/?noauto');
   await joinRoom(bPage, roomId);
 
   await waitForWordField(aPage);
@@ -183,16 +183,16 @@ test('two beings play a game to the target and witness the record', async ({ bro
     timeout: 20_000,
   });
   expect(errors).toEqual([]);
-  await a.close();
+  await closeContexts([a]);
 });
 
 test('five beings fill a room, finish a game, and split into two rooms', async ({ browser }) => {
   const { contexts, pages, errors } = await openGroup(browser, 5);
 
   try {
-    await pages[0]!.goto('mmmm/');
+    await pages[0]!.goto('mmmm/?noauto');
     const parentRoomId = await createRoom(pages[0]!, false, 5, 1);
-    await Promise.all(pages.slice(1).map((page) => page.goto('mmmm/')));
+    await Promise.all(pages.slice(1).map((page) => page.goto('mmmm/?noauto')));
     await Promise.all(pages.slice(1).map((page) => joinRoom(page, parentRoomId)));
 
     for (const page of pages) {
@@ -249,7 +249,7 @@ test('five beings fill a room, finish a game, and split into two rooms', async (
       .toBe('2,2,3,3,3');
     expect(errors).toEqual([]);
   } finally {
-    await Promise.all(contexts.map((context) => context.close()));
+    await closeContexts(contexts);
   }
 });
 
@@ -258,9 +258,9 @@ test('a finished game auto-rematches with zero scores', async ({ browser }) => {
   const b = await newMmmmContext(browser);
   const aPage = await a.newPage();
   const bPage = await b.newPage();
-  await aPage.goto('mmmm/');
+  await aPage.goto('mmmm/?noauto');
   const roomId = await createRoom(aPage);
-  await bPage.goto('mmmm/');
+  await bPage.goto('mmmm/?noauto');
   await joinRoom(bPage, roomId);
   await waitForWordField(aPage);
   await waitForWordField(bPage);
@@ -294,8 +294,7 @@ test('a finished game auto-rematches with zero scores', async ({ browser }) => {
   await expect(aPage.locator('.mmmm-players .mmmm-side-sub')).toContainText(
     'one being is one browser identity',
   );
-  await a.close();
-  await b.close();
+  await closeContexts([a, b]);
 });
 
 test('relay-only peers confirm through the seed when direct links fail', async ({ browser }) => {
@@ -326,9 +325,9 @@ test('relay-only peers confirm through the seed when direct links fail', async (
 
   await aPage.addInitScript(disableDirectPeers);
   await bPage.addInitScript(disableDirectPeers);
-  await aPage.goto('mmmm/');
+  await aPage.goto('mmmm/?noauto');
   const roomId = await createRoom(aPage);
-  await bPage.goto('mmmm/');
+  await bPage.goto('mmmm/?noauto');
   await joinRoom(bPage, roomId);
 
   // Direct WebRTC never opens, but the seed relays both roster claims.
@@ -348,8 +347,7 @@ test('relay-only peers confirm through the seed when direct links fail', async (
     await expect(relay).toHaveAttribute('title', /relayed .+ → seed → you/);
   }
 
-  await a.close();
-  await b.close();
+  await closeContexts([a, b]);
 });
 
 test('revealed words are direction-isolated and wrap inside the result panel', async ({
@@ -357,9 +355,9 @@ test('revealed words are direction-isolated and wrap inside the result panel', a
 }) => {
   const { contexts, pages, errors } = await openGroup(browser, 2);
   try {
-    await pages[0]!.goto('mmmm/');
+    await pages[0]!.goto('mmmm/?noauto');
     const roomId = await createRoom(pages[0]!, false, 5, 25);
-    await pages[1]!.goto('mmmm/');
+    await pages[1]!.goto('mmmm/?noauto');
     await joinRoom(pages[1]!, roomId);
     await Promise.all(pages.map(waitForWordField));
 
@@ -368,13 +366,16 @@ test('revealed words are direction-isolated and wrap inside the result panel', a
     for (const page of pages) {
       const word = page.locator('.mmmm-group-word bdi').first();
       await expect(word).toHaveText('שלום', { timeout: 30_000 });
-      const styles = await word.evaluate((element) => {
-        const wordStyle = getComputedStyle(element);
-        const groupStyle = getComputedStyle(element.parentElement!);
-        return { bidi: wordStyle.unicodeBidi, wrap: groupStyle.overflowWrap };
-      });
-      expect(styles.bidi).toBe('isolate');
-      expect(styles.wrap).toBe('anywhere');
+      // The live result re-renders while the round settles. Poll the computed
+      // style so a snapshot taken mid-render cannot read an empty value.
+      await expect
+        .poll(() => word.evaluate((element) => getComputedStyle(element).unicodeBidi))
+        .toBe('isolate');
+      await expect
+        .poll(() =>
+          word.evaluate((element) => getComputedStyle(element.parentElement!).overflowWrap),
+        )
+        .toBe('anywhere');
       await expect(page.locator('.mmmm-round-history')).toContainText('round 1', {
         timeout: 20_000,
       });
@@ -383,7 +384,7 @@ test('revealed words are direction-isolated and wrap inside the result panel', a
 
     expect(errors).toEqual([]);
   } finally {
-    await Promise.all(contexts.map((context) => context.close()));
+    await closeContexts(contexts);
   }
 });
 
@@ -398,9 +399,9 @@ test('two lone rooms merge into the lower-ID room without swapping', async ({ br
   }
 
   try {
-    await aPage.goto('mmmm/');
+    await aPage.goto('mmmm/?noauto');
     const roomA = await createRoom(aPage);
-    await bPage.goto('mmmm/');
+    await bPage.goto('mmmm/?noauto');
     const roomB = await createRoom(bPage);
     expect(roomA).not.toBe('');
     expect(roomB).not.toBe('');
@@ -425,8 +426,7 @@ test('two lone rooms merge into the lower-ID room without swapping', async ({ br
     }
     expect(errors).toEqual([]);
   } finally {
-    await a.close();
-    await b.close();
+    await closeContexts([a, b]);
   }
 });
 
@@ -467,7 +467,6 @@ test('banning a room-mate keeps you in the room and hides them', async ({ browse
 
     expect(errors).toEqual([]);
   } finally {
-    await a.close();
-    await b.close();
+    await closeContexts([a, b]);
   }
 });
