@@ -859,10 +859,9 @@ button {
 }
 
 .mmmm-game-meta {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  align-items: start;
-  gap: 1rem 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
   margin-top: 1.2rem;
   padding-top: 1rem;
   border-top: 1px solid var(--line);
@@ -874,6 +873,11 @@ button {
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
+}
+
+.mmmm-game-meta > .mmmm-players {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
 }
 
 .mmmm-round-history {

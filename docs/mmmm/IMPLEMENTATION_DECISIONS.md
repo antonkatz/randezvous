@@ -443,3 +443,8 @@ not rewrite history without a reason.
     If fewer remain, the normal abandoned/dead-room rules apply and the room stays visible as
     a dead record. A ban never returns the banner to the world map. The room may still split
     under the normal full-room rules when a game ends.
+73. **Round history sits above the being list.** This supersedes decision 71's side-by-side
+    layout. The game meta section is one vertical stack: round history first, then the being
+    scoreboard. The history keeps its own scroll area, so a long game does not push the
+    scoreboard down indefinitely. The being list gains a top divider but keeps its target
+    card and score denominators. The room panel width and the map split are unchanged.

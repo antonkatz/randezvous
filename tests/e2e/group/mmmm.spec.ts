@@ -266,6 +266,16 @@ test('a finished game auto-rematches with zero scores', async ({ browser }) => {
   await waitForWordField(bPage);
   await expect(aPage.locator('.mmmm-round-history')).toContainText('round 1');
   await expect(aPage.locator('.mmmm-history-round.is-current')).toContainText('thinking');
+  const historyAbovePlayers = await aPage.evaluate(() => {
+    const history = document
+      .querySelector('.mmmm-game-meta > .mmmm-round-history')
+      ?.getBoundingClientRect();
+    const players = document
+      .querySelector('.mmmm-game-meta > .mmmm-players')
+      ?.getBoundingClientRect();
+    return Boolean(history && players && history.top < players.top);
+  });
+  expect(historyAbovePlayers).toBe(true);
   await seal(aPage, 'a');
   await seal(bPage, 'a');
   await expect(aPage.locator('.mmmm-final')).toBeVisible({ timeout: 30_000 });

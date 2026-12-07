@@ -2770,8 +2770,8 @@ export class MmmmApp {
       </div>
       ${this.renderRoundBody(room, game)}
       <div class="mmmm-game-meta">
-        ${this.renderPlayers(game.players, game.totals, room.config.pointsTarget)}
         ${this.renderRoundHistory(game)}
+        ${this.renderPlayers(game.players, game.totals, room.config.pointsTarget)}
       </div>
     `;
   }
