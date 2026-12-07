@@ -2553,14 +2553,10 @@ export class MmmmApp {
     this.graph?.setVisible(true);
     const focus = captureFocus();
     const roomScroll = room?.scrollTop ?? 0;
-    const historyScroll =
-      room?.querySelector<HTMLElement>('.mmmm-history-list')?.scrollTop ?? 0;
     if (playing) this.renderRoom(room);
     this.renderLanding();
     if (playing && room) {
       room.scrollTop = roomScroll;
-      const history = room.querySelector<HTMLElement>('.mmmm-history-list');
-      if (history) history.scrollTop = historyScroll;
     }
     this.renderNotices();
     if (this.graphDirty) {
@@ -2975,21 +2971,19 @@ export class MmmmApp {
               : ''
           }
           ${recent.map((round) => this.renderHistoryRound(round)).join('')}
-          ${
-            older.length > 0
-              ? `
-                <li class="mmmm-history-more-row">
-                  <details class="mmmm-history-more"${this.historyExpanded ? ' open' : ''}>
-                    <summary>${older.length} earlier ${older.length === 1 ? 'round' : 'rounds'}</summary>
-                    <ol class="mmmm-history-older">
-                      ${older.map((round) => this.renderHistoryRound(round)).join('')}
-                    </ol>
-                  </details>
-                </li>
-              `
-              : ''
-          }
         </ol>
+        ${
+          older.length > 0
+            ? `
+              <details class="mmmm-history-more"${this.historyExpanded ? ' open' : ''}>
+                <summary>${older.length} earlier ${older.length === 1 ? 'round' : 'rounds'}</summary>
+                <ol class="mmmm-history-older">
+                  ${older.map((round) => this.renderHistoryRound(round)).join('')}
+                </ol>
+              </details>
+            `
+            : ''
+        }
         ${
           rounds.length === 0 && !roundInProgress
             ? '<p class="mmmm-muted">No rounds were completed in this game.</p>'

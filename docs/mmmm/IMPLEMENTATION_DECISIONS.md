@@ -456,9 +456,12 @@ not rewrite history without a reason.
     first. Any older completed rounds move into a native `<details>` control below them,
     labelled with their count (for example, **3 earlier rounds**). The control starts
     collapsed with each game and remembers its state across live re-renders, so a ticking
-    clock or incoming reveal cannot snap the list shut. The rounds remain an ordered list
-    inside the details element, and expanding or collapsing the control neither steals focus
-    nor scrolls the list.
+    clock or incoming reveal cannot snap the list shut. The visible rounds stay in their own
+    ordered list, with the details element directly below it so the expand control is always
+    in view instead of hidden inside a scrolled history. The older rounds are another ordered
+    list. This retires decision 73's inner history scroll: folding bounds the panel, and the
+    room view remains the single scrolling surface. Expanding or collapsing the control
+    neither steals focus nor scrolls the visible rounds.
 
 ## 2026-12-06 — Clearer held-round copy
 

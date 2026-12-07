@@ -886,10 +886,8 @@ button {
 
 .mmmm-history-list {
   display: flex;
-  max-height: 17rem;
   flex-direction: column;
   gap: 0.55rem;
-  overflow-y: auto;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -912,10 +910,8 @@ button {
   color: var(--accent);
 }
 
-.mmmm-history-more-row {
-  padding: 0;
-  border: 0;
-  background: none;
+.mmmm-history-more {
+  margin-top: 0.55rem;
 }
 
 .mmmm-history-more summary {
