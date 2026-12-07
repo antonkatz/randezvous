@@ -414,8 +414,9 @@ reader, so that the game is not limited to a desktop pointer.
 - Phase changes and results are announced with a polite live region. Countdowns do not
   announce every second.
 - The round history is a labelled list of this game's rounds, current first and completed
-  rounds newest first. Moving a completed round into it does not steal focus or re-announce
-  the whole history.
+  rounds newest first. The two most recent completed rounds stay visible; older rounds fold
+  behind an expandable control. Expanding or collapsing it does not steal focus or reset the
+  player's scroll position.
 - Meaning never depends on colour alone.
 - Reduced-motion preferences stop ambient drift, blinking, and non-essential animation.
 - The word field has a visible label and preserves input composition.
@@ -622,8 +623,9 @@ that audio is never forced on me.
 - The room view keeps a visible round history for the current game. The current round is at
   the top; each completed round moves down into the history when the next round starts.
   Completed rounds are separated and labelled by round number, with their revealed words
-  and round points. The history starts empty with each new game and remains visible through
-  the final board.
+  and round points. Only the two most recent completed rounds stay unfolded; older rounds
+  fold behind a labelled expand control that starts collapsed with each game. The history
+  starts empty with each new game and remains visible through the final board.
 - All times are absolute Unix milliseconds. The base's clock-skew tolerance applies.
 - A client whose local clock is outside tolerance shows a visible warning; it does not
   silently misalign rounds.
@@ -980,7 +982,8 @@ that audio is never forced on me.
 - The current round, clock, sealed count, scoreboard, and round history are text, not colour
   alone.
 - The round history is a labelled list of this game's rounds, current first and completed
-  rounds newest first. An update does not move focus or reset the player's scroll position.
+  rounds newest first. Older rounds stay behind a labelled expand control, and an update
+  does not move focus or reset the player's scroll position.
 - Countdowns are not announced every second.
 - Focus moves only when the player acts or when a dialog opens and closes.
 - Reduced-motion preferences stop world-map drift and blinking, and remove non-essential
@@ -1192,7 +1195,7 @@ round points are shown as **matches × characters**. Missing reveals read **lost
 thought**. The clock is text, never a colour-only bar.
 
 If the clock expires with fewer than 2 seals, the room holds the round open and reads
-**waiting for one more being**. A second seal closes the round immediately. A quiet
+**waiting for a second seal**. A second seal closes the round immediately. A quiet
 five-minute line shows how long the room has left before the game ends; if no second seal
 arrives, the game ends and the room closes.
 

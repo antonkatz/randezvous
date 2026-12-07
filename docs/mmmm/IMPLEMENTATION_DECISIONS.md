@@ -448,3 +448,23 @@ not rewrite history without a reason.
     scoreboard. The history keeps its own scroll area, so a long game does not push the
     scoreboard down indefinitely. The being list gains a top divider but keeps its target
     card and score denominators. The room panel width and the map split are unchanged.
+
+## 2026-12-06 — Round history folds older rounds
+
+74. **Only the two most recent rounds stay unfolded.** The in-progress round still sits at
+    the top as a dashed entry, and the two most recent completed rounds follow it newest
+    first. Any older completed rounds move into a native `<details>` control below them,
+    labelled with their count (for example, **3 earlier rounds**). The control starts
+    collapsed with each game and remembers its state across live re-renders, so a ticking
+    clock or incoming reveal cannot snap the list shut. The rounds remain an ordered list
+    inside the details element, and expanding or collapsing the control neither steals focus
+    nor scrolls the list.
+
+## 2026-12-06 — Clearer held-round copy
+
+75. **The held-round label names the missing seal, not a being.** A round held open after
+    its clock expires reads **waiting for a second seal**. The previous copy, **waiting for
+    one more being**, could read as if a third being had to join, and it undercounted when
+    no one had sealed (two were missing, not one). The rule is unchanged: two valid seals
+    close the round immediately, and the game ends if the second seal does not arrive within
+    five minutes.

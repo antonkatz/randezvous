@@ -912,6 +912,39 @@ button {
   color: var(--accent);
 }
 
+.mmmm-history-more-row {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.mmmm-history-more summary {
+  padding: 0.35rem 0.2rem;
+  color: var(--ink-quiet);
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.mmmm-history-more summary:hover {
+  color: var(--ink);
+}
+
+.mmmm-history-more summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mmmm-history-older {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 .mmmm-history-note {
   margin: 0.35rem 0 0;
   color: var(--ink-quiet);

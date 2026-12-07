@@ -122,6 +122,7 @@ const MAX_NOTICES = 3;
 const MAX_ROOM_CLAIMS = 512;
 const MAX_ROOMS = 512;
 const MAX_ONLINE_BEINGS = 2048;
+const HISTORY_RECENT_ROUNDS = 2;
 const RECORD_CHUNK_BYTES = 32 * 1024;
 const WELCOME_SEEN_KEY = 'mmmm-welcome-seen-v1';
 const WELCOME_SHORTS = [
@@ -277,6 +278,8 @@ export class MmmmApp {
   private discoveryAt = 0;
   private initialRender = false;
   private focusDialog = false;
+  private historyExpanded = false;
+  private historyGameId = '';
   private dialogKey = '';
   private tickTimer = 0;
   private noticeTimer = 0;
@@ -414,6 +417,7 @@ export class MmmmApp {
     }
     this.root.addEventListener('click', this.handleClick);
     this.root.addEventListener('submit', this.handleSubmit);
+    this.root.addEventListener('toggle', this.handleHistoryToggle, true);
     window.addEventListener('keydown', this.handleKeydown);
     window.addEventListener('resize', this.handleViewportChange);
     window.visualViewport?.addEventListener('resize', this.handleViewportChange);
@@ -2223,6 +2227,10 @@ export class MmmmApp {
   private handleClick = async (event: MouseEvent): Promise<void> => {
     const target = event.target as HTMLElement;
     if (target.closest('a[href]')) return;
+    const historySummary = target.closest<HTMLElement>('.mmmm-history-more > summary');
+    if (historySummary?.parentElement instanceof HTMLDetailsElement) {
+      this.historyExpanded = !historySummary.parentElement.open;
+    }
     const actionElement = target.closest<HTMLElement>('[data-action]');
     if (
       actionElement?.classList.contains('mmmm-dialog-backdrop') &&
@@ -2351,6 +2359,13 @@ export class MmmmApp {
       this.showNotice('Witness requests travel lazily through the room.');
       return;
     }
+  };
+
+  private readonly handleHistoryToggle = (event: Event): void => {
+    const target = event.target;
+    if (!(target instanceof HTMLDetailsElement)) return;
+    if (!target.classList.contains('mmmm-history-more')) return;
+    this.historyExpanded = target.open;
   };
 
   private handleSubmit = (event: SubmitEvent): void => {
@@ -2929,6 +2944,13 @@ export class MmmmApp {
     const currentRound = game.round || 1;
     const roundInProgress =
       game.phase !== 'final' && !rounds.some((round) => round.round === game.round);
+    if (this.historyGameId !== game.gameId) {
+      this.historyGameId = game.gameId;
+      this.historyExpanded = false;
+    }
+    const newestFirst = [...rounds].reverse();
+    const recent = newestFirst.slice(0, HISTORY_RECENT_ROUNDS);
+    const older = newestFirst.slice(HISTORY_RECENT_ROUNDS);
     return `
       <section class="mmmm-round-history" aria-labelledby="mmmm-round-history-title">
         <div class="mmmm-side-head">
@@ -2952,22 +2974,21 @@ export class MmmmApp {
               `
               : ''
           }
-          ${[...rounds].reverse().map((round) => `
-            <li class="mmmm-history-round">
-              <div class="mmmm-history-head">
-                <h3>round ${round.round}</h3>
-                <span>${round.scores.reduce((sum, score) => sum + score.points, 0)} points</span>
-              </div>
-              <div class="mmmm-history-words">
-                ${round.scores.map((score) => `
-                  <div class="mmmm-history-word">
-                    <span>${escapeHtml(this.beingLabel(score.beingId))}</span>
-                    <span class="mmmm-history-word-value"><bdi>${escapeHtml(score.word || 'lost in thought')}</bdi><strong>${score.points}</strong></span>
-                  </div>
-                `).join('')}
-              </div>
-            </li>
-          `).join('')}
+          ${recent.map((round) => this.renderHistoryRound(round)).join('')}
+          ${
+            older.length > 0
+              ? `
+                <li class="mmmm-history-more-row">
+                  <details class="mmmm-history-more"${this.historyExpanded ? ' open' : ''}>
+                    <summary>${older.length} earlier ${older.length === 1 ? 'round' : 'rounds'}</summary>
+                    <ol class="mmmm-history-older">
+                      ${older.map((round) => this.renderHistoryRound(round)).join('')}
+                    </ol>
+                  </details>
+                </li>
+              `
+              : ''
+          }
         </ol>
         ${
           rounds.length === 0 && !roundInProgress
@@ -2975,6 +2996,25 @@ export class MmmmApp {
             : ''
         }
       </section>
+    `;
+  }
+
+  private renderHistoryRound(round: RoundRecord): string {
+    return `
+      <li class="mmmm-history-round">
+        <div class="mmmm-history-head">
+          <h3>round ${round.round}</h3>
+          <span>${round.scores.reduce((sum, score) => sum + score.points, 0)} points</span>
+        </div>
+        <div class="mmmm-history-words">
+          ${round.scores.map((score) => `
+            <div class="mmmm-history-word">
+              <span>${escapeHtml(this.beingLabel(score.beingId))}</span>
+              <span class="mmmm-history-word-value"><bdi>${escapeHtml(score.word || 'lost in thought')}</bdi><strong>${score.points}</strong></span>
+            </div>
+          `).join('')}
+        </div>
+      </li>
     `;
   }
 
@@ -3675,7 +3715,7 @@ export class MmmmApp {
   }
 
   private phaseLabel(game: LiveGame): string {
-    if (this.waitingForSecondSeal(game)) return 'waiting for one more being';
+    if (this.waitingForSecondSeal(game)) return 'waiting for a second seal';
     if (game.phase === 'think') return 'thinking';
     if (game.phase === 'reveal') return 'revealing';
     if (game.phase === 'result') return 'round result';
