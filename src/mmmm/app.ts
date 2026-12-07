@@ -3193,6 +3193,7 @@ export class MmmmApp {
           <button class="mmmm-dialog-close" type="button" data-action="dismiss-welcome" aria-label="close welcome">×</button>
           <header class="mmmm-welcome-head">
             <p class="mmmm-eyebrow">welcome to MMMM</p>
+            <p class="mmmm-welcome-name">Massively Multiplayer Mind Meld</p>
             <h2 id="mmmm-welcome-title">No prompt.<br /><em>One word. Everyone at once.</em></h2>
             <p class="mmmm-welcome-lead" id="mmmm-welcome-lead">
               MMMM is a live word-matching game played in public rooms on an open world map.
@@ -3219,7 +3220,7 @@ export class MmmmApp {
             <h3 id="mmmm-how-title">Arrive, seal, reveal, score.</h3>
             <ol class="mmmm-welcome-steps">
               <li><strong>Arrive on the world map.</strong> Dots are beings and rings are public rooms. You are placed into an open room automatically, or you can create one.</li>
-              <li><strong>Seal one word.</strong> The room pins a dictionary. Choose one word from it; your browser sends a cryptographic commitment, never the word itself.</li>
+              <li><strong>Seal one word.</strong> Choose one word for the round; your browser sends a cryptographic commitment, never the word itself.</li>
               <li><strong>Reveal together.</strong> When the round closes, every sealed word and proof appears at once. Every peer verifies every hash.</li>
               <li><strong>Match to score.</strong> If a word is shared by <em>n</em> players, each of them scores <em>(n − 1) × letters</em>. A 3-way match on <em>planet</em> gives each player 12 points.</li>
               <li><strong>Reach the target.</strong> Highest total wins and a tie is a draw. A full room splits into two rooms, while a finished room leaves its games on the world map as records.</li>
@@ -3244,7 +3245,6 @@ export class MmmmApp {
           <button class="mmmm-video-button" type="button" data-action="play-short" data-id="${escapeAttr(short.id)}" aria-label="Play ${escapeAttr(short.label)}" style="background-image: url('${poster}')">
             <span class="mmmm-video-index">0${index + 1}</span>
             <span class="mmmm-video-play" aria-hidden="true">▶</span>
-            <span class="mmmm-video-label">${escapeHtml(short.label)}</span>
           </button>
         </div>
         <figcaption class="mmmm-video-meta">

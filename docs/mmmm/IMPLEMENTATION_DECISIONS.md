@@ -399,8 +399,10 @@ not rewrite history without a reason.
     `mmmm-welcome-seen-v1` to local storage; later loads go straight to the map. A **how it
     works** action in the top bar reopens the same splash. The Shorts show only a local
     poster until the player clicks one, then load a `youtube-nocookie.com` iframe with
-    autoplay. The splash adds no envelope, record, room, or storage row and has no effect on
-    gameplay, scoring, or trust.
+    autoplay. The Content Security Policy allows poster images from `i.ytimg.com` and frames
+    from `youtube-nocookie.com` and `youtube.com`; every other origin stays excluded. The
+    splash adds no envelope, record, room, or storage row and has no effect on gameplay,
+    scoring, or trust.
 
 ## 2026-12-06 — Being labels, visible history, and the target race
 

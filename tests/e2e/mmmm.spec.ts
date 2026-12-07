@@ -194,7 +194,13 @@ test('the welcome splash explains the game and embeds both examples', async ({ p
   const welcome = page.locator('.mmmm-welcome');
   await expect(welcome).toBeVisible();
   await expect(welcome.locator('h2')).toContainText('One word. Everyone at once.');
+  await expect(welcome).toContainText('Massively Multiplayer Mind Meld');
   await expect(welcome.locator('.mmmm-welcome-lead')).toContainText('secretly seals one word');
+  await expect(welcome).not.toContainText('pins a dictionary');
+  const stepLefts = await welcome
+    .locator('.mmmm-welcome-steps > li')
+    .evaluateAll((steps) => steps.map((step) => Math.round(step.getBoundingClientRect().left)));
+  expect(new Set(stepLefts).size).toBe(1);
   await expect(welcome).toContainText('Two examples of the game in motion');
   await expect(welcome.locator('.mmmm-video-button[style*="i.ytimg.com"]')).toHaveCount(
     2,

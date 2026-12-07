@@ -170,8 +170,14 @@ describe('seed HTTP request parsing', () => {
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     expect(response.headers.get('x-frame-options')).toBe('DENY');
     expect(response.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
-    expect(response.headers.get('content-security-policy')).toContain("object-src 'none'");
+    const csp = response.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("object-src 'none'");
+    // The welcome splash embeds the two YouTube Shorts and loads their posters.
+    expect(csp).toContain(
+      'frame-src https://www.youtube-nocookie.com https://www.youtube.com',
+    );
+    expect(csp).toContain("img-src 'self' blob: data: https://i.ytimg.com");
   });
 
   it('closes a third WebSocket from the same IPv4 address', async () => {

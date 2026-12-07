@@ -784,10 +784,12 @@ const SECURITY_HEADERS = {
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' blob: data:",
+    // The welcome splash embeds two YouTube Shorts and loads their posters.
+    "img-src 'self' blob: data: https://i.ytimg.com",
     "media-src 'self' blob:",
     "connect-src 'self' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com",
     "font-src 'self'",
+    "frame-src https://www.youtube-nocookie.com https://www.youtube.com",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
