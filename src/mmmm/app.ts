@@ -3193,7 +3193,7 @@ export class MmmmApp {
           <button class="mmmm-dialog-close" type="button" data-action="dismiss-welcome" aria-label="close welcome">×</button>
           <header class="mmmm-welcome-head">
             <p class="mmmm-eyebrow">welcome to MMMM</p>
-            <p class="mmmm-welcome-name" id="mmmm-welcome-title">Massively Multiplayer Mind Meld</p>
+            <h2 class="mmmm-welcome-name" id="mmmm-welcome-title">Massively Multiplayer Mind Meld</h2>
             <p class="mmmm-welcome-lead" id="mmmm-welcome-lead">
               MMMM is a live word-matching game played in public rooms on an open world map.
               Every round, everyone in the room secretly seals one word, then the words reveal
