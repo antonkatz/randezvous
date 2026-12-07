@@ -59,9 +59,10 @@ not rewrite history without a reason.
     recipient either already has the same digest or requests chunked bodies, verifies every
     envelope and recomputes every commitment and score, then signs and forwards the merged
     offer to one not-yet-signed participant. A record body over 512 KiB is refused.
-16. **Dead rooms.** A room becomes dead when it has had a game and its confirmed roster drops
-    below 2. Death is stored in the same `mmmm` IndexedDB database under `deadRooms`, and the
-    room is read-only from then on. A waiting room with 0–1 players is not dead.
+16. **Dead rooms.** A room with no live members is dead, even if it never had a game. A room
+    that has had a game also dies when its confirmed roster drops below 2. Game death is
+    stored in the same `mmmm` IndexedDB database under `deadRooms`, and the room is read-only
+    from then on. A waiting room with one player is not dead.
 17. **Force graph.** The MMMM landing page is a canvas simulation. Nodes come from live room
     announcements and local dead-room records. Edges are computed from the union of game
     records and the active game roster; a pair of rooms gets one visual link whose width and
@@ -242,3 +243,90 @@ not rewrite history without a reason.
     ordinary hop. Receipts are stripped from game envelopes before they enter a record, so
     different observed paths cannot change a record digest. The game adds no new envelope
     type and no score, audio, or ban rule for paths.
+
+## 2026-12-06 — Automatic rooms and full-room splitting
+
+45. **Automatic entry replaces the automatic create dialog.** After the three-second
+    discovery window, a client with no active room joins the open room with the fewest live
+    mutually confirming claimants. Ties go to the lower canonical room ID. Rooms with zero
+    live claimants are ignored, which keeps cached or retired announcements from capturing
+    new players. If no room qualifies, the client creates and joins a five-player room with
+    the default 25-point target and audio off. The attempt happens once per landing load;
+    manual join/create consumes it, and an explicit leave returns to the graph without an
+    immediate re-entry. Manual join and create actions stay in place.
+46. **New rooms use odd capacities from five to fifteen.** The app validates new room
+    limits; the wire parser still accepts 2–16 so older rooms remain playable. This keeps
+    every new full room splittable and every child limit odd. The 16-player roster ceiling
+    means a 15-player parent cannot produce a legal 17-player child and therefore rematches
+    instead of splitting.
+47. **A full-room split is deterministic and needs no new envelope.** The confirmed roster
+    is sorted by code unit and divided floor/ceil: 5 becomes 2+3 and 7 becomes 3+4. The
+    first child receives the lower IDs, the second gets the extra player. Both children keep
+    the parent's points target, audio flag, and dictionary and gain two capacity slots.
+    Child IDs are the first 88 bits of SHA-256 over `mmmm-room-split:v1`, the parent room ID,
+    and the child index. Every peer therefore computes the same rooms. Each player announces
+    and joins its assigned child through the ordinary `room` payload.
+48. **The parent of a split becomes dead.** After the 10-second final board, the client
+    marks the full parent dead, saves its record, announces its child, and joins it. The
+    parent is read-only and cannot be joined or auto-selected. If the room is no longer full
+    at the end of the final pause, or the child capacity would exceed 16, the normal rematch
+    or death rule applies instead.
+
+## 2026-12-06 — World Map
+
+49. **The force graph becomes the World Map.** The landing is an endless, pannable canvas.
+    Beings are constant-radius green-blue circles; rooms are large circles that contain
+    their confirmed players. The camera starts on this client and a recenter control returns
+    to it. Wheel and pinch zoom are supported. The old room-to-room links are gone.
+50. **World history is derived, never stored.** Pair weight is the sum, across local records
+    and matching rounds, of both players' stored points earned from that match. Scoring rows
+    are split across matched partners, so a future scoring formula still works. A round or
+    game is counted once by room and game ID. Line width, opacity, and spring strength share
+    that weight and are log-scaled.
+51. **The population is local and presence-scoped.** The map draws self, every being in the
+    base five-minute presence window, confirmed members of live rooms, and participants in
+    local records. Online strangers with no history are isolated dots. Offline beings come
+    only from records. The seed and beings that declare themselves untrustable are excluded.
+    Online means self, fresh `PING` presence, or live room membership.
+52. **Rooms trap confirmed members and transmit external pulls.** A live room's confirmed
+    roster stays inside its rim until members leave or the room dies. Outsiders collide with
+    the outside of the rim and cannot pass through. Link forces between a member and an
+    outsider also push the room, so occupants can pull it in different directions. A live
+    room with no members is not drawn. A record-backed dead room returns as a filled ghost
+    ring with no occupants; its games remain visible through record-backed beings and links
+    as well.
+53. **The map settles without freezing.** A very slow ambient drift keeps the world alive.
+    The animation pauses while the tab is hidden. The map stays visible and animating beside
+    an active room, so entering a room never collapses the canvas. Reduced-motion preferences
+    stop drift and blinking and settle the layout.
+54. **Being cards are full local views.** Clicking a being on the canvas or in a room player
+    list opens a card with online state, full identity words, current room, local game and
+    match totals, and the local records that include that being. The room list remains the
+    semantic path to rooms. No wire format, record, or stored row changes.
+55. **The room is a panel beside the persistent world map.** While a room is active, the map
+    keeps its full canvas and the room opens in a scrollable side panel (a stacked panel on
+    a phone). The map's **create a room** and room nodes remain live: creating or joining
+    another room leaves the current room through the ordinary leave-and-join path, and an
+    explicit **leave room** closes the panel, returns to the open map, and does not
+    auto-enter another room. A compact **switch room** list inside the room panel gives the
+    keyboard and screen-reader path to the same actions. The panel keeps its scroll position
+    across game renders.
+
+## 2026-12-06 — Round reveal, next-round timing, and history
+
+56. **The reveal window is a single five-second phase with a visible round history.** The
+    spec now defines one 5-second reveal-and-result window that starts when the think phase
+    ends. Reveals verify and appear as they arrive; the next round starts when the window
+    closes, and a player without a valid reveal scores 0. Completed rounds move down into a
+    newest-first history for the current game, separated and labelled by round, reset when a
+    new game starts, and kept visible through the final board. This supersedes decision 11's
+    separate 5-second reveal grace and 5-second result pause; the implementation must use
+    the single window and render the history.
+57. **The map dock and the room panel split the viewport on small screens.** While a room is
+    open, the game shell fills `100svh` and the room panel owns vertical scrolling, so page
+    scroll cannot carry the canvas away. Upright phones get a pinned map dock of roughly one
+    third of the viewport with the room below it; short landscape viewports put the map in a
+    left rail instead. The dock shortens while an on-screen keyboard is open but never
+    drops below a usable strip. Compact dock canvases omit room detail text to keep labels
+    readable. This refines decision 55 and supersedes decision 53's pause on entering a room;
+    the map still pauses for reduced motion and a hidden tab.

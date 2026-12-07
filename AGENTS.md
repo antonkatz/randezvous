@@ -23,11 +23,10 @@ and this file should be corrected.
 
 ## Versioning
 
-- **The working tree must not move past major version 3.** A 4.x or higher
-  version requires a direct instruction from the user, even for a breaking
-  protocol or stored-data change.
+- **The working tree stays on major version 2.** Do not bump to 3.x without the
+  user's explicit approval, even for a breaking protocol or stored-data change.
 - **No major version bump without the user's explicit say.** Only a direct
-  instruction from the user authorizes a 3.x bump; never infer one from the
+  instruction from the user authorizes a major bump; never infer one from the
   size or breakage of a change.
 - **Bump the version on every commit.** No commit lands without a version bump.
 - The version lives in `package.json` (`version`) and must stay mirrored in
@@ -36,9 +35,9 @@ and this file should be corrected.
   reconciles the lock file if you prefer.
 - Choose the segment by the change in the commit:
   - **patch** — fixes, refactors, tests, docs, and anything else by default;
-  - **minor** — a new user-facing feature or behavior change, including a
-    breaking change when no major bump has been explicitly approved;
-  - **major** — only with the user's explicit approval.
+  - **minor** — a new user-facing feature or behavior change;
+  - **major** — a breaking change to the protocol, stored data, public surface,
+    or URL layout.
 - The bump travels **in the same commit** as the change it describes. Never
   create a version-only commit, and never leave a bump for a later commit.
 - The UI shows this version as a faded stamp in the top-right corner

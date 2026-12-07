@@ -37,6 +37,42 @@ describe('MMMM word normalization', () => {
     expect(normalizeWord('a'.repeat(33))).toBeNull();
   });
 
+  it('rejects bidi controls, zero-width characters, and emoji-like marks', () => {
+    expect(normalizeWord('abc\u202Edef')).toBeNull();
+    expect(normalizeWord('\u2066abc\u2069')).toBeNull();
+    expect(normalizeWord('a\u200Bb')).toBeNull();
+    expect(normalizeWord('a\u200Db')).toBeNull();
+    expect(normalizeWord('a\uFE0F')).toBeNull();
+    expect(normalizeWord('1\uFE0F\u20E3')).toBeNull();
+    expect(normalizeWord('a\u20DD')).toBeNull();
+    expect(normalizeWord('a\u034Fb')).toBeNull();
+  });
+
+  it('rejects markup-shaped input before it can reach a renderer', () => {
+    expect(normalizeWord('<img src=x>')).toBeNull();
+    expect(normalizeWord('"><script>')).toBeNull();
+    expect(normalizeWord('a&b')).toBeNull();
+  });
+
+  it('keeps right-to-left words intact for isolated display', () => {
+    expect(normalizeWord('سلام')).toBe('سلام');
+    expect(normalizeWord('שלום')).toBe('שלום');
+  });
+
+  it('accepts decomposed scripts within the cheap input bound', () => {
+    const jamo = '\u1112\u1161\u11ab';
+    expect(normalizeWord(jamo.repeat(32))).toBe('한'.repeat(32));
+  });
+
+  it('bounds combining-mark spam at the code-point cap', () => {
+    expect(normalizeWord('a' + '\u0301'.repeat(32))).not.toBeNull();
+    expect(normalizeWord('a' + '\u0301'.repeat(33))).toBeNull();
+  });
+
+  it('rejects a huge reveal before normalization work', () => {
+    expect(normalizeWord('a'.repeat(200_000))).toBeNull();
+  });
+
   it('accepts exactly 32 characters', () => {
     expect(normalizeWord('a'.repeat(32))).toBe('a'.repeat(32));
   });

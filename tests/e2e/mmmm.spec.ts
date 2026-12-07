@@ -1,26 +1,32 @@
 import { test, expect, devices, type Page } from '@playwright/test';
 
-async function dismissAutoDialog(page: Page): Promise<void> {
-  const dialog = page.locator('form[data-form="create-room"]');
-  if (await dialog.isVisible().catch(() => false)) {
-    await page.getByRole('button', { name: 'not now' }).click();
-    await expect(dialog).toBeHidden();
-  }
+async function leaveRoom(page: Page): Promise<void> {
+  await page.locator('[data-action="leave-room"]').click();
+  await expect(page.locator('[data-region="landing"]')).toBeVisible();
 }
 
-test('MMMM auto-opens the create-room dialog when no room is open', async ({ page }) => {
+async function waitForAutoRoom(page: Page): Promise<void> {
+  await expect(page.locator('.mmmm-room-head[data-room-id]')).toBeVisible({
+    timeout: 10_000,
+  });
+}
+
+test('MMMM creates and joins a five-player room when no room is open', async ({ page }) => {
   await page.goto('/mmmm/?seed=off');
-  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every room');
-  await expect(page.locator('form[data-form="create-room"]')).toBeVisible({ timeout: 8_000 });
-  await page.getByRole('button', { name: 'not now' }).click();
-  await expect(page.locator('form[data-form="create-room"]')).toBeHidden();
+  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every mind');
+  await waitForAutoRoom(page);
+  await expect(page.locator('.mmmm-room-sub')).toContainText('5 players');
+  await expect(page.locator('.mmmm-room-sub')).toContainText('1/5 confirmed');
+  await expect(page.locator('form[data-form="create-room"]')).toHaveCount(0);
+  await leaveRoom(page);
   await expect(page.locator('[data-action="create-room"]').first()).toBeVisible();
   await expect(page.locator('[data-region="side"]')).toContainText(/event list is unavailable/i);
 });
 
 test('online being count sits above the seed events panel', async ({ page }) => {
   await page.goto('/mmmm/');
-  await dismissAutoDialog(page);
+  await waitForAutoRoom(page);
+  await leaveRoom(page);
   const side = page.locator('[data-region="side"]');
   await expect(side.locator('.mmmm-online')).toHaveText(/^\d+ beings? online$/, {
     timeout: 15_000,
@@ -45,9 +51,10 @@ test('the landing page stays within a phone viewport and scrolls to the footer',
   const context = await browser.newContext({ ...devices['iPhone 13'] });
   const page = await context.newPage();
   await page.goto('/mmmm/?seed=off');
-  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every room');
-  await expect(page.locator('form[data-form="create-room"]')).toBeVisible({ timeout: 8_000 });
-  await page.getByRole('button', { name: 'not now' }).click();
+  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every mind');
+  await waitForAutoRoom(page);
+  await page.getByRole('button', { name: '← leave room' }).click();
+  await expect(page.locator('[data-region="landing"]')).toBeVisible();
 
   const measure = () =>
     page.evaluate(() => ({
@@ -81,11 +88,84 @@ test('the landing page stays within a phone viewport and scrolls to the footer',
   await context.close();
 });
 
+test('the world map stays pinned above an open room on a phone', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 568 },
+    hasTouch: true,
+    isMobile: true,
+    userAgent: devices['iPhone 13'].userAgent,
+  });
+  const page = await context.newPage();
+  await page.goto('/mmmm/?seed=off');
+  await waitForAutoRoom(page);
+
+  const measure = () =>
+    page.evaluate(() => {
+      const rect = (selector: string) => {
+        const element = document.querySelector(selector);
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        return {
+          top: box.top,
+          bottom: box.bottom,
+          left: box.left,
+          right: box.right,
+          width: box.width,
+          height: box.height,
+        };
+      };
+      const room = document.querySelector<HTMLElement>('[data-region="room"]');
+      return {
+        canvas: rect('#mmmm-graph'),
+        room: rect('[data-region="room"]'),
+        roomScrollTop: room?.scrollTop ?? 0,
+        roomScrollHeight: room?.scrollHeight ?? 0,
+        roomClientHeight: room?.clientHeight ?? 0,
+        pageHeight: document.documentElement.scrollHeight,
+        viewportHeight: window.innerHeight,
+        clientWidth: document.documentElement.clientWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        playing: document.querySelector('.mmmm-app')?.classList.contains('is-playing') ?? false,
+      };
+    });
+
+  const portrait = await measure();
+  expect(portrait.playing).toBe(true);
+  expect(portrait.canvas).not.toBeNull();
+  expect(portrait.canvas!.height).toBeGreaterThanOrEqual(96);
+  expect(portrait.canvas!.width).toBeLessThanOrEqual(portrait.clientWidth);
+  expect(portrait.room!.top).toBeGreaterThan(portrait.canvas!.bottom);
+  expect(portrait.roomScrollHeight).toBeGreaterThan(portrait.roomClientHeight);
+  expect(portrait.pageHeight).toBeLessThanOrEqual(portrait.viewportHeight + 1);
+  expect(portrait.scrollWidth).toBeLessThanOrEqual(portrait.clientWidth);
+
+  // The room owns the scroll. The page must not carry the map away.
+  await page.locator('[data-region="room"]').evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await page.waitForTimeout(100);
+  const scrolled = await measure();
+  expect(scrolled.roomScrollTop).toBeGreaterThan(0);
+  expect(scrolled.canvas!.top).toBeCloseTo(portrait.canvas!.top, 0);
+  expect(scrolled.canvas!.bottom).toBeLessThanOrEqual(scrolled.viewportHeight);
+
+  // A short landscape viewport turns the dock into a rail beside the room.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForTimeout(100);
+  const landscape = await measure();
+  expect(landscape.canvas).not.toBeNull();
+  expect(landscape.room!.left).toBeGreaterThan(landscape.canvas!.right);
+  expect(landscape.canvas!.bottom).toBeLessThanOrEqual(landscape.viewportHeight);
+  expect(landscape.pageHeight).toBeLessThanOrEqual(landscape.viewportHeight + 1);
+  await context.close();
+});
+
 test('seed events are visible and registration survives a reload', async ({ page }) => {
   await page.goto('/mmmm/');
+  await waitForAutoRoom(page);
+  await leaveRoom(page);
   const event = page.locator('.mmmm-event').filter({ hasText: 'Fixture flash mob' }).first();
   await expect(event).toBeVisible({ timeout: 15_000 });
-  await dismissAutoDialog(page);
   const register = event.getByRole('button', { name: 'register' });
   await register.click();
   await expect(event.getByRole('button', { name: 'registered' })).toHaveAttribute(
@@ -93,9 +173,10 @@ test('seed events are visible and registration survives a reload', async ({ page
     'true',
   );
   await page.reload();
+  await waitForAutoRoom(page);
+  await leaveRoom(page);
   const reloaded = page.locator('.mmmm-event').filter({ hasText: 'Fixture flash mob' }).first();
   await expect(reloaded).toBeVisible({ timeout: 15_000 });
-  await dismissAutoDialog(page);
   await expect(reloaded.getByRole('button', { name: 'registered' })).toHaveAttribute(
     'aria-pressed',
     'true',

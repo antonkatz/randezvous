@@ -36,7 +36,7 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 - `docs/internet/FUTURE_SPEC.md` records deferred features and the archive policy.
 - `docs/internet/SPEC_v0.md` is the previous spec, reference only.
 - The base implementation is in `src/internet/`, `src/internet/ui/`, `src/internet/main.ts`, and `server/index.ts`.
-- The playable game is in `src/mmmm/`. Its canonical spec is `docs/mmmm/SPEC.md`; rooms, games, records, witness signatures, the force graph, and seed events are implemented.
+- The playable game is in `src/mmmm/`. Its canonical spec is `docs/mmmm/SPEC.md`; rooms, games, records, witness signatures, the World Map, and seed events are implemented.
 - The old implementation is archived under `archive/legacy/`.
 - `README.md` describes both products.
 - `docs/internet/SPEC.md` includes the multi-mask identity story and FR-19, and the implementation now follows it.

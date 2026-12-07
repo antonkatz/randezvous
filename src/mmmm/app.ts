@@ -34,7 +34,14 @@ import {
   type EventSnapshot,
   type GameEvent,
 } from './events';
-import { ForceGraph, type ForceLink, type ForceRoom } from './force-graph';
+import { buildWorldHistory, pairKey, type WorldHistory } from './world-history';
+import {
+  WorldMap,
+  type WorldBeing,
+  type WorldLink,
+  type WorldRoom,
+  type WorldRoomState,
+} from './world-map';
 import {
   canonicalRank,
   commitmentFor,
@@ -65,6 +72,7 @@ import {
   type RecordOfferPayload,
   type RevealPayload,
   type RoomAnnouncement,
+  type RoomConfig,
   type RoomPayload,
   type RosterClaim,
   type RoundResult,
@@ -80,6 +88,13 @@ import {
   type RecordBody,
   type RoundRecord,
 } from './record';
+import {
+  canSplitRoom,
+  chooseAutoJoinRoom,
+  isNewRoomMaxPlayers,
+  splitRoomConfig,
+  splitRoster,
+} from './rooms';
 import { confirmedRoster, mutualRoster, relayLivePeers, rosterKey } from './roster';
 import {
   addRecordWitness,
@@ -160,6 +175,7 @@ interface LiveGame {
   record: GameRecord | null;
   endPublished: boolean;
   nextRoundAttempted: number;
+  splitPending: boolean;
 }
 
 interface ActiveRoomState {
@@ -171,6 +187,7 @@ interface ActiveRoomState {
   joinedAt: number;
   dead: boolean;
   starting: boolean;
+  splitting: boolean;
   lastGameStartAttempt: number;
   lastRoster: number;
   lastRefresh: number;
@@ -190,7 +207,7 @@ interface PendingRecord {
   count: number;
 }
 
-type ModalKind = 'create' | 'room' | 'record' | null;
+type ModalKind = 'create' | 'room' | 'record' | 'being' | null;
 
 export class MmmmApp {
   private readonly root: HTMLElement;
@@ -209,14 +226,20 @@ export class MmmmApp {
   private events: EventSnapshot | null = null;
   private active: ActiveRoomState | null = null;
   private selectedRoomId: string | null = null;
+  private selectedBeingId: string | null = null;
   private modal: ModalKind = null;
   private recordView: GameRecord | null = null;
   private notices: Notice[] = [];
   private pending = new Map<string, Envelope>();
   private pendingRecords = new Map<string, PendingRecord>();
   private playerCountCache = new Map<string, { key: string; count: number }>();
-  private graph: ForceGraph | null = null;
+  private graph: WorldMap | null = null;
   private audio: AudioChannel | null = null;
+  private untrustable = new Set<string>();
+  private worldHistory: WorldHistory = { beings: new Map(), pairs: new Map() };
+  private worldOnline = new Set<string>();
+  private worldRooms = new Map<string, WorldRoom>();
+  private worldMemberships = new Map<string, string>();
   private graphDirty = true;
   private dirty = true;
   private now = Date.now();
@@ -226,8 +249,8 @@ export class MmmmApp {
   private lastSeedCheck = 0;
   private lastClaimPrune = 0;
   private lastEventState = '';
-  private createShown = false;
   private createDismissed = false;
+  private autoEntered = false;
   private discoveryAt = 0;
   private initialRender = false;
   private focusDialog = false;
@@ -280,6 +303,8 @@ export class MmmmApp {
     window.clearInterval(this.tickTimer);
     window.clearInterval(this.noticeTimer);
     window.clearInterval(this.pingTimer);
+    window.removeEventListener('resize', this.handleViewportChange);
+    window.visualViewport?.removeEventListener('resize', this.handleViewportChange);
     this.audio?.disable(false);
     this.graph?.destroy();
     this.mesh?.stop();
@@ -308,13 +333,19 @@ export class MmmmApp {
             <div class="mmmm-graph-panel">
               <div class="mmmm-graph-head">
                 <div>
-                  <p class="mmmm-eyebrow">the room graph</p>
-                  <h1>Every room,<br /><em>connected by minds.</em></h1>
+                  <p class="mmmm-eyebrow">the world map</p>
+                  <h1>Every mind,<br /><em>connected by words.</em></h1>
                 </div>
                 <button class="mmmm-button" type="button" data-action="create-room">create a room</button>
               </div>
               <div class="mmmm-graph-wrap">
-                <canvas id="mmmm-graph" aria-label="Rooms connected by shared recorded players"></canvas>
+                <canvas id="mmmm-graph" aria-label="World map of beings connected by shared recorded words" aria-describedby="mmmm-map-hint"></canvas>
+                <p class="mmmm-map-hint" id="mmmm-map-hint">drag to pan · scroll or pinch to zoom</p>
+                <div class="mmmm-map-tools">
+                  <button type="button" data-action="map-zoom-out" aria-label="zoom out">−</button>
+                  <button type="button" data-action="recenter-world" aria-label="recenter on you">◎</button>
+                  <button type="button" data-action="map-zoom-in" aria-label="zoom in">+</button>
+                </div>
                 <div class="mmmm-graph-overlay" data-region="graph-overlay"></div>
               </div>
             </div>
@@ -326,7 +357,7 @@ export class MmmmApp {
 
         <footer class="mmmm-footer">
           <span>No accounts. No server game state. One word at a time.</span>
-          <span><a href="/internet/">the internet base</a> · rooms · 4 default players · 25 default points</span>
+          <span><a href="/internet/">the internet base</a> · rooms · 5 default players · 25 default points</span>
         </footer>
 
         <div class="mmmm-notices" data-region="notices" aria-live="polite"></div>
@@ -336,11 +367,29 @@ export class MmmmApp {
 
     const canvas = this.root.querySelector<HTMLCanvasElement>('#mmmm-graph');
     if (canvas) {
-      this.graph = new ForceGraph(canvas, (roomId) => this.selectRoom(roomId));
+      this.graph = new WorldMap(canvas, {
+        onSelectBeing: (beingId) => this.openBeing(beingId),
+        onSelectRoom: (roomId) => this.selectRoom(roomId),
+      });
     }
     this.root.addEventListener('click', this.handleClick);
     this.root.addEventListener('submit', this.handleSubmit);
     window.addEventListener('keydown', this.handleKeydown);
+    window.addEventListener('resize', this.handleViewportChange);
+    window.visualViewport?.addEventListener('resize', this.handleViewportChange);
+    this.syncViewportState();
+  }
+
+  /** Shorten the pinned map dock while an on-screen keyboard covers the view. */
+  private readonly handleViewportChange = (): void => {
+    this.syncViewportState();
+  };
+
+  private syncViewportState(): void {
+    const app = this.root.querySelector<HTMLElement>('.mmmm-app');
+    if (!app) return;
+    const height = window.visualViewport?.height ?? window.innerHeight;
+    app.classList.toggle('is-keyboard', height < window.innerHeight * 0.72);
   }
 
   private startMesh(): void {
@@ -404,7 +453,7 @@ export class MmmmApp {
       this.lastSeedCheck = this.now;
       if (this.mesh?.seedConnected) this.mesh.requestSeedEvents();
     }
-    this.maybeAutoCreateDialog();
+    this.maybeAutoEnterRoom();
     if (this.now - this.lastGraphTick >= 1_000) {
       this.lastGraphTick = this.now;
       this.graphDirty = true;
@@ -471,7 +520,10 @@ export class MmmmApp {
         changed = true;
       }
     }
-    if (changed) this.dirty = true;
+    if (changed) {
+      this.dirty = true;
+      this.graphDirty = true;
+    }
   }
 
   private recordPresence(beingId: string, seenAt: number): void {
@@ -479,6 +531,7 @@ export class MmmmApp {
     const previous = this.presence.get(beingId) ?? 0;
     if (seenAt <= previous) return;
     this.presence.set(beingId, seenAt);
+    this.graphDirty = true;
     if (this.presence.size > MAX_ONLINE_BEINGS) {
       let oldestId: string | null = null;
       let oldestSeen = Number.POSITIVE_INFINITY;
@@ -528,6 +581,11 @@ export class MmmmApp {
     const envelope = await verifyEnvelope(value);
     if (!envelope || !isNotFromFuture(envelope)) return;
     if (envelope.type === 'PING') {
+      if (envelope.payload.type === 'PING' && envelope.payload.untrustable === true) {
+        this.untrustable.add(envelope.author);
+      } else {
+        this.untrustable.delete(envelope.author);
+      }
       this.recordPresence(envelope.author, envelope.createdAt);
       return;
     }
@@ -709,6 +767,7 @@ export class MmmmApp {
       record: null,
       endPublished: false,
       nextRoundAttempted: 0,
+      splitPending: false,
     };
     room.starting = false;
     this.addGameEnvelope(envelope);
@@ -826,6 +885,8 @@ export class MmmmApp {
       totals: payload.scores,
       reason: 'target',
     };
+    game.splitPending =
+      game.splitPending || canSplitRoom(room.config.maxPlayers, room.confirmed.length);
     for (const entry of payload.scores) {
       game.totals.set(entry.beingId, entry.total);
     }
@@ -960,6 +1021,7 @@ export class MmmmApp {
       game.phase = 'final';
       game.finalUntil = this.now + FINAL_PAUSE_MS;
       game.final = { winner: end.winner, totals: end.totals, reason: 'target' };
+      game.splitPending = canSplitRoom(room.config.maxPlayers, room.confirmed.length);
       this.maybePublishGameEnd();
     } else {
       game.phase = 'result';
@@ -1006,11 +1068,60 @@ export class MmmmApp {
       void this.markRoomDead('abandoned', game, this.totalEntries(game));
       return;
     }
+    if (
+      game.final?.reason === 'target' &&
+      game.splitPending &&
+      canSplitRoom(room.config.maxPlayers, room.confirmed.length)
+    ) {
+      if (!room.splitting) {
+        room.splitting = true;
+        void this.splitRoom(room, game);
+      }
+      return;
+    }
     if (!game.record) void this.saveGameRecordIfNeeded('target');
     room.game = null;
     room.confirmedSince = this.now - ROSTER_SETTLE_MS;
     this.maybeStartGame();
     this.dirty = true;
+  }
+
+  /**
+   * A full room closes after its game and reopens as two smaller rooms. Every
+   * peer derives the same child IDs and roster split from the confirmed roster,
+   * so each client walks into its assigned room without another round of
+   * discovery. Children gain two capacity slots and keep the parent's rules.
+   */
+  private async splitRoom(room: ActiveRoomState, game: LiveGame): Promise<void> {
+    const [first, second] = splitRoster(room.confirmed);
+    if (first.length < 2 || second.length < 2) {
+      room.splitting = false;
+      return;
+    }
+    const self = this.mask!.humanId;
+    const index: 0 | 1 = first.includes(self) ? 0 : 1;
+    let config: RoomConfig;
+    try {
+      config = await splitRoomConfig(room.config, index);
+    } catch {
+      room.splitting = false;
+      this.showNotice('The room could not be split. It will try again after the final pause.');
+      return;
+    }
+    if (this.active !== room) return;
+    const childEnvelope = await this.publishRoom(config);
+    if (!childEnvelope) {
+      room.splitting = false;
+      this.showNotice('The split room could not be announced.');
+      return;
+    }
+    if (this.active !== room) return;
+    await this.markRoomDead('target', game, this.totalEntries(game));
+    if (this.active !== room) return;
+    this.joinRoom(config.roomId, true);
+    this.showNotice(
+      `The full room split into ${first.length} and ${second.length} players. You joined a ${config.maxPlayers}-player room.`,
+    );
   }
 
   private maybeStartGame(): void {
@@ -1599,22 +1710,33 @@ export class MmmmApp {
     this.dirty = true;
   }
 
-  private maybeAutoCreateDialog(): void {
-    if (this.active || this.modal || this.createShown || this.createDismissed) return;
+  private maybeAutoEnterRoom(): void {
+    if (this.active || this.modal || this.autoEntered || this.createDismissed) return;
     if (this.now - this.discoveryAt < CREATE_DISCOVERY_MS) return;
-    if (this.openRooms().length > 0) return;
-    this.createShown = true;
-    this.modal = 'create';
-    this.focusDialog = true;
-    this.dirty = true;
-    this.render();
+    this.autoEntered = true;
+    const roomId = chooseAutoJoinRoom(
+      this.openRooms().map((room) => ({
+        roomId: room.roomId,
+        players: this.roomPlayerCount(room.roomId),
+      })),
+    );
+    if (roomId) {
+      this.joinRoom(roomId);
+      return;
+    }
+    void this.createRoom(DEFAULT_MAX_PLAYERS, DEFAULT_POINTS_TARGET, false);
   }
 
   private knownDeadRooms(): DeadRoomRecord[] {
     const byId = new Map(this.deadRooms);
     for (const record of this.records) {
       if (byId.has(record.roomId)) continue;
-      if (this.rooms.has(record.roomId) || this.active?.config.roomId === record.roomId) continue;
+      if (this.active?.config.roomId === record.roomId) continue;
+      // A cached announcement does not keep a record alive: a room with no
+      // live beings is dead, and its concluded games stay available as records.
+      if (this.rooms.has(record.roomId) && this.roomPlayerCount(record.roomId) > 0) {
+        continue;
+      }
       byId.set(record.roomId, {
         roomId: record.roomId,
         config: record.config,
@@ -1631,14 +1753,26 @@ export class MmmmApp {
   private roomPlayerCount(roomId: string): number {
     const roomClaims = this.claims.get(roomId);
     if (!roomClaims) return 0;
-    const key = [...roomClaims.entries()]
-      .map(([id, state]) => `${id}:${state.claim.observedAt}`)
-      .sort()
-      .join('|');
+    const live = new Set(
+      relayLivePeers(roomClaims, this.now, 0, ROSTER_LIVE_MS, ROSTER_INTERVAL_MS),
+    );
+    const key = [
+      [...live].sort().join(','),
+      ...[...roomClaims.entries()]
+        .map(
+          ([id, state]) =>
+            `${id}:${state.claim.observedAt}:${state.receivedAt}:${state.firstReceivedAt}`,
+        )
+        .sort(),
+    ].join('|');
     const cached = this.playerCountCache.get(roomId);
     if (cached?.key === key) return cached.count;
     const count = mutualRoster(
-      new Map([...roomClaims].map(([id, state]) => [id, state.claim])),
+      new Map(
+        [...roomClaims]
+          .filter(([id]) => live.has(id))
+          .map(([id, state]) => [id, state.claim]),
+      ),
     ).length;
     this.playerCountCache.set(roomId, { key, count });
     return count;
@@ -1648,11 +1782,12 @@ export class MmmmApp {
     return [...this.rooms.values()].filter((room) => {
       if (this.deadRooms.has(room.roomId)) return false;
       if (this.now - room.createdAt > ROOM_ANNOUNCEMENT_TTL_MS) return false;
-      return this.roomPlayerCount(room.roomId) < room.maxPlayers;
+      const players = this.roomPlayerCount(room.roomId);
+      return players > 0 && players < room.maxPlayers;
     });
   }
 
-  private joinRoom(roomId: string): void {
+  private joinRoom(roomId: string, allowEmpty = false): void {
     const config = this.rooms.get(roomId);
     if (!config) return;
     const envelope = this.roomEnvelopes.get(roomId);
@@ -1665,10 +1800,15 @@ export class MmmmApp {
       return;
     }
     const claims = this.roomPlayerCount(roomId);
+    if (!allowEmpty && claims < 1) {
+      this.showNotice('This room is dead and cannot be joined.');
+      return;
+    }
     if (claims >= config.maxPlayers) {
       this.showNotice('This room is full.');
       return;
     }
+    this.autoEntered = true;
     if (this.active) this.leaveRoom(false);
     this.audio?.disable(false);
     this.active = {
@@ -1680,6 +1820,7 @@ export class MmmmApp {
       joinedAt: this.now,
       dead: false,
       starting: false,
+      splitting: false,
       lastGameStartAttempt: 0,
       lastRoster: 0,
       lastRefresh: 0,
@@ -1696,6 +1837,9 @@ export class MmmmApp {
   }
 
   private leaveRoom(render = true): void {
+    // An explicit leave returns to the open world. It must not immediately
+    // auto-join another room, even if this is the first room of the load.
+    this.autoEntered = true;
     this.audio?.disable();
     this.active = null;
     this.selectedRoomId = null;
@@ -1714,8 +1858,19 @@ export class MmmmApp {
       return;
     }
     this.selectedRoomId = roomId;
+    this.selectedBeingId = null;
     this.modal = 'room';
     this.focusDialog = true;
+    this.graphDirty = true;
+    this.render();
+  }
+
+  private openBeing(beingId: string): void {
+    this.selectedBeingId = beingId;
+    this.selectedRoomId = null;
+    this.modal = 'being';
+    this.focusDialog = true;
+    this.graphDirty = true;
     this.render();
   }
 
@@ -1760,12 +1915,30 @@ export class MmmmApp {
     if (action === 'close-dialog') {
       this.modal = null;
       this.selectedRoomId = null;
+      this.selectedBeingId = null;
       this.recordView = null;
+      this.graphDirty = true;
       this.render();
       return;
     }
     if (action === 'select-room') {
       this.selectRoom(id);
+      return;
+    }
+    if (action === 'open-being') {
+      this.openBeing(id);
+      return;
+    }
+    if (action === 'recenter-world') {
+      this.graph?.recenter();
+      return;
+    }
+    if (action === 'map-zoom-in') {
+      this.graph?.zoomBy(1.25);
+      return;
+    }
+    if (action === 'map-zoom-out') {
+      this.graph?.zoomBy(0.8);
       return;
     }
     if (action === 'join-room') {
@@ -1829,7 +2002,9 @@ export class MmmmApp {
     if (event.key !== 'Escape' || !this.modal) return;
     this.modal = null;
     this.selectedRoomId = null;
+    this.selectedBeingId = null;
     this.recordView = null;
+    this.graphDirty = true;
     this.render();
   };
 
@@ -1839,28 +2014,29 @@ export class MmmmApp {
     audio: boolean,
   ): Promise<void> {
     if (
-      !Number.isInteger(maxPlayers) ||
-      maxPlayers < 2 ||
-      maxPlayers > 16 ||
+      !isNewRoomMaxPlayers(maxPlayers) ||
       !Number.isInteger(pointsTarget) ||
       pointsTarget < 1 ||
       pointsTarget > 1000
     ) {
-      this.showNotice('Choose 2–16 players and 1–1000 points.');
+      this.showNotice('Choose an odd player limit from 5–15 and 1–1000 points.');
       return;
     }
     const config = createRoomConfig(maxPlayers, pointsTarget, audio === true);
-    const envelope = await this.sendGame({
+    const envelope = await this.publishRoom(config);
+    if (!envelope) return;
+    this.modal = null;
+    this.joinRoom(config.roomId, true);
+  }
+
+  private async publishRoom(config: RoomConfig): Promise<Envelope | null> {
+    return this.sendGame({
       kind: 'room',
       roomId: config.roomId,
       maxPlayers: config.maxPlayers,
       pointsTarget: config.pointsTarget,
       audio: config.audio === true,
     }, true);
-    if (!envelope) return;
-    this.createDismissed = true;
-    this.modal = null;
-    this.joinRoom(config.roomId);
   }
 
   private async sealWord(input: string): Promise<void> {
@@ -1939,20 +2115,31 @@ export class MmmmApp {
     }
     if (!this.root.querySelector('.mmmm-app')) return;
     this.renderHeader();
+    const app = this.root.querySelector<HTMLElement>('.mmmm-app');
+    const main = this.root.querySelector<HTMLElement>('.mmmm-main');
     const landing = this.root.querySelector<HTMLElement>('[data-region="landing"]');
     const room = this.root.querySelector<HTMLElement>('[data-region="room"]');
-    if (landing) landing.hidden = Boolean(this.active);
-    if (room) room.hidden = !this.active;
+    const playing = Boolean(this.active);
+    app?.classList.toggle('is-playing', playing);
+    main?.classList.toggle('is-playing', playing);
+    // The world map is the persistent surface. The room panel opens beside it
+    // instead of replacing it, so creating or joining another room is a click
+    // away and the map keeps drifting while a game is on.
+    if (landing) landing.hidden = false;
+    if (room) room.hidden = !playing;
+    this.graph?.setVisible(true);
     const focus = captureFocus();
-    if (this.active) this.renderRoom(room);
-    else this.renderLanding();
+    const roomScroll = room?.scrollTop ?? 0;
+    if (playing) this.renderRoom(room);
+    this.renderLanding();
+    if (room) room.scrollTop = roomScroll;
     this.renderNotices();
-    this.renderDialog();
-    restoreFocus(focus);
     if (this.graphDirty) {
       this.graphDirty = false;
       this.updateGraph();
     }
+    this.renderDialog();
+    restoreFocus(focus);
     this.dirty = false;
   }
 
@@ -1971,16 +2158,6 @@ export class MmmmApp {
   private renderLanding(): void {
     const landing = this.root.querySelector<HTMLElement>('[data-region="landing"]');
     if (!landing) return;
-    const overlay = landing.querySelector<HTMLElement>('[data-region="graph-overlay"]');
-    if (overlay) {
-      const open = this.openRooms().length;
-      overlay.innerHTML = open === 0
-        ? `<div class="mmmm-graph-empty-card">
-             <p>${this.rooms.size === 0 ? 'No rooms are visible yet.' : 'No rooms are open right now.'}</p>
-             <button class="mmmm-button" type="button" data-action="create-room">start a room</button>
-           </div>`
-        : '';
-    }
     const side = landing.querySelector<HTMLElement>('[data-region="side"]');
     if (side) side.innerHTML = this.renderSide();
   }
@@ -1991,7 +2168,8 @@ export class MmmmApp {
       .filter(
         (room) =>
           !this.deadRooms.has(room.roomId) &&
-          this.now - room.createdAt <= ROOM_ANNOUNCEMENT_TTL_MS,
+          this.now - room.createdAt <= ROOM_ANNOUNCEMENT_TTL_MS &&
+          this.roomPlayerCount(room.roomId) > 0,
       )
       .sort((left, right) => right.createdAt - left.createdAt);
     const dead = this.knownDeadRooms().sort((left, right) => right.deadAt - left.deadAt);
@@ -2080,8 +2258,10 @@ export class MmmmApp {
         : 'waiting'
       : full
         ? 'full'
-        : inGame
-          ? 'in game'
+        : inGame || claims >= 2
+          ? inGame
+            ? 'in game'
+            : 'active'
           : 'waiting';
     return `
       <button class="mmmm-room-row" type="button" data-action="select-room" data-id="${escapeAttr(room.roomId)}">
@@ -2113,8 +2293,32 @@ export class MmmmApp {
         <h1>${escapeHtml(roomLabel(room.config.roomId))}</h1>
         <p class="mmmm-room-sub">${escapeHtml(rules)} · ${room.confirmed.length}/${room.config.maxPlayers} confirmed</p>
       </div>
+      ${this.renderRoomSwitcher(room.config.roomId)}
       ${room.dead ? this.renderDeadRoom(room) : this.renderLiveRoom(room)}
       ${this.renderRoomRecords(room.config.roomId)}
+    `;
+  }
+
+  private renderRoomSwitcher(activeRoomId: string): string {
+    const rooms = [...this.rooms.values()]
+      .filter(
+        (room) =>
+          !this.deadRooms.has(room.roomId) &&
+          this.now - room.createdAt <= ROOM_ANNOUNCEMENT_TTL_MS &&
+          this.roomPlayerCount(room.roomId) > 0,
+      )
+      .sort((left, right) => right.createdAt - left.createdAt);
+    const dead = this.knownDeadRooms().sort((left, right) => right.deadAt - left.deadAt);
+    const others = rooms.filter((room) => room.roomId !== activeRoomId);
+    if (others.length === 0 && dead.length === 0) return '';
+    return `
+      <details class="mmmm-room-switcher">
+        <summary>switch room · ${others.length + dead.length} on the map</summary>
+        <div class="mmmm-room-list">
+          ${others.map((room) => this.renderRoomRow(room)).join('')}
+          ${dead.map((room) => this.renderDeadRoomRow(room)).join('')}
+        </div>
+      </details>
     `;
   }
 
@@ -2223,7 +2427,7 @@ export class MmmmApp {
             return `
               <article class="mmmm-reveal ${reveal ? '' : 'is-missing'}">
                 <span class="mmmm-reveal-who">${escapeHtml(this.beingLabel(player))}</span>
-                <strong>${reveal ? escapeHtml(reveal.word) : 'lost in thought'}</strong>
+                <strong>${reveal ? `<bdi>${escapeHtml(reveal.word)}</bdi>` : 'lost in thought'}</strong>
               </article>
             `;
           }).join('')}
@@ -2238,15 +2442,16 @@ export class MmmmApp {
       `;
     }
     if (game.phase === 'final' && game.final) {
+      const splits = game.splitPending && canSplitRoom(room.config.maxPlayers, room.confirmed.length);
       return `
         <div class="mmmm-final">
           <p class="mmmm-eyebrow">game over</p>
           <h2>${game.final.winner ? `${escapeHtml(this.beingLabel(game.final.winner))} wins` : game.final.reason === 'abandoned' ? 'game abandoned' : 'draw'}</h2>
-          <p class="mmmm-muted">${game.final.reason === 'abandoned' ? 'The room fell below two players. It is now dead.' : 'A new game starts automatically if two players remain.'}</p>
+          <p class="mmmm-muted">${game.final.reason === 'abandoned' ? 'The room fell below two players. It is now dead.' : splits ? 'This full room splits into two rooms when the board closes.' : 'A new game starts automatically if two players remain.'}</p>
           <div class="mmmm-score-list">
             ${game.final.totals.map((entry) => `<div><span>${escapeHtml(this.beingLabel(entry.beingId))}</span><strong>${entry.total}</strong></div>`).join('')}
           </div>
-          <p class="mmmm-mono">${room.dead ? 'read-only record' : `next game in <span data-room-countdown="final">${Math.max(0, Math.ceil((game.finalUntil - this.now) / 1000))}s</span>`}</p>
+          <p class="mmmm-mono">${room.dead ? 'read-only record' : `${splits ? 'split' : 'next game'} in <span data-room-countdown="final">${Math.max(0, Math.ceil((game.finalUntil - this.now) / 1000))}s</span>`}</p>
           ${game.record ? `<button class="mmmm-chip" type="button" data-action="open-record" data-id="${escapeAttr(game.record.digest)}">open record</button>` : ''}
         </div>
       `;
@@ -2263,7 +2468,7 @@ export class MmmmApp {
       <div class="mmmm-result">
         ${result.groups.map((group) => `
           <div class="mmmm-group">
-            <div class="mmmm-group-word">${escapeHtml(group.word)}</div>
+            <div class="mmmm-group-word"><bdi>${escapeHtml(group.word)}</bdi></div>
             <div class="mmmm-group-meta">${group.players.length} minds · ${group.characters} characters · ${group.pointsEach} each</div>
             <div class="mmmm-group-players">${group.players.map((player) => escapeHtml(this.beingLabel(player))).join(' · ')}</div>
           </div>
@@ -2291,7 +2496,7 @@ export class MmmmApp {
             const route = direct ? this.mesh?.routeFor(player) ?? null : null;
             return `
             <div class="mmmm-player">
-              <span class="mmmm-player-id">${escapeHtml(this.beingLabel(player))}${player === self ? ' · me' : ''}</span>
+              <button class="mmmm-player-id mmmm-player-link" type="button" data-action="open-being" data-id="${escapeAttr(player)}">${escapeHtml(this.beingLabel(player))}${player === self ? ' · me' : ''}</button>
               ${player === self ? '' : this.renderPlayerConnection(player, direct, route)}
               <strong>${totals.get(player) ?? 0}</strong>
             </div>
@@ -2432,9 +2637,11 @@ export class MmmmApp {
       ? ''
       : this.modal === 'record'
         ? `record:${this.recordView?.digest ?? ''}`
-        : this.modal === 'room'
-          ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}`
-          : 'create';
+        : this.modal === 'being'
+          ? `being:${this.selectedBeingId ?? ''}:${this.worldOnline.has(this.selectedBeingId ?? '') ? 1 : 0}:${this.worldHistory.beings.get(this.selectedBeingId ?? '')?.games ?? 0}`
+          : this.modal === 'room'
+            ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}`
+            : 'create';
     if (key === this.dialogKey && (key !== '' || container.innerHTML === '')) return;
     this.dialogKey = key;
     if (!this.modal) {
@@ -2447,8 +2654,8 @@ export class MmmmApp {
           <form class="mmmm-dialog" data-form="create-room" role="dialog" aria-modal="true" aria-labelledby="mmmm-create-title">
             <p class="mmmm-eyebrow">start a room</p>
             <h2 id="mmmm-create-title">A room is a channel with a limit.</h2>
-            <p class="mmmm-muted">A game starts automatically with 2+ players. You are not a host, and these rules cannot change after creation.</p>
-            <label>players <input name="maxPlayers" type="number" min="2" max="16" value="${DEFAULT_MAX_PLAYERS}" required /></label>
+            <p class="mmmm-muted">A game starts automatically with 2+ players. Full rooms split after a game. You are not a host, and these rules cannot change after creation.</p>
+            <label>players <input name="maxPlayers" type="number" min="5" max="15" step="2" value="${DEFAULT_MAX_PLAYERS}" required /></label>
             <label>points to win <input name="pointsTarget" type="number" min="1" max="1000" value="${DEFAULT_POINTS_TARGET}" required /></label>
             <label class="mmmm-check">
               <input name="audio" type="checkbox" />
@@ -2483,6 +2690,8 @@ export class MmmmApp {
           </section>
         </div>
       `;
+    } else if (this.modal === 'being' && this.selectedBeingId) {
+      container.innerHTML = this.renderBeingDialog(this.selectedBeingId);
     } else if (this.modal === 'record' && this.recordView) {
       container.innerHTML = `
         <div class="mmmm-dialog-backdrop" data-action="close-dialog">
@@ -2495,7 +2704,7 @@ export class MmmmApp {
               ${this.recordView.rounds.map((round) => `
                 <div class="mmmm-record-round">
                   <strong>round ${round.round}</strong>
-                  <span>${round.reveals.map((reveal) => `${escapeHtml(this.beingLabel(reveal.author))}: ${escapeHtml(reveal.word)}`).join(' · ') || 'no reveals'}</span>
+                  <span>${round.reveals.map((reveal) => `<bdi>${escapeHtml(this.beingLabel(reveal.author))}</bdi>: <bdi>${escapeHtml(reveal.word)}</bdi>`).join(' · ') || 'no reveals'}</span>
                 </div>
               `).join('')}
             </div>
@@ -2514,6 +2723,93 @@ export class MmmmApp {
     }
   }
 
+  private renderBeingDialog(beingId: string): string {
+    const self = this.mask?.humanId;
+    const isSelf = beingId === self;
+    const label = isSelf ? 'you' : this.beingLabel(beingId);
+    const online = isSelf || this.worldOnline.has(beingId);
+    const stats = this.worldHistory.beings.get(beingId);
+    const pair = self ? this.worldHistory.pairs.get(pairKey(self, beingId)) : undefined;
+    const roomId = this.worldMemberships.get(beingId);
+    const room = roomId ? this.worldRooms.get(roomId) : undefined;
+    const records = this.records.filter((record) =>
+      recordParticipants(record).includes(beingId),
+    );
+    const verification = this.verifications.get(beingId);
+    let words = beingId;
+    let emoji = '';
+    try {
+      words = formatWords(idToWords(beingId));
+      emoji = formatEmoji(idToEmoji(beingId));
+    } catch {
+      // Keep the raw ID if the identity is not decodable.
+    }
+    const games = stats?.games ?? 0;
+    const points = stats?.points ?? 0;
+    const rooms = stats?.rooms.size ?? 0;
+    return `
+      <div class="mmmm-dialog-backdrop" data-action="close-dialog">
+        <section class="mmmm-dialog mmmm-being-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-being-title">
+          <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
+          <p class="mmmm-eyebrow">being card</p>
+          <h2 id="mmmm-being-title">${escapeHtml(label)}</h2>
+          <p class="mmmm-muted">${isSelf ? 'you · active mask' : online ? 'online now' : 'offline · local memory'}${verification?.verifiedAt ? ' · verified' : ''}${verification?.nickname ? ` · ${escapeHtml(verification.nickname)}` : ''}</p>
+          <p class="mmmm-being-identity">${emoji ? `${escapeHtml(emoji)} ` : ''}${escapeHtml(words)}</p>
+          ${
+            room
+              ? `<div class="mmmm-being-room">
+                   <span>in ${escapeHtml(room.label)} · ${escapeHtml(room.detail)}</span>
+                   <button class="mmmm-chip" type="button" data-action="select-room" data-id="${escapeAttr(room.id)}">view room</button>
+                 </div>`
+              : ''
+          }
+          <div class="mmmm-being-stats">
+            <div>
+              <strong>${isSelf ? games : pair?.games ?? 0}</strong>
+              <span>${isSelf ? 'recorded games' : 'games together'}</span>
+            </div>
+            <div>
+              <strong>${isSelf ? points : pair?.points ?? 0}</strong>
+              <span>${isSelf ? 'recorded points' : 'shared points'}</span>
+            </div>
+            <div>
+              <strong>${isSelf ? rooms : pair?.rounds ?? 0}</strong>
+              <span>${isSelf ? 'rooms played' : 'matched rounds'}</span>
+            </div>
+            ${
+              isSelf
+                ? ''
+                : `<div><strong>${points}</strong><span>their recorded points</span></div>`
+            }
+          </div>
+          <p class="mmmm-muted">${isSelf ? '' : `${games} recorded games · `}${rooms} ${rooms === 1 ? 'room' : 'rooms'} in local history</p>
+          <div class="mmmm-side-head">
+            <h3>${isSelf ? 'your games' : 'games with this being'}</h3>
+            <span class="mmmm-side-note">${records.length}</span>
+          </div>
+          ${
+            records.length === 0
+              ? '<p class="mmmm-muted">No local game record includes this being yet.</p>'
+              : `<div class="mmmm-record-list">${records
+                  .slice(0, 8)
+                  .map(
+                    (record) => `
+                      <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
+                        <span>${new Date(record.endedAt).toLocaleString()} · ${escapeHtml(roomLabel(record.roomId))}</span>
+                        <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(this.beingLabel(record.winner))} won` : 'draw'}</span>
+                      </button>`,
+                  )
+                  .join('')}</div>${
+                  records.length > 8
+                    ? `<p class="mmmm-muted">${records.length - 8} earlier ${records.length - 8 === 1 ? 'game' : 'games'} are held locally.</p>`
+                    : ''
+                }`
+          }
+        </section>
+      </div>
+    `;
+  }
+
   private renderDialogRecords(roomId: string): string {
     const records = this.records.filter((record) => record.roomId === roomId);
     if (records.length === 0) return '';
@@ -2527,73 +2823,148 @@ export class MmmmApp {
 
   private updateGraph(): void {
     if (!this.graph) return;
-    const now = this.now;
-    const nodes: ForceRoom[] = [];
-    const seen = new Set<string>();
+    const history = buildWorldHistory(this.records);
+    this.worldHistory = history;
+    const selfId = this.mask?.humanId ?? null;
+    const seedId = this.mesh?.seedBeingId ?? null;
+    const excluded = (beingId: string): boolean =>
+      beingId === seedId || this.untrustable.has(beingId);
+    const online = (beingId: string): boolean => {
+      if (beingId === selfId) return true;
+      const seenAt = this.presence.get(beingId);
+      return seenAt !== undefined && seenAt + PRESENCE_MS > this.now;
+    };
+
+    const liveRooms: RoomAnnouncement[] = [];
+    if (
+      this.active &&
+      !this.active.dead &&
+      !this.deadRooms.has(this.active.config.roomId) &&
+      this.now - this.active.config.createdAt <= ROOM_ANNOUNCEMENT_TTL_MS
+    ) {
+      liveRooms.push(this.active.config);
+    }
     for (const room of this.rooms.values()) {
+      if (liveRooms.some((entry) => entry.roomId === room.roomId)) continue;
       if (this.deadRooms.has(room.roomId)) continue;
-      if (now - room.createdAt > ROOM_ANNOUNCEMENT_TTL_MS) continue;
-      const roomClaims = this.claims.get(room.roomId);
-      const claims = this.roomPlayerCount(room.roomId);
-      const active = this.active?.config.roomId === room.roomId;
-      const players = active ? this.active!.confirmed.length : claims;
+      if (this.now - room.createdAt > ROOM_ANNOUNCEMENT_TTL_MS) continue;
+      liveRooms.push(room);
+    }
+
+    const beingIds = new Set<string>();
+    if (selfId) beingIds.add(selfId);
+    for (const [beingId, seenAt] of this.presence) {
+      if (seenAt + PRESENCE_MS > this.now) beingIds.add(beingId);
+    }
+    for (const beingId of history.beings.keys()) beingIds.add(beingId);
+
+    const rooms: WorldRoom[] = [];
+    const memberships = new Map<string, string>();
+    for (const room of liveRooms) {
+      const members = this.liveRoomMembers(room.roomId).filter(
+        (beingId) => !excluded(beingId),
+      );
+      members.sort();
+      // A room with no beings is dead. It leaves the canvas even when its
+      // signed announcement is still cached, and whether or not it hosted a
+      // game; concluded games survive through record-backed beings and links.
+      if (members.length === 0) continue;
+      for (const beingId of members) {
+        beingIds.add(beingId);
+        if (!memberships.has(beingId)) memberships.set(beingId, room.roomId);
+      }
       const inGame =
-        Boolean(active && this.active!.game && !this.active!.dead) ||
-        [...(roomClaims?.values() ?? [])].some((entry) => entry.claim.gameId !== null);
-      const full = players >= room.maxPlayers;
-      nodes.push({
+        (this.active?.config.roomId === room.roomId &&
+          Boolean(this.active.game) &&
+          !this.active.dead) ||
+        [...(this.claims.get(room.roomId)?.values() ?? [])].some(
+          (entry) => entry.claim.gameId !== null,
+        );
+      const players = members.length;
+      const state: WorldRoomState =
+        players >= room.maxPlayers
+          ? 'full'
+          : inGame || players >= 2
+            ? 'active'
+            : 'waiting';
+      const round =
+        this.active?.config.roomId === room.roomId ? this.active.game?.round ?? 0 : 0;
+      rooms.push({
         id: room.roomId,
         label: roomLabel(room.roomId),
-        state: full ? 'full' : inGame ? 'active' : 'waiting',
+        detail: `${players}/${room.maxPlayers}${round > 0 ? ` · round ${round}` : ''}`,
+        state,
         players,
         capacity: room.maxPlayers,
-        selected: this.selectedRoomId === room.roomId,
+        members,
       });
-      seen.add(room.roomId);
     }
     for (const dead of this.knownDeadRooms()) {
-      if (seen.has(dead.roomId)) continue;
-      const count = new Set(
-        this.records
-          .filter((record) => record.roomId === dead.roomId)
-          .flatMap(recordParticipants),
-      ).size;
-      nodes.push({
+      if (rooms.some((room) => room.id === dead.roomId)) continue;
+      if (!this.records.some((record) => record.roomId === dead.roomId)) continue;
+      rooms.push({
         id: dead.roomId,
         label: roomLabel(dead.roomId),
+        detail: 'dead',
         state: 'dead',
-        players: count,
+        players: 0,
         capacity: dead.config.maxPlayers,
-        selected: this.selectedRoomId === dead.roomId,
+        members: [],
       });
     }
-    const participants = new Map<string, Set<string>>();
-    for (const record of this.records) {
-      let set = participants.get(record.roomId);
-      if (!set) participants.set(record.roomId, (set = new Set()));
-      for (const player of recordParticipants(record)) set.add(player);
+
+    const beings: WorldBeing[] = [];
+    for (const beingId of beingIds) {
+      if (!beingId || excluded(beingId)) continue;
+      beings.push({
+        id: beingId,
+        label: this.worldLabel(beingId),
+        online: online(beingId) || memberships.has(beingId),
+        self: beingId === selfId,
+      });
     }
-    if (this.active?.game) {
-      let set = participants.get(this.active.config.roomId);
-      if (!set) participants.set(this.active.config.roomId, (set = new Set()));
-      for (const player of this.active.game.players) set.add(player);
+
+    const links: WorldLink[] = [];
+    for (const [key, pair] of history.pairs) {
+      if (pair.points <= 0) continue;
+      const [left, right] = key.split('\u0000');
+      if (!left || !right) continue;
+      if (!beingIds.has(left) || !beingIds.has(right)) continue;
+      if (excluded(left) || excluded(right)) continue;
+      links.push({ a: left, b: right, points: pair.points });
     }
-    const links: ForceLink[] = [];
-    const roomIds = [...participants.keys()];
-    for (let left = 0; left < roomIds.length; left += 1) {
-      for (let right = left + 1; right < roomIds.length; right += 1) {
-        const a = roomIds[left]!;
-        const b = roomIds[right]!;
-        if (!nodes.some((node) => node.id === a) || !nodes.some((node) => node.id === b)) continue;
-        const leftSet = participants.get(a)!;
-        const rightSet = participants.get(b)!;
-        let shared = 0;
-        for (const player of leftSet) if (rightSet.has(player)) shared += 1;
-        if (shared > 0) links.push({ a, b, shared });
-      }
+
+    this.worldOnline = new Set(beings.filter((being) => being.online).map((being) => being.id));
+    this.worldRooms = new Map(rooms.map((room) => [room.id, room]));
+    this.worldMemberships = memberships;
+    this.graph.setData({ beings, rooms, links });
+    this.graph.setSelected({ being: this.selectedBeingId, room: this.selectedRoomId });
+  }
+
+  /** Confirmed members of a live room, including this client when active. */
+  private liveRoomMembers(roomId: string): string[] {
+    if (this.active && this.active.config.roomId === roomId && !this.active.dead) {
+      return [...this.active.confirmed];
     }
-    this.graph.setData(nodes, links);
-    this.graph.setSelected(this.selectedRoomId);
+    const roomClaims = this.claims.get(roomId);
+    if (!roomClaims) return [];
+    const live = new Set(
+      relayLivePeers(roomClaims, this.now, 0, ROSTER_LIVE_MS, ROSTER_INTERVAL_MS),
+    );
+    return mutualRoster(
+      new Map(
+        [...roomClaims]
+          .filter(([beingId]) => live.has(beingId))
+          .map(([beingId, state]) => [beingId, state.claim]),
+      ),
+    );
+  }
+
+  private worldLabel(beingId: string): string {
+    if (beingId === this.mask?.humanId) return 'you';
+    const verification = this.verifications.get(beingId);
+    if (verification?.nickname) return verification.nickname;
+    return displayBeing(beingId);
   }
 
   private phaseTimer(game: LiveGame): number {

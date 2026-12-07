@@ -167,10 +167,16 @@ MMMM is a real-time one-word matching game built on the same mesh and identity a
 internet base.
 
 - A **room** is a public, channel-like entity with an immutable capacity, points target, and
-  word list. Defaults are 4 players and 25 points. A room may also offer an optional live
-  audio channel; audio is always off by default and each player opts in after joining.
+  word list. Defaults are 5 players and 25 points, and new rooms use an odd capacity from
+  5–15. A room may also offer an optional live audio channel; audio is always off by default
+  and each player opts in after joining.
+- Arriving clients join the open room with the fewest players automatically, or create and
+  join a five-player room when none is open.
 - A game starts automatically with 2+ confirmed players. Players can join until the room is
   full; late joiners enter the next round.
+- A full room splits after its game into two child rooms: 5 players become 2+3, and 7 become
+  3+4. Each child gains two capacity slots and keeps the parent's rules. The parent becomes
+  a dead, read-only record.
 - Every round, each player seals one word from the room's word list. Only the hash is
   exchanged at first.
 - The think clock starts at 20 seconds. Each submission adds 10 seconds up to 60 seconds,
@@ -179,12 +185,15 @@ internet base.
 - Each other player who chose the same word is one point, multiplied by the number of
   characters in the word. First to the points target wins.
 - Rooms keep game records. Peers lazily co-sign records through a witness chain.
-- A room dies when it has had a game and fewer than 2 players remain. Dead rooms keep their
-  records and stay on the landing graph.
-- The `/mmmm/` landing is a force graph of rooms connected by shared recorded players.
+- A room dies when no beings remain, or after a game when fewer than 2 players remain. Dead
+  rooms keep their records but leave the World Map; their concluded games stay visible through
+  recorded beings and links.
+- The `/mmmm/` landing is a World Map of beings connected by shared recorded match points.
+  Rooms are large circles that hold their confirmed players.
 - The seed publishes flash-mob events from `events.json`; registration is local and
   participation is simply being online during the event window.
-- When no open room is visible, the create-room dialog opens automatically.
+- Dead rooms keep their records in the room list but can never be joined and never return to
+  the World Map.
 
 The full game spec is [`docs/mmmm/SPEC.md`](docs/mmmm/SPEC.md). The implementation is
 playable against that spec.
@@ -284,8 +293,8 @@ Alternatively use the production TLS deployment.
 - Personal being bans are specified in the base spec but not implemented yet. Auto-banning
   peers that send invalid `PING` timestamps is a separate deferred feature.
 - MMMM rooms are live, but there is no global leaderboard or authoritative record store.
-  Records are local transcripts with witness signatures. The room graph is local to the
-  records and announcements a peer has seen.
+  Records are local transcripts with witness signatures. The World Map is local to the
+  records and presence a peer has seen.
 
 ## Third-party notices
 

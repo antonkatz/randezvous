@@ -13,7 +13,7 @@ import {
 } from '../internet/validation';
 import type { Envelope, MaskRecord } from '../internet/types';
 
-export const DEFAULT_MAX_PLAYERS = 4;
+export const DEFAULT_MAX_PLAYERS = 5;
 export const MIN_MAX_PLAYERS = 2;
 export const MAX_MAX_PLAYERS = 16;
 export const DEFAULT_POINTS_TARGET = 25;
@@ -39,6 +39,12 @@ export const ROOM_ANNOUNCEMENT_TTL_MS = 15 * 60_000;
 export const ROOM_REFRESH_MS = 3 * 60_000;
 
 export const MAX_WORD_CODE_POINTS = 32;
+/**
+ * Cheap pre-normalization bound. NFKC can compose decomposed scripts, so this
+ * is deliberately generous: 32 Hangul syllables need 96 UTF-16 units in jamo
+ * form. It exists to stop a 200 KB reveal reaching normalize() at all.
+ */
+const MAX_WORD_INPUT_UNITS = 256;
 export const MAX_RECORD_BYTES = 512 * 1024;
 export const MAX_RECORD_CHUNKS = 64;
 export const MAX_RECORD_SIGNATURES = 16;
@@ -254,6 +260,7 @@ export function createGameId(): string {
 
 export function normalizeWord(input: string): string | null {
   if (typeof input !== 'string') return null;
+  if (input.length > MAX_WORD_INPUT_UNITS) return null;
   const normalized = input
     .normalize('NFKC')
     .trim()
@@ -263,6 +270,8 @@ export function normalizeWord(input: string): string | null {
   if (/\s/u.test(normalized)) return null;
   if (!/^[\p{L}\p{M}\p{N}'-]+$/u.test(normalized)) return null;
   if (!/[\p{L}\p{N}]/u.test(normalized)) return null;
+  if (/\p{Default_Ignorable_Code_Point}/u.test(normalized)) return null;
+  if (/\p{Me}/u.test(normalized)) return null;
   const codePoints = [...normalized];
   if (codePoints.length < 1 || codePoints.length > MAX_WORD_CODE_POINTS) return null;
   return normalized;

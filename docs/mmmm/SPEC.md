@@ -2,7 +2,7 @@
 
 **Status:** canonical game specification. The base product is specified in
 [`docs/internet/SPEC.md`](../internet/SPEC.md); this file specifies the game built on it.
-The implementation at `/mmmm/` covers rooms, the force-graph landing, automatic games,
+The implementation at `/mmmm/` covers rooms, the world-map landing, automatic games,
 sealed rounds, scoring, records, witness signatures, seed events, and dead rooms.
 
 ---
@@ -14,10 +14,11 @@ MMMM is a permissionless, real-time word-matching game for rooms of beings.
 > No prompt. One word. Everyone at once.
 
 Players in a room seal one word each. When the round ends, the words reveal together and
-every peer verifies every hash. A player scores once for every other player who chose the
-same word, multiplied by the number of characters in that word. Games end when a player
-reaches the room's points target. Rooms keep records of the games played in them, and dead
-rooms become the archive of the network.
+every peer verifies every hash. The revealed words hold for five seconds; then the next
+round begins and the finished round moves down into the game's visible history. A player
+scores once for every other player who chose the same word, multiplied by the number of
+characters in that word. Games end when a player reaches the room's points target. Rooms
+keep records of the games played in them, and dead rooms become the archive of the network.
 
 The game is good-faith. It guarantees that honest clients share a rule set and can verify
 one another's signed submissions. It does not claim Byzantine consensus, a global
@@ -68,15 +69,17 @@ leaderboard, or protection against a modified client.
 | **Room** | A public, channel-like entity with an 88-bit ID, immutable configuration, and a state: waiting, active, or dead. |
 | **Open room** | A room that is not dead and not full. |
 | **Full room** | A room whose confirmed roster has reached `maxPlayers`. |
+| **Split room** | A child room created when a full room's game ends. Two children keep the parent's rules, divide its roster, and add two capacity slots each. |
 | **Game** | One run in a room, from a confirmed roster of 2+ to the points target or room death. |
 | **Round** | One seal, reveal, and score cycle. |
+| **Round history** | The visible, newest-first list of completed rounds in the current game, with each round's revealed words and points. |
 | **Dictionary** | The content-addressed, immutable list of words a room accepts. |
 | **Seal** | A private commitment to one normalized word. |
 | **Reveal** | The word and nonce that open a seal. |
 | **Match** | Another player who revealed the same normalized word. |
 | **Confirmed roster** | The mutually agreeing set of players a peer can verify in a room. |
 | **Starter** | The confirmed player with the lowest canonical being ID. It coordinates game and round starts; it has no scoring or record authority. |
-| **Dead room** | A room that has had a game and at some later point had fewer than 2 players left. A dead room is read-only and final. |
+| **Dead room** | A room with no beings left, or a room that has had a game and later had fewer than 2 players left. A dead room is read-only and final. A record-backed dead room is drawn as a filled ghost ring; a dead room with no local record is not drawn. |
 | **Record** | A peer's local transcript of a game, assembled from signed envelopes. |
 | **Witness signature** | A peer's signature approving a record after verification. |
 | **Event** | A seed-authored flash mob with a time window. |
@@ -88,40 +91,54 @@ leaderboard, or protection against a modified client.
 
 # User Stories
 
-## US-1 — I land on the room graph
+## US-1 — I land on the world map
 
-As anyone arriving at MMMM, I want to see the rooms that exist as a living graph, so that I
+As anyone arriving at MMMM, I want to see every being and room as a living world, so that I
 can understand the network at a glance and join a room.
 
 **Acceptance criteria**
 
-- The MMMM landing page is a canvas force graph. Each circle is a room.
-- Active, waiting, full, and dead rooms are visually distinct without relying on colour
+- The MMMM landing page is an endless, pannable canvas world map. Each green-blue circle is
+  a being; rooms are large circles that can hold beings.
+- Online beings are filled and pulse gently; offline beings are hollow.
+- A gray link joins each pair of beings with recorded matching points. Line width, opacity,
+  and attraction grow with the sum of the points each earned from matching the other across
+  every local record.
+- A room holds its confirmed players inside while they remain in the room. Members cannot
+  leave the rim; outsiders are repelled by the rim and cannot pass through.
+- Rooms are pulled by the external attractions of their members, so occupants can tug a
+  room in different directions.
+- Waiting, active, and full rooms are visually distinct without relying on colour
   alone.
-- Two rooms are linked when they share recorded participants. More shared participants
-  means more attraction and a stronger visible line.
-- The graph never allows two room circles to come closer than a 5 CSS-pixel gap.
+- A room with no beings left leaves the canvas. A record-backed dead room returns as a
+  filled, faded ghost ring with no occupants; selecting it opens its records. An empty room
+  with no local record stays only in the room list.
+- The map never allows two bodies to overlap, keeping at least a 5 CSS-pixel gap.
 - Selecting a room opens its panel: identifier, game state, configuration, current players,
-  and either a join action or its dead-room record.
-- A semantic room list exposes the same rooms and actions to assistive technology.
-- The `/internet/` landing page keeps its existing board and is not replaced by this graph.
+  and either a join action or its records. Selecting a being opens its full card.
+- A semantic room list and the room player lists expose rooms and beings to assistive
+  technology.
+- The `/internet/` landing page keeps its existing board and is not replaced by this map.
 
-## US-2 — I am offered a room when none are open
 
-As anyone arriving with no open room available, I want a create-room dialog, so that I am
-not left on an empty graph with no next step.
+## US-2 — I am placed in a room automatically
+
+As anyone arriving, I want the client to find a room for me, so that I can play without
+choosing a room or filling in a form first.
 
 **Acceptance criteria**
 
-- After initial discovery, if this peer knows no open room, the create-room dialog opens
-  automatically.
-- The dialog is dismissible. It opens automatically at most once per landing load.
-- A persistent **create a room** action remains available after dismissal.
-- A room is open when it is not dead and not full.
-- Full rooms, dead rooms, and rooms with no valid announcement do not suppress the dialog.
-- The dialog lets the creator choose `maxPlayers`, `pointsTarget`, and whether the room
-  offers a live audio channel before creating.
-- Creating a room publishes its signed announcement and opens the room as its first player.
+- After initial discovery, if this peer knows an open room with at least one live claimant,
+  the client joins the open room with the fewest participants automatically.
+- If no such room exists, the client creates a five-player room automatically, publishes its
+  signed announcement, and opens it as its first player.
+- An automatic room uses the default points target and no live audio.
+- Automatic entry happens at most once per landing load. An explicit leave does not
+  immediately re-enter a room.
+- Full rooms, dead rooms, and rooms with no live claimant are never selected automatically.
+- The manual **create a room** and **join** actions remain available.
+- The create-room dialog does not open automatically; the persistent **create a room**
+  action opens it.
 
 ## US-3 — I create a room
 
@@ -131,8 +148,9 @@ form around my rules.
 **Acceptance criteria**
 
 - Creating a room generates a fresh 88-bit room ID and a signed room announcement.
-- Defaults are 4 players and 25 points, with room audio disabled.
-- The creator chooses `maxPlayers` and `pointsTarget` within the allowed bounds.
+- Defaults are 5 players and 25 points, with room audio disabled.
+- The creator chooses an odd `maxPlayers` from 5 to 15 and a `pointsTarget` within the
+  allowed bounds. The odd limit is what makes a full room splittable into unequal groups.
 - The creator chooses whether the room offers an audio channel. The choice is immutable
   like the rest of the configuration; changing it requires a new room.
 - Every room pins the creator's current dictionary in its immutable configuration. The
@@ -142,7 +160,7 @@ form around my rules.
   requires a new room.
 - The creator is not a host after creation. It has no special join, start, end, or record
   authority, including over audio.
-- The room appears in the graph as waiting until 2+ players are confirmed.
+- The room appears on the world map as waiting until 2+ players are confirmed.
 - No account, image, voice note, or profile is involved.
 
 ## US-4 — I join a room
@@ -152,10 +170,17 @@ play without juggling membership.
 
 **Acceptance criteria**
 
+- After discovery the client joins the least-populated open room automatically, or creates
+  a five-player room when no open room has a live claimant.
 - Joining an open room connects me to its players and adds me to its roster for the next
   round.
 - I am an active player in at most one room at a time. Joining another room leaves my
   current one.
+- The world map remains visible and interactive while I am in a room; the room is a panel
+  beside it. I can create another room or pick an open room from the map without leaving
+  the map first.
+- An explicit leave returns me to the open world and does not immediately auto-join another
+  room. Creating or joining another room is itself an exit from the current room.
 - Leaving a room with an active game keeps my recorded participation in that room.
 - A peer may advertise that it is in a full room. Honest peers do not confirm it, do not
   count it toward capacity, and do not add it to the game roster.
@@ -194,10 +219,19 @@ when someone is not, so that the game keeps its rhythm.
   before 20 seconds.
 - If the clock reaches its deadline first, the think phase ends with any missing answers
   counted as no-answer.
-- Words reveal together when the think phase ends.
-- A short reveal grace lets every reveal arrive and be verified; a player who sealed but
-  did not reveal scores 0 for the round.
-- The result is shown for a short pause before the next round starts.
+- The word field accepts one word for the round. After submission it becomes sealed and
+  does not accept a replacement until the next round.
+- Words reveal together when the think phase ends. A reveal that arrives during the reveal
+  window is verified and shown as soon as it verifies.
+- The reveal board, including the round result as it forms, stays on screen for 5 seconds
+  after the think phase ends. The next round starts when those 5 seconds end, unless the
+  game ends.
+- A player who sealed but did not reveal before the 5 seconds end scores 0 for the round.
+- When the next round starts, the completed round moves down into the game's round history.
+  The current round stays at the top. Each completed round is separated from the others and
+  shows its round number, revealed words, and round points.
+- The round history covers the current game. It starts empty with each new game and remains
+  visible through the final board; completed games remain in the room's records.
 
 ## US-7 — I submit secretly
 
@@ -209,7 +243,7 @@ pressure me before the round ends.
 - On submission, I send a commitment to my normalized word and a random nonce.
 - Before a seal is published, the client checks the word against the room's dictionary and
   refuses an unknown word with a visible explanation.
-- The word itself is not sent until the reveal phase.
+- The word itself is not sent until the reveal window.
 - One valid seal per player per round is accepted.
 - At reveal, I send the word and nonce. Every peer verifies that the hash matches and that
   the word is in the same dictionary.
@@ -247,24 +281,28 @@ the finish is decisive.
 - The winner is the player with the highest total. If two or more players tie for the
   highest total, the game is a draw.
 - The final record shows every player's total and the winner or draw.
+- The game's round history stays visible with the final scoreboard.
 - The final scoreboard is shown for a short pause.
-- If 2+ confirmed players remain, a new game starts automatically with scores reset.
+- If the room was full and can split, it splits into two child rooms after the final pause.
+  The parent room becomes dead.
+- Otherwise, if 2+ confirmed players remain, a new game starts automatically with scores
+  reset.
 - If fewer than 2 remain, the room becomes dead.
 
 ## US-10 — A dead room keeps its record
 
-As anyone, I want dead rooms to remain visible with their game history, so that the network
+As anyone, I want dead rooms to remain available with their game history, so that the network
 has a memory.
 
 **Acceptance criteria**
 
-- A room becomes dead when it has had at least one game and its confirmed roster later
-  drops below 2.
+- A room becomes dead when no being remains in it, and a room that has had at least one game
+  also becomes dead when its confirmed roster later drops below 2.
 - Dead is final. A dead room cannot be joined, revived, or reused for a new game.
 - A dead room keeps every game record this peer holds for it.
-- A dead room appears on the force graph from local records, not from a live announcement.
-- Selecting it opens its records instead of a join action.
-- A room that has never had a game is waiting, not dead, even with 0 or 1 players.
+- A record-backed dead room is drawn as a filled, faded ghost ring. Selecting it opens its
+  records instead of a join action. A dead room with no local record is not drawn.
+- A room that has never had a game and still has a player is waiting, not dead.
 - Dead-room records persist in local storage until site data is cleared or the user removes
   them.
 
@@ -288,8 +326,8 @@ spamming every participant, so that records become more trustworthy over time.
 - A record never becomes globally authoritative. It is a locally held transcript with a
   growing set of witness signatures.
 - The seed has an ephemeral being identity but never joins a game. It may relay record traffic over WebRTC; it never signs a record as a witness.
-- The force graph uses records, including an in-progress game's recorded participants, to
-  link rooms.
+- The world map uses records, including an in-progress game's recorded participants, to
+  draw being-to-being links.
 
 ## US-12 — The seed publishes events
 
@@ -332,19 +370,22 @@ fails, so that I am never left guessing.
 
 ## US-14 — I can play on a phone and with assistive technology
 
-As anyone, I want the room graph and game to work on a phone and with a keyboard or screen
+As anyone, I want the world map and game to work on a phone and with a keyboard or screen
 reader, so that the game is not limited to a desktop pointer.
 
 **Acceptance criteria**
 
-- The force graph fits a narrow viewport without horizontal page scrolling.
-- A semantic room list exposes every node, its state, and its join or record action.
-- A selected room panel, the create-room dialog, and the event side panel are keyboard
-  operable and focus-managed.
+- The world map fits a narrow viewport without horizontal page scrolling.
+- A semantic room list exposes every room, its state, and its join or record action.
+- Room player lists open the same being cards as the canvas.
+- A selected room panel, a being card, the create-room dialog, and the event side panel are
+  keyboard operable and focus-managed.
 - Phase changes and results are announced with a polite live region. Countdowns do not
   announce every second.
+- The round history is a labelled list of completed rounds, newest first. Moving a completed
+  round into it does not steal focus or re-announce the whole history.
 - Meaning never depends on colour alone.
-- Reduced-motion preferences stop graph motion and non-essential animation.
+- Reduced-motion preferences stop ambient drift, blinking, and non-essential animation.
 - The word field has a visible label and preserves input composition.
 
 ## US-15 — I opt into room audio
@@ -392,8 +433,10 @@ that audio is never forced on me.
   encoding.
 - A room announcement is a signed `MMMM` envelope with payload kind `room`.
 - The payload carries `roomId`, `maxPlayers`, `pointsTarget`, `audio`, and `dictionary`.
-- `maxPlayers` is an integer from 2 to 16 inclusive. The default is 4. It counts the
-  creator and every other player.
+- A newly created room uses an odd `maxPlayers` from 5 to 15 inclusive. The default is 5.
+  It counts the creator and every other player. The parser still accepts 2–16 from older
+  clients; a room with an even limit or fewer than five seats plays normally but does not
+  split, and fifteen is the highest parent capacity that can produce a sixteen-seat child.
 - `pointsTarget` is an integer from 1 to 1,000 inclusive. The default is 25.
 - `audio` is a boolean that says whether the room offers an optional live audio channel.
   The default is `false`. It never means audio is on: an audio room still starts silent for
@@ -412,10 +455,13 @@ that audio is never forced on me.
 - Rooms are discovered from valid announcements carried by the mesh or replayed by the
   seed. A room may also be opened by exact identifier.
 - Room announcements are held in memory and are never written to IndexedDB.
-- A room with no game yet is **waiting**.
+- A room with no game yet and at least one confirmed player is **waiting**.
 - A room whose confirmed roster has reached `maxPlayers` is **full**.
+- A room with no confirmed players is **dead**, even if it never had a game.
 - A room that has had a game and later has fewer than 2 confirmed players is **dead**.
-- Dead is final. A dead room is represented by records, not by a live announcement.
+- Dead is final. A dead room is represented by records, not by a live announcement. A
+  record-backed dead room is drawn as a filled ghost ring; a dead room with no local record
+  is not drawn.
 
 ## FR-3 — Room capacity and honest fullness
 
@@ -425,6 +471,8 @@ that audio is never forced on me.
 - A peer may advertise membership in a full room. Honest peers do not confirm the
   advertisement, do not count it toward capacity, and do not include it in the game roster.
 - A full room is not open. A dead room is not open. Every other announced room is open.
+- Automatic entry never selects a dead room or a room with no live roster claimant. A dead
+  room's records remain listed locally, but the room cannot be joined or revived.
 - Capacity is enforced only by each peer's behaviour. The protocol cannot stop a
   misbehaving peer from advertising a false membership.
 - A room's capacity is fixed for its lifetime.
@@ -493,9 +541,10 @@ that audio is never forced on me.
   draw. There is no extra round.
 - If the confirmed roster drops below 2 during a game, the game ends as abandoned. No
   winner is declared for that game.
-- After a normal game end, the final board is shown for 10 seconds. If 2+ confirmed players
-  remain, a new game starts automatically with scores reset. If fewer than 2 remain, the
-  room becomes dead.
+- After a normal game end, the final board is shown for 10 seconds. If the room was full and
+  can split, it splits into two child rooms after the pause and the parent becomes dead.
+  Otherwise, if 2+ confirmed players remain, a new game starts automatically with scores
+  reset. If fewer than 2 remain, the room becomes dead.
 - After an abandoned game, the room is dead immediately.
 - A room may contain multiple games over its life. Each game has its own ID, roster, rounds,
   scores, and record.
@@ -503,7 +552,7 @@ that audio is never forced on me.
 
 ## FR-6 — Round clock
 
-- One round has a think phase, a reveal grace, a result pause, and then the next round.
+- One round has a think phase, a 5-second reveal-and-result window, and then the next round.
 - The round start time is the canonical `round-start` envelope's signed `createdAt`.
 - The think clock starts at 20 seconds.
 - Every distinct player's valid seal adds 10 seconds to the clock, up to a maximum of 60
@@ -515,11 +564,19 @@ that audio is never forced on me.
 - Otherwise the think phase ends at the computed deadline.
 - A seal created or received after the think phase is invalid for that round.
 - At the end of the think phase, sealed players publish their reveals.
-- A 5-second reveal grace collects and verifies reveals. A player who sealed but did not
-  produce a valid reveal before the grace ends scores 0 for the round.
-- The result is computed from the valid reveals and shown for a 5-second result pause.
-- The next round starts after the result pause. If the game ended, the 10-second final pause
+- A single 5-second reveal-and-result window starts when the think phase ends. It collects
+  and verifies reveals, shows the revealed words as they arrive, and shows the round result
+  as it forms.
+- The window closes 5 seconds after the think phase ends. A player who sealed but did not
+  produce a valid reveal by then scores 0 for the round. The round result is final when the
+  window closes.
+- The next round is due when the window closes. If the game ended, the 10-second final pause
   applies instead.
+- The room view keeps a visible round history for the current game. The current round is at
+  the top; each completed round moves down into the history when the next round starts.
+  Completed rounds are separated and labelled by round number, with their revealed words
+  and round points. The history starts empty with each new game and remains visible through
+  the final board.
 - All times are absolute Unix milliseconds. The base's clock-skew tolerance applies.
 - A client whose local clock is outside tolerance shows a visible warning; it does not
   silently misalign rounds.
@@ -537,13 +594,13 @@ that audio is never forced on me.
 - A client accepts at most one seal per author per round. If several valid seals exist, the
   canonical one is the earliest `createdAt`; ties use the lower canonical envelope hash.
 - The number of sealed players is public. The words are not.
-- During the reveal grace, a sealed player publishes the `reveal` payload with its word and
+- During the reveal window, a sealed player publishes the `reveal` payload with its word and
   nonce.
 - A reveal is accepted only when a canonical seal exists, the commitment matches, the word
   is a valid dictionary entry under FR-8, and the reveal belongs to the same room, game,
   and round.
 - A reveal that arrives while the local client is still in its think phase is held and not
-  shown until the reveal phase. This keeps clock skew from rejecting a faster peer's valid
+  shown until the reveal window. This keeps clock skew from rejecting a faster peer's valid
   reveal.
 - A reveal without a seal, a wrong nonce, a wrong word, a wrong round, or a duplicate is
   ignored.
@@ -634,8 +691,8 @@ that audio is never forced on me.
   site data is cleared or the user removes them.
 - A record is not authoritative. It is evidence. Witness signatures attest that another
   peer verified it.
-- The force graph uses recorded participants, including the in-progress game's recorded
-  roster, to link rooms.
+- The world map uses recorded participants, including the in-progress game's recorded
+  roster, to draw being-to-being links.
 - A ban never deletes or rewrites an existing stored record. Records created after the ban
   never include the banned being.
 
@@ -669,31 +726,60 @@ that audio is never forced on me.
 - A banned being is never offered a record, and its witness signature is not accepted or
   counted as corroboration.
 
-## FR-11 — Force-graph landing
+## FR-11 — World map
 
-- The MMMM landing page is a canvas force graph. Each circle is a room known from a live
-  announcement or a local record.
-- The graph is local. Two peers may see different graphs if they hold different records.
-- Node states are distinct:
+- The MMMM landing page is a canvas world map. It is endless, pannable, and zooms with the
+  wheel or a pinch. The camera starts centered on this client's own being, and a recenter
+  control returns the camera to it.
+- The map is local. Two peers may see different maps if they hold different records or see
+  different presence. A fresh browser sees only itself, live rooms, and currently online
+  beings.
+- A being is drawn for every being in the base five-minute presence window, every confirmed
+  member of a live room, every participant in a local record, and this client itself. Online
+  strangers with no history appear as isolated circles. Beings that declare themselves
+  untrustable, including the seed, are excluded.
+- A being's circle has a constant radius. **Online** means this client, fresh base presence,
+  or confirmed membership in a live room: the circle is filled and pulses gently.
+  **Offline** means known only from local records: the circle is hollow. Names appear on
+  hover or selection, and selecting a being opens its full card.
+- A gray link joins two beings when both appear in a local record and matched at least once.
+  The pair weight is the sum, across every locally held record and every round in which they
+  revealed the same normalized word, of both players' stored points earned from that match.
+  Records with the same room and game ID count once. The link's width, opacity, and spring
+  strength grow with a log-scaled weight, so one long history does not swallow the map.
+- A room is a large circle. A live room with confirmed members is drawn; a record-backed
+  dead room is a filled ghost ring with no occupants. Room states are distinct:
   - **waiting**: no game yet, fewer than 2 confirmed players;
   - **active**: a game is in progress or 2+ players are present;
   - **full**: confirmed roster equals `maxPlayers`;
   - **dead**: final, read-only, record-backed.
-- A node's radius scales with its recorded participant count, bounded to a readable range.
-- A link is created for each being recorded in both rooms. Links between the same pair of
-  rooms MAY be rendered as one line whose width and attraction strength grow with the
-  shared participant count.
-- More shared participants produce more attraction.
-- A collision force keeps at least a 5 CSS-pixel gap between room circles. The gap is never
-  violated by the layout.
+- A live room with no confirmed members is not drawn. A room that has had a game also dies
+  when its confirmed roster later drops below 2, and returns as a filled ghost ring backed
+  by its local records.
+- The confirmed members of a live room are held inside its circle. They cannot cross the rim
+  and remain inside until they leave the room or the room dies. A room's radius stays in a
+  readable range based on its capacity and current members.
+- Beings outside a room are repelled by its rim and never pass through it. A being strongly
+  attracted to a member presses against the outside.
+- A room moves under the net attraction that its members receive from outside beings. The
+  room also repels outsiders and other rooms. The layout never lets bodies overlap and keeps
+  at least a 5-world-unit gap (5 CSS pixels at the default zoom).
+- A concluded game stays on the canvas after its room dies: every participant remains as a
+  record-backed being and every recorded match remains a link. The dead room's filled ghost
+  ring remains and opens its records.
 - Selecting a room opens its panel. An open room offers **join**. A full room explains that
-  it is full. A dead room opens its records.
-- The graph supports keyboard selection through a semantic room list. The canvas itself is
-  not the only way to reach a room.
-- The graph is absent from `/internet/`; the base landing page is unchanged.
-- The graph survives room and record updates without reloading the page.
-- Reduced-motion preferences stop continuous simulation and place nodes at their settled
-  positions.
+  it is full. A record-backed dead room opens its records from the semantic room list.
+- The map supports keyboard selection through a semantic room list, and room player lists
+  open the same being cards. The canvas is not the only way to reach a room or a being.
+- The map is absent from `/internet/`; the base landing page is unchanged.
+- The map survives room, presence, and record updates without reloading the page.
+- The map remains visible while a room is open: a side pane beside the scrolling room on
+  wide screens and a pinned top dock above it on narrow screens. Entering or leaving a room
+  never hides the canvas or resets its camera. In a short landscape viewport the map becomes
+  a left rail so the round keeps usable height.
+- Ambient drift is extremely slow. Reduced-motion preferences stop drift and blinking,
+  settle the layout, and draw a static map.
+
 
 ## FR-12 — Events
 
@@ -789,7 +875,8 @@ that audio is never forced on me.
 
 ## FR-14 — Bounds and abuse resistance
 
-- `maxPlayers` is 2–16. `pointsTarget` is 1–1,000.
+- Accepted `maxPlayers` is 2–16; new rooms use an odd limit from 5 to 15.
+  `pointsTarget` is 1–1,000.
 - A round roster is at most `maxPlayers`.
 - At most 512 room announcements, 512 roster claims, and 512 game records are retained per
   client. Oldest inactive entries evict first.
@@ -827,10 +914,14 @@ that audio is never forced on me.
 
 ## FR-16 — Accessibility and privacy
 
-- The current round, clock, sealed count, and scoreboard are text, not colour alone.
+- The current round, clock, sealed count, scoreboard, and round history are text, not colour
+  alone.
+- The round history is a labelled list of completed rounds, newest first. An update does not
+  move focus or reset the player's scroll position.
 - Countdowns are not announced every second.
 - Focus moves only when the player acts or when a dialog opens and closes.
-- Reduced-motion preferences remove graph motion and non-essential animation.
+- Reduced-motion preferences stop world-map drift and blinking, and remove non-essential
+  animation.
 - The game fits a 320 px-wide viewport without horizontal page scrolling.
 - Words become public when revealed. Seals are commitments, not encryption; a one-word
   space can be guessed from a commitment by a determined client.
@@ -896,29 +987,84 @@ that audio is never forced on me.
   to a banned being. The base cannot inspect opaque `MMMM` payloads, so the game applies
   this target check before publishing or relaying targeted record traffic.
 
+## FR-19 — Automatic entry and room splitting
+
+### Automatic entry
+
+- A client with no active room waits for the initial discovery window, then automatically
+  joins the open room with the fewest live claimants.
+- An open room is eligible only when it is not dead, its announcement is fresh, and at least
+  one participant has a live, mutually confirming roster claim. A zero-player or
+  cache-replayed room is not eligible.
+- Ties are broken by the lower canonical room ID.
+- If no eligible room exists, the client creates and joins a room with `maxPlayers` 5,
+  `pointsTarget` 25, and `audio: false`.
+- Automatic entry is attempted at most once per landing load. A successful manual join or
+  create also consumes the attempt. An explicit leave returns to the world map and does not
+  immediately re-enter a room.
+- The world map stays on screen beside the active room panel. Creating a room or selecting
+  another room from the map leaves the current room through the same teardown as an
+  explicit leave, then enters the chosen room.
+- Manual **join** and **create a room** actions remain available.
+- Dead rooms are never selected automatically and are always refused by an explicit join.
+
+### Splitting a full room
+
+- A room is splittable when its confirmed roster equals `maxPlayers`, `maxPlayers` is odd
+  and at least 5, and a child capacity of `maxPlayers + 2` stays within the 16-player
+  protocol ceiling.
+- When a game ends normally in a splittable room, the final board holds for its normal
+  10-second pause. Then the room splits.
+- The confirmed roster is ordered by canonical being ID. The first room receives the lower
+  `floor(n / 2)` players and the second receives the remaining `ceil(n / 2)` players, so 5
+  becomes 2 + 3 and 7 becomes 3 + 4. One room always gets exactly one more player.
+- Each child room keeps the parent's `pointsTarget`, `audio` flag, and dictionary, and gains
+  two capacity slots: `maxPlayers + 2`.
+- Child room IDs are derived deterministically from the parent room ID and the child index,
+  so every peer computes the same two rooms without a coordinator or a new envelope kind.
+- Each player publishes the room announcement for its assigned child and joins it as an
+  ordinary room. The child rooms start their own games by the normal automatic rules.
+- The parent room becomes dead. It is read-only, cannot be joined or revived, and keeps its
+  records.
+- If the room is no longer full when the final pause ends, it does not split and follows the
+  normal rematch or death rule instead.
+- A full room whose child capacity would exceed 16 does not split and follows the normal
+  rematch rule instead.
+
 ---
 
 # Visual User Stories
 
-## VS-1 — The room graph
+## VS-1 — The world map
 
-The MMMM landing page is a warm paper canvas. Room circles drift into place under a gentle
-force layout. Open rooms have a visible ink ring; rooms in a live game carry a quiet accent
-dot and their current round; full rooms are darker; dead rooms are faded, hollow circles.
-Links are thin ink lines whose opacity and width grow with the number of shared recorded
-participants. The selected room gets a stronger ring. The graph settles quickly and does
-not move under the pointer when not dragged. A **rooms** list toggle exposes the same
-information as a keyboard- and screen-reader-friendly list.
+The MMMM landing page is a warm paper canvas under an endless, very slowly drifting world.
+Beings are small green-blue circles: filled and gently blinking when online, hollow when
+known only from records. Gray links between them grow wider and pull harder as their shared
+match points accumulate. Rooms are large ink rings; their confirmed players stay inside,
+pressing against the rim when outside friends pull on them. A room drifts toward the net
+pull of its occupants, while outsiders and other rooms keep their distance. Waiting rooms
+have a quiet ring; active rooms carry a small accent dot and their round; full rooms are
+darker. A room with no beings left leaves the canvas; a record-backed dead room returns as a
+filled, faded ghost ring with its records still clickable. The selected room gets a stronger
+accent ring. **Drag to pan**, use the wheel or a pinch to zoom, and the recenter control brings the
+camera back to you. Hovering or selecting a being shows its name; selecting one opens its
+full card. The room list and room player lists expose the same rooms and beings to a
+keyboard and screen reader.
 
-## VS-2 — The create-room dialog
+## VS-2 — Automatic entry and the create-room dialog
 
-When no open room is known after discovery, a quiet modal appears over the graph: **start a
-room**. It asks for **players** (default 4, 2–16) and **points to win** (default 25,
-1–1,000), plus an unchecked **offer a live audio channel** toggle. A short line explains
-that the creator is not a host, that configuration cannot change including the word list,
-and that audio never starts automatically. **create room** publishes the room and opens it.
-**not now** dismisses the dialog and reveals the graph and event panel. The dialog does not
-trap focus, and Escape dismisses it. It appears automatically at most once per landing load.
+After discovery the client joins the open room with the fewest participants. If none is
+available, it creates a five-player room automatically and opens it. The world map stays in
+view while the room is open and becomes the full destination again after an explicit leave;
+the event panel is a manual destination.
+
+The persistent **create a room** action opens a quiet modal: **start a room**. It asks for
+**players** (default 5, odd values 5–15) and **points to win** (default 25, 1–1,000), plus
+an unchecked **offer a live audio channel** toggle. A short line explains that the creator
+is not a host, that a full room splits after its game, that configuration cannot change
+including the word list, and that audio never starts automatically. **create room**
+publishes the room and opens it. **not now** dismisses the dialog. The dialog does not trap
+focus, and Escape dismisses it.
 
 ## VS-3 — The events panel
 
@@ -933,7 +1079,10 @@ and offers no stale events. On a phone the panel becomes a bottom sheet.
 ## VS-4 — The room panel
 
 Selecting a room opens a quiet paper panel. It shows the room's emoji and words, state,
-capacity, points target, audio availability, and current players. An open room offers
+capacity, points target, audio availability, and current players. The panel sits beside the
+world map, which stays visible and pannable; the room list inside the panel is the keyboard
+path to other rooms. **leave room** closes the panel and leaves me on the open map, with no
+automatic re-entry. An open room offers
 **join**. A full room says **full** and offers no join action. A dead room shows **dead** and
 opens its records. An audio room explains that audio stays off until the player enables it
 after joining. A waiting room explains that a game starts automatically at 2+ players.
@@ -952,12 +1101,21 @@ short identifier and local nickname. Matching groups are grouped together. Each 
 round points are shown as **matches × characters**. Missing reveals read **lost in
 thought**. The clock is text, never a colour-only bar.
 
+The revealed board stays for 5 seconds. A quiet line reads **next round in 4s**. When it
+reaches zero the next round begins with a fresh **your word** field. The finished round
+moves down beneath it into a scrollable history. The current round stays at the top; each
+earlier round keeps its round number, its words with their players, and its points, and a
+thin rule separates one round from the next. The history starts fresh with each new game,
+stays visible through the final board, and is also available in the saved record. On a
+phone the history scrolls below the field without pushing the clock or word field away.
+
 ## VS-6 — The final board
 
 When a player reaches the target, the room shows **game over**, the winner or **draw**, and
 every player's total. The board also shows each player's match count and best word. A
-10-second line counts down to the next game. If fewer than 2 players remain, the room reads
-**dead** and offers its records.
+10-second line counts down to the next game. In a full room the line says **split in 10s**,
+and the room divides into two child rooms with two more capacity slots when it reaches zero.
+If fewer than 2 players remain, the room reads **dead** and offers its records.
 
 ## VS-7 — Records and witnesses
 
@@ -978,10 +1136,14 @@ the next step. They never cover the word field or block the next round.
 
 ## VS-9 — Phone and reduced motion
 
-On a phone the graph fills the upper screen, the room list and event panel become bottom
-sheets, and the round view stacks vertically. The word field stays reachable above the
-keyboard. Dead rooms and full rooms remain distinguishable by shape, label, and opacity.
-Reduced-motion preferences place the graph at rest and remove the drift.
+On a phone the world map fills the upper screen on the landing and becomes a pinned dock of
+roughly one third of the viewport above an open room. The room panel scrolls beneath it, so
+the map never leaves the screen while the word field, waiting room, and player list scroll
+past. The dock shortens while the on-screen keyboard is open but never disappears. A short
+landscape viewport turns the dock into a left rail. The room list and event panel become
+bottom sheets, and the round view stacks vertically. The word field stays reachable above
+the keyboard. Dead rooms and full rooms remain distinguishable by shape, label, and opacity.
+Reduced-motion preferences place the map at rest and remove drift and blinking.
 
 ## VS-10 — Room audio
 
@@ -998,9 +1160,22 @@ off** and stops every microphone track. When a text-only room is selected, the p
 A player's row in the room panel and the being panel offer **ban being** with the same
 confirmation as the base. Confirming removes the player from the room view immediately. If
 the banned player was in this client's active room, the client returns to the landing page
-with the notice **Banned. You left the room.** The room stays in the graph for everyone
+with the notice **Banned. You left the room.** The room stays on the world map for everyone
 else. A banned player who tries to join later is never shown in this client's roster, and
 the room may split rather than include them.
+
+## VS-12 — The world map while in a room
+
+The world map never disappears when a room opens. On a wide screen it is the left pane, and
+the room is a warm paper panel that scrolls on its own to the right; the map keeps drifting
+and stays one click from every other room. On a phone held upright the map becomes a pinned
+dock above the room, about a third of the screen tall, with a quiet paper edge and a soft
+shadow. The room header, word field, timer, scores, and records scroll beneath it while the
+map remains still and visible. The map's zoom, recenter, and drag controls remain available
+in the dock. A short landscape screen turns the dock into a left rail rather than squeezing
+the round. When the on-screen keyboard opens, the dock shortens but does not vanish. Leaving
+the room restores the full-map landing. The same map instance carries its camera and layout
+through the whole visit, so entering a room never resets the world view.
 
 ---
 
@@ -1036,8 +1211,10 @@ game: {
 }
 ```
 
-`audio` is an immutable room capability, not a live state. `false` means text-only; `true`
-means the room offers an audio channel that every player must still enable explicitly.
+New rooms use an odd `maxPlayers` from 5 to 15. The parser accepts 2–16 so rooms created
+before the split rule remain readable and playable. `audio` is an immutable room
+capability, not a live state. `false` means text-only; `true` means the room offers an
+audio channel that every player must still enable explicitly.
 
 ## Roster
 
@@ -1232,7 +1409,7 @@ The seed sends this as a `mesh-events` control frame over WebRTC, not as an `MMM
 # Implementation Status
 
 - `/internet/` serves the complete base.
-- `/mmmm/` serves the playable game: force-graph landing, create/join room flow, optional
+- `/mmmm/` serves the playable game: world-map landing, create/join room flow, optional
   opt-in room audio, automatic games, sealed rounds, scoring, records, witness signatures,
   seed events, and dead rooms.
 - `docs/mmmm/IMPLEMENTATION_DECISIONS.md` records the implemented constants and protocol

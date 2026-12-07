@@ -1,24 +1,16 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 
-async function dismissAutoDialog(page: Page): Promise<void> {
-  const dialog = page.locator('form[data-form="create-room"]');
-  if (await dialog.isVisible().catch(() => false)) {
-    await page.getByRole('button', { name: 'not now' }).click();
-    await expect(dialog).toBeHidden();
-  }
-}
-
-async function waitForRoomRow(page: Page, roomId: string): Promise<void> {
-  const row = page.locator(`.mmmm-room-row[data-id="${roomId}"]`);
-  await expect(row).toBeVisible({ timeout: 20_000 });
-}
-
 async function createRoom(
   page: Page,
   audio = false,
-  maxPlayers = 2,
+  maxPlayers = 5,
   pointsTarget = 1,
 ): Promise<string> {
+  const roomHead = page.locator('.mmmm-room-head[data-room-id]');
+  if (await roomHead.isVisible().catch(() => false)) {
+    await page.locator('[data-action="leave-room"]').click();
+    await expect(page.locator('[data-region="landing"]')).toBeVisible();
+  }
   await expect(page.locator('.mmmm-graph-head')).toBeVisible();
   const form = page.locator('form[data-form="create-room"]');
   if (!(await form.isVisible().catch(() => false))) {
@@ -29,17 +21,50 @@ async function createRoom(
   await form.locator('input[name="pointsTarget"]').fill(String(pointsTarget));
   if (audio) await form.locator('input[name="audio"]').check();
   await form.locator('button[type="submit"]').click();
-  const room = page.locator('.mmmm-room-head[data-room-id]');
-  await expect(room).toBeVisible();
-  return (await room.getAttribute('data-room-id')) ?? '';
+  await expect(roomHead).toBeVisible();
+  return (await roomHead.getAttribute('data-room-id')) ?? '';
 }
 
 async function joinRoom(page: Page, roomId: string): Promise<void> {
-  await waitForRoomRow(page, roomId);
-  await dismissAutoDialog(page);
-  await page.locator(`.mmmm-room-row[data-id="${roomId}"]`).click();
-  await expect(page.locator('.mmmm-dialog')).toContainText('join room');
-  await page.getByRole('button', { name: 'join room' }).click();
+  const roomHead = page.locator('.mmmm-room-head[data-room-id]');
+  const row = page.locator(`.mmmm-room-row[data-id="${roomId}"]`);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let state: 'waiting' | 'row' | 'joined' | 'other' = 'waiting';
+    await expect
+      .poll(
+        async () => {
+          if (await roomHead.isVisible().catch(() => false)) {
+            return (await roomHead.getAttribute('data-room-id')) === roomId ? 'joined' : 'other';
+          }
+          return (await row.isVisible().catch(() => false)) ? 'row' : 'waiting';
+        },
+        { timeout: 20_000 },
+      )
+      .not.toBe('waiting');
+    if (await roomHead.isVisible().catch(() => false)) {
+      state = (await roomHead.getAttribute('data-room-id')) === roomId ? 'joined' : 'other';
+    } else if (await row.isVisible().catch(() => false)) {
+      state = 'row';
+    }
+    if (state === 'joined') return;
+    if (state === 'other') {
+      await page.locator('[data-action="leave-room"]').click();
+      await expect(page.locator('[data-region="landing"]')).toBeVisible();
+      continue;
+    }
+    if (state === 'row') {
+      try {
+        await row.click({ timeout: 3_000 });
+      } catch {
+        continue;
+      }
+      await expect(page.locator('.mmmm-dialog')).toContainText('join room');
+      await page.getByRole('button', { name: 'join room' }).click();
+      await expect(roomHead).toHaveAttribute('data-room-id', roomId);
+      return;
+    }
+  }
+  throw new Error(`The room ${roomId} was not reachable.`);
 }
 
 async function waitForWordField(page: Page): Promise<void> {
@@ -87,11 +112,8 @@ test('an audio room stays silent until each player enables audio', async ({ brow
   await expect(aPage.locator('audio[data-audio-peer]')).toHaveCount(0);
 
   await bPage.goto('mmmm/');
-  await dismissAutoDialog(bPage);
-  await waitForRoomRow(bPage, roomId);
-  await bPage.locator(`.mmmm-room-row[data-id="${roomId}"]`).click();
-  await expect(bPage.locator('.mmmm-dialog')).toContainText('live audio');
-  await bPage.getByRole('button', { name: 'join room' }).click();
+  await joinRoom(bPage, roomId);
+  await expect(bPage.locator('.mmmm-dialog')).toHaveCount(0);
   await expect(bPage.locator('.mmmm-audio')).toContainText('audio off');
 
   await aPage.getByRole('button', { name: 'enable audio' }).click();
@@ -131,11 +153,7 @@ test('two beings play a game to the target and witness the record', async ({ bro
   expect(roomId).not.toBe('');
 
   await bPage.goto('mmmm/');
-  await dismissAutoDialog(bPage);
-  await waitForRoomRow(bPage, roomId);
-  await bPage.locator(`.mmmm-room-row[data-id="${roomId}"]`).click();
-  await expect(bPage.locator('.mmmm-dialog')).toContainText('join room');
-  await bPage.getByRole('button', { name: 'join room' }).click();
+  await joinRoom(bPage, roomId);
 
   await waitForWordField(aPage);
   await waitForWordField(bPage);
@@ -161,39 +179,67 @@ test('two beings play a game to the target and witness the record', async ({ bro
   await a.close();
 });
 
-test('four beings fill a room and mind-meld as a group', async ({ browser }) => {
-  const { contexts, pages, errors } = await openGroup(browser, 4);
+test('five beings fill a room, finish a game, and split into two rooms', async ({ browser }) => {
+  const { contexts, pages, errors } = await openGroup(browser, 5);
 
   try {
-    await Promise.all(pages.map((page) => page.goto('mmmm/')));
-    await Promise.all(pages.slice(1).map(dismissAutoDialog));
-
-    const roomId = await createRoom(pages[0], false, 4, 1);
-    await Promise.all(pages.slice(1).map((page) => joinRoom(page, roomId)));
+    await pages[0]!.goto('mmmm/');
+    const parentRoomId = await createRoom(pages[0]!, false, 5, 1);
+    await Promise.all(pages.slice(1).map((page) => page.goto('mmmm/')));
+    await Promise.all(pages.slice(1).map((page) => joinRoom(page, parentRoomId)));
 
     for (const page of pages) {
-      await expect(page.locator('.mmmm-room-sub')).toContainText('4/4 confirmed', {
-        timeout: 20_000,
+      await expect(page.locator('.mmmm-room-head[data-room-id]')).toHaveAttribute(
+        'data-room-id',
+        parentRoomId,
+      );
+      await expect(page.locator('.mmmm-room-sub')).toContainText('5/5 confirmed', {
+        timeout: 40_000,
       });
     }
 
     await Promise.all(pages.map(waitForWordField));
     for (const page of pages) {
-      await expect(page.locator('.mmmm-player')).toHaveCount(4);
-      await expect(page.locator('.mmmm-sealed-count')).toContainText('0 of 4 minds sealed');
+      await expect(page.locator('.mmmm-player')).toHaveCount(5);
+      await expect(page.locator('.mmmm-sealed-count')).toContainText('0 of 5 minds sealed');
     }
 
-    // Four four-letter minds count three matches each: (4 - 1) * 4 = 12 points.
+    // Five four-letter minds count four matches each: (5 - 1) * 4 = 16 points.
     await Promise.all(pages.map((page) => seal(page, 'meld')));
 
     for (const page of pages) {
       const final = page.locator('.mmmm-final');
       await expect(final).toBeVisible({ timeout: 30_000 });
-      await expect(final.locator('.mmmm-score-list > div')).toHaveCount(4);
+      await expect(final.locator('.mmmm-score-list > div')).toHaveCount(5);
       const scores = await final.locator('.mmmm-score-list strong').allTextContents();
-      expect(scores.map((score) => score.trim())).toEqual(['12', '12', '12', '12']);
+      expect(scores.map((score) => score.trim())).toEqual(['16', '16', '16', '16', '16']);
     }
 
+    const childRoomIds = await Promise.all(
+      pages.map(async (page) => {
+        await expect(page.locator('.mmmm-room-sub')).toContainText('7 players', {
+          timeout: 30_000,
+        });
+        return page.locator('.mmmm-room-head[data-room-id]').getAttribute('data-room-id');
+      }),
+    );
+    expect(new Set(childRoomIds).size).toBe(2);
+    expect(childRoomIds.every((roomId) => roomId && roomId !== parentRoomId)).toBe(true);
+
+    await expect
+      .poll(
+        async () => {
+          const confirmed = await Promise.all(
+            pages.map(async (page) => {
+              const text = (await page.locator('.mmmm-room-sub').textContent()) ?? '';
+              return Number(text.match(/(\d+)\/7 confirmed/u)?.[1] ?? 0);
+            }),
+          );
+          return confirmed.sort().join(',');
+        },
+        { timeout: 30_000 },
+      )
+      .toBe('2,2,3,3,3');
     expect(errors).toEqual([]);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
@@ -208,10 +254,7 @@ test('a finished game auto-rematches with zero scores', async ({ browser }) => {
   await aPage.goto('mmmm/');
   const roomId = await createRoom(aPage);
   await bPage.goto('mmmm/');
-  await dismissAutoDialog(bPage);
-  await waitForRoomRow(bPage, roomId);
-  await bPage.locator(`.mmmm-room-row[data-id="${roomId}"]`).click();
-  await bPage.getByRole('button', { name: 'join room' }).click();
+  await joinRoom(bPage, roomId);
   await waitForWordField(aPage);
   await waitForWordField(bPage);
   await seal(aPage, 'a');
@@ -262,16 +305,13 @@ test('relay-only peers confirm through the seed when direct links fail', async (
   await aPage.goto('mmmm/');
   const roomId = await createRoom(aPage);
   await bPage.goto('mmmm/');
-  await dismissAutoDialog(bPage);
-  await waitForRoomRow(bPage, roomId);
-  await bPage.locator(`.mmmm-room-row[data-id="${roomId}"]`).click();
-  await bPage.getByRole('button', { name: 'join room' }).click();
+  await joinRoom(bPage, roomId);
 
   // Direct WebRTC never opens, but the seed relays both roster claims.
-  await expect(aPage.locator('.mmmm-room-sub')).toContainText('2/2 confirmed', {
+  await expect(aPage.locator('.mmmm-room-sub')).toContainText('2/5 confirmed', {
     timeout: 20_000,
   });
-  await expect(bPage.locator('.mmmm-room-sub')).toContainText('2/2 confirmed', {
+  await expect(bPage.locator('.mmmm-room-sub')).toContainText('2/5 confirmed', {
     timeout: 20_000,
   });
   await waitForWordField(aPage);
@@ -286,4 +326,35 @@ test('relay-only peers confirm through the seed when direct links fail', async (
 
   await a.close();
   await b.close();
+});
+
+test('revealed words are direction-isolated and wrap inside the result panel', async ({
+  browser,
+}) => {
+  const { contexts, pages, errors } = await openGroup(browser, 2);
+  try {
+    await pages[0]!.goto('mmmm/');
+    const roomId = await createRoom(pages[0]!, false, 5, 25);
+    await pages[1]!.goto('mmmm/');
+    await joinRoom(pages[1]!, roomId);
+    await Promise.all(pages.map(waitForWordField));
+
+    await Promise.all(pages.map((page) => seal(page, 'שלום')));
+
+    for (const page of pages) {
+      const word = page.locator('.mmmm-group-word bdi').first();
+      await expect(word).toHaveText('שלום', { timeout: 30_000 });
+      const styles = await word.evaluate((element) => {
+        const wordStyle = getComputedStyle(element);
+        const groupStyle = getComputedStyle(element.parentElement!);
+        return { bidi: wordStyle.unicodeBidi, wrap: groupStyle.overflowWrap };
+      });
+      expect(styles.bidi).toBe('isolate');
+      expect(styles.wrap).toBe('anywhere');
+    }
+
+    expect(errors).toEqual([]);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
 });

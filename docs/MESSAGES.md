@@ -377,7 +377,7 @@ it as opaque traffic; the game strictly parses `payload.game` before use.
   "game": {
     "kind": "room",
     "roomId": "1O8DVSJCmM_TUEo",
-    "maxPlayers": 4,
+    "maxPlayers": 5,
     "pointsTarget": 25,
     "audio": false
   }
@@ -405,7 +405,7 @@ Announces a discoverable room.
 {
   "kind": "room",
   "roomId": "1O8DVSJCmM_TUEo",
-  "maxPlayers": 4,
+  "maxPlayers": 5,
   "pointsTarget": 25,
   "audio": false
 }
@@ -414,7 +414,7 @@ Announces a discoverable room.
 | Field | Type | Constraints |
 | --- | --- | --- |
 | `roomId` | string | Canonical `<id>`. |
-| `maxPlayers` | number | Integer 2–16. Default 4. |
+| `maxPlayers` | number | Integer 2–16 accepted. New rooms use an odd value from 5–15; default 5. |
 | `pointsTarget` | number | Integer 1–1,000. Default 25. |
 | `audio` | boolean | Whether the room offers optional live audio. |
 

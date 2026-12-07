@@ -7,7 +7,7 @@ test('the site root lands on MMMM', async ({ page }) => {
   await page.goto('/');
 
   await expect(page).toHaveURL(/\/mmmm\/$/);
-  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every room');
+  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every mind');
   await expect(page.locator('.mmmm-version')).toHaveText(`v${VERSION}`);
 });
 
@@ -28,7 +28,7 @@ test('the internet base is served at /internet/', async ({ page }) => {
 test('MMMM is served at /mmmm/ with its shared version stamp', async ({ page }) => {
   await page.goto('/mmmm/');
 
-  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every room');
+  await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every mind');
   await expect(page.locator('.mmmm-version')).toHaveText(`v${VERSION}`);
   await expect(page.getByRole('link', { name: /the internet base/i })).toHaveAttribute(
     'href',
