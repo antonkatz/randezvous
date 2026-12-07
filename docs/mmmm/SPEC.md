@@ -79,7 +79,7 @@ leaderboard, or protection against a modified client.
 | **Match** | Another player who revealed the same normalized word. |
 | **Confirmed roster** | The mutually agreeing set of players a peer can verify in a room. |
 | **Starter** | The confirmed player with the lowest canonical being ID. It coordinates game and round starts; it has no scoring or record authority. |
-| **Dead room** | A room with no beings left, or a room that has had a game and later had fewer than 2 players left. A dead room is read-only and final. A record-backed dead room is drawn as a filled ghost ring; a dead room with no local record is not drawn. |
+| **Dead room** | A room with no beings left, or a room that has had a game and later had fewer than 2 players left. A dead room is read-only and final, and it is not drawn on the world map. |
 | **Record** | A peer's local transcript of a game, assembled from signed envelopes. |
 | **Witness signature** | A peer's signature approving a record after verification. |
 | **Event** | A seed-authored flash mob with a time window. |
@@ -110,9 +110,9 @@ can understand the network at a glance and join a room.
   room in different directions.
 - Waiting, active, and full rooms are visually distinct without relying on colour
   alone.
-- A room with no beings left leaves the canvas. A record-backed dead room returns as a
-  filled, faded ghost ring with no occupants; selecting it opens its records. An empty room
-  with no local record stays only in the room list.
+- A room with no beings left is dead and is not drawn. A dead room never returns to the
+  canvas, even when it hosted games. The concluded games remain on the canvas through the
+  record-backed beings and the links between them.
 - The map never allows two bodies to overlap, keeping at least a 5 CSS-pixel gap.
 - Selecting a room opens its panel: identifier, game state, configuration, current players,
   and either a join action or its records. Selecting a being opens its full card.
@@ -300,8 +300,8 @@ has a memory.
   also becomes dead when its confirmed roster later drops below 2.
 - Dead is final. A dead room cannot be joined, revived, or reused for a new game.
 - A dead room keeps every game record this peer holds for it.
-- A record-backed dead room is drawn as a filled, faded ghost ring. Selecting it opens its
-  records instead of a join action. A dead room with no local record is not drawn.
+- A dead room is not drawn on the world map. The games played there remain on the canvas
+  through the record-backed beings and the links between them.
 - A room that has never had a game and still has a player is waiting, not dead.
 - Dead-room records persist in local storage until site data is cleared or the user removes
   them.
@@ -459,9 +459,8 @@ that audio is never forced on me.
 - A room whose confirmed roster has reached `maxPlayers` is **full**.
 - A room with no confirmed players is **dead**, even if it never had a game.
 - A room that has had a game and later has fewer than 2 confirmed players is **dead**.
-- Dead is final. A dead room is represented by records, not by a live announcement. A
-  record-backed dead room is drawn as a filled ghost ring; a dead room with no local record
-  is not drawn.
+- Dead is final. A dead room is represented by records, not by a live announcement, and it
+  is not drawn on the world map.
 
 ## FR-3 — Room capacity and honest fullness
 
@@ -747,15 +746,13 @@ that audio is never forced on me.
   revealed the same normalized word, of both players' stored points earned from that match.
   Records with the same room and game ID count once. The link's width, opacity, and spring
   strength grow with a log-scaled weight, so one long history does not swallow the map.
-- A room is a large circle. A live room with confirmed members is drawn; a record-backed
-  dead room is a filled ghost ring with no occupants. Room states are distinct:
+- A room is a large circle, and only populated rooms are drawn. Room states are distinct:
   - **waiting**: no game yet, fewer than 2 confirmed players;
   - **active**: a game is in progress or 2+ players are present;
-  - **full**: confirmed roster equals `maxPlayers`;
-  - **dead**: final, read-only, record-backed.
-- A live room with no confirmed members is not drawn. A room that has had a game also dies
-  when its confirmed roster later drops below 2, and returns as a filled ghost ring backed
-  by its local records.
+  - **full**: confirmed roster equals `maxPlayers`.
+- A room with no confirmed members is dead and is removed from the map, cached announcement
+  or not. A room that has had a game also dies when its confirmed roster later drops below 2.
+  Dead rooms never return to the canvas.
 - The confirmed members of a live room are held inside its circle. They cannot cross the rim
   and remain inside until they leave the room or the room dies. A room's radius stays in a
   readable range based on its capacity and current members.
@@ -765,8 +762,8 @@ that audio is never forced on me.
   room also repels outsiders and other rooms. The layout never lets bodies overlap and keeps
   at least a 5-world-unit gap (5 CSS pixels at the default zoom).
 - A concluded game stays on the canvas after its room dies: every participant remains as a
-  record-backed being and every recorded match remains a link. The dead room's filled ghost
-  ring remains and opens its records.
+  record-backed being and every recorded match remains a link. The room ring itself does
+  not return.
 - Selecting a room opens its panel. An open room offers **join**. A full room explains that
   it is full. A record-backed dead room opens its records from the semantic room list.
 - The map supports keyboard selection through a semantic room list, and room player lists
@@ -1044,8 +1041,8 @@ match points accumulate. Rooms are large ink rings; their confirmed players stay
 pressing against the rim when outside friends pull on them. A room drifts toward the net
 pull of its occupants, while outsiders and other rooms keep their distance. Waiting rooms
 have a quiet ring; active rooms carry a small accent dot and their round; full rooms are
-darker. A room with no beings left leaves the canvas; a record-backed dead room returns as a
-filled, faded ghost ring with its records still clickable. The selected room gets a stronger
+darker. A room with no beings left is dead and leaves the canvas. The games it hosted stay
+as record-backed beings and the links between them. The selected room gets a stronger
 accent ring. **Drag to pan**, use the wheel or a pinch to zoom, and the recenter control brings the
 camera back to you. Hovering or selecting a being shows its name; selecting one opens its
 full card. The room list and room player lists expose the same rooms and beings to a

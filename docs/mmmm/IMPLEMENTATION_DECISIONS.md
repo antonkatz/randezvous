@@ -291,10 +291,9 @@ not rewrite history without a reason.
 52. **Rooms trap confirmed members and transmit external pulls.** A live room's confirmed
     roster stays inside its rim until members leave or the room dies. Outsiders collide with
     the outside of the rim and cannot pass through. Link forces between a member and an
-    outsider also push the room, so occupants can pull it in different directions. A live
-    room with no members is not drawn. A record-backed dead room returns as a filled ghost
-    ring with no occupants; its games remain visible through record-backed beings and links
-    as well.
+    outsider also push the room, so occupants can pull it in different directions. A room
+    with no members is dead and disappears from the canvas; a dead room never returns. Its
+    concluded games remain visible through record-backed beings and links.
 53. **The map settles without freezing.** A very slow ambient drift keeps the world alive.
     The animation pauses while the tab is hidden. The map stays visible and animating beside
     an active room, so entering a room never collapses the canvas. Reduced-motion preferences

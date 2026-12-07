@@ -2313,7 +2313,7 @@ export class MmmmApp {
     if (others.length === 0 && dead.length === 0) return '';
     return `
       <details class="mmmm-room-switcher">
-        <summary>switch room · ${others.length + dead.length} on the map</summary>
+        <summary>switch room · ${others.length + dead.length} known</summary>
         <div class="mmmm-room-list">
           ${others.map((room) => this.renderRoomRow(room)).join('')}
           ${dead.map((room) => this.renderDeadRoomRow(room)).join('')}
@@ -2897,19 +2897,6 @@ export class MmmmApp {
         players,
         capacity: room.maxPlayers,
         members,
-      });
-    }
-    for (const dead of this.knownDeadRooms()) {
-      if (rooms.some((room) => room.id === dead.roomId)) continue;
-      if (!this.records.some((record) => record.roomId === dead.roomId)) continue;
-      rooms.push({
-        id: dead.roomId,
-        label: roomLabel(dead.roomId),
-        detail: 'dead',
-        state: 'dead',
-        players: 0,
-        capacity: dead.config.maxPlayers,
-        members: [],
       });
     }
 

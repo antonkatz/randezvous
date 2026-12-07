@@ -1,4 +1,4 @@
-export type WorldRoomState = 'waiting' | 'active' | 'full' | 'dead';
+export type WorldRoomState = 'waiting' | 'active' | 'full';
 
 export interface WorldBeing {
   id: string;
