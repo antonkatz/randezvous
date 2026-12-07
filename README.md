@@ -169,7 +169,7 @@ MMMM is a real-time one-word matching game built on the same mesh and identity a
 internet base.
 
 - A **room** is a public, channel-like entity with an immutable capacity, points target, and
-  word list. Defaults are 5 players and 25 points, and new rooms use an odd capacity from
+  word list. Defaults are 5 players and 15 points, and new rooms use an odd capacity from
   5–15. A room may also offer an optional live audio channel; audio is always off by default
   and each player opts in after joining.
 - Arriving clients join the open room with the fewest players automatically, or create and
@@ -180,7 +180,8 @@ internet base.
   full; late joiners enter the next round.
 - A full room splits after a normal target game into two child rooms when its confirmed roster
   is full and its odd capacity is 5–13. 5 players become 2+3, and 7 become 3+4. Each child
-  gains two capacity slots and keeps the parent's rules. A 15-player room cannot split within
+  gains two capacity slots and doubles the parent's points target (15 → 30 → 60 → …),
+  keeping the parent's audio flag and word list. A 15-player room cannot split within
   the 16-seat ceiling and rematches instead. The parent becomes a dead, read-only record.
 - Every round, each player seals one word from the room's word list. Only the hash is
   exchanged at first.
@@ -216,7 +217,8 @@ A full room splits into two child rooms only after a normal target game, when th
 full, capacity is odd and between 5 and 13, and both children stay within the 16-seat
 ceiling. The roster is sorted by canonical being ID; the lower half joins one child and the
 upper half the other (5→2+3, 7→3+4). Child IDs are deterministic from the parent ID and child
-index. Children inherit the points target, audio flag, and word list, and gain two seats. A
+index. Children inherit the audio flag and word list, gain two seats, and double the points
+target (15 → 30 → 60 → …). A
 15-player room does not split and rematches.
 
 Banning a player removes them from your live roster and current round without ejecting you.

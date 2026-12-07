@@ -1,12 +1,18 @@
 import { base64UrlToBytes, bytesToBase64Url } from '../internet/bytes';
 import { sha256Base64Url } from '../internet/crypto';
 import { ID_BYTES } from '../internet/ids';
-import { MAX_MAX_PLAYERS, type RoomConfig } from './protocol';
+import {
+  DEFAULT_POINTS_TARGET,
+  MAX_MAX_PLAYERS,
+  MAX_POINTS_TARGET,
+  type RoomConfig,
+} from './protocol';
 
 /** New rooms start at five players and grow by two after every split. */
 export const MIN_NEW_ROOM_MAX_PLAYERS = 5;
 export const MAX_NEW_ROOM_MAX_PLAYERS = 15;
 export const SPLIT_CAPACITY_GROWTH = 2;
+export const SPLIT_POINTS_GROWTH = 2;
 export const MIN_SPLIT_PLAYERS = 5;
 
 /** A lone room waits this long before it looks for company. */
@@ -31,6 +37,19 @@ export function isNewRoomMaxPlayers(value: number): boolean {
     value <= MAX_NEW_ROOM_MAX_PLAYERS &&
     value % 2 === 1
   );
+}
+
+/**
+ * The capacity ladder is 5, 7, 9, 11, 13, 15 with targets 15, 30, 60, 120,
+ * 240, 480. The create form uses this as its suggested target while the
+ * player has not typed a custom value.
+ */
+export function defaultPointsTargetForCapacity(maxPlayers: number): number {
+  const steps = Math.max(
+    0,
+    Math.floor((maxPlayers - MIN_NEW_ROOM_MAX_PLAYERS) / SPLIT_CAPACITY_GROWTH),
+  );
+  return Math.min(MAX_POINTS_TARGET, DEFAULT_POINTS_TARGET * 2 ** steps);
 }
 
 /** A full room can split after a game while both child rooms stay inside the protocol cap. */
@@ -61,6 +80,14 @@ export async function splitRoomId(parentRoomId: string, index: 0 | 1): Promise<s
   return bytesToBase64Url(base64UrlToBytes(digest).slice(0, ID_BYTES));
 }
 
+/**
+ * Each +2 capacity step doubles the target: 5 players at 15 points becomes
+ * 7 at 30, then 9 at 60. The protocol's 1,000-point ceiling caps the ladder.
+ */
+export function nextPointsTarget(pointsTarget: number): number {
+  return Math.min(MAX_POINTS_TARGET, pointsTarget * SPLIT_POINTS_GROWTH);
+}
+
 export async function splitRoomConfig(
   parent: RoomConfig,
   index: 0 | 1,
@@ -68,7 +95,7 @@ export async function splitRoomConfig(
   return {
     roomId: await splitRoomId(parent.roomId, index),
     maxPlayers: parent.maxPlayers + SPLIT_CAPACITY_GROWTH,
-    pointsTarget: parent.pointsTarget,
+    pointsTarget: nextPointsTarget(parent.pointsTarget),
     audio: parent.audio === true,
   };
 }

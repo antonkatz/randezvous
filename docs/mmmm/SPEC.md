@@ -79,7 +79,7 @@ leaderboard, or protection against a modified client.
 | **Open room** | A room that is not dead and not full. |
 | **Lone room** | A room with exactly one confirmed player. |
 | **Full room** | A room whose confirmed roster has reached `maxPlayers`. |
-| **Split room** | A child room created when a full room's game ends. Two children keep the parent's rules, divide its roster, and add two capacity slots each. |
+| **Split room** | A child room created when a full room's game ends. Two children keep the parent's audio and dictionary, divide its roster, add two capacity slots each, and double the points target. |
 | **Game** | One run in a room, from a confirmed roster of 2+ to the points target, a round timeout, or room death. |
 | **Round** | One seal, reveal, and score cycle. |
 | **Round history** | The visible, newest-first list of rounds in the current game, with the current round at the top and completed rounds below it, including their revealed words and points. |
@@ -162,7 +162,10 @@ form around my rules.
 **Acceptance criteria**
 
 - Creating a room generates a fresh 88-bit room ID and a signed room announcement.
-- Defaults are 5 players and 25 points, with room audio disabled.
+- Defaults are 5 players and 15 points, with room audio disabled.
+- The points field follows the capacity ladder until the creator types a custom value:
+  5 players suggests 15, 7 suggests 30, 9 suggests 60, 11 suggests 120, 13 suggests 240, and
+  15 suggests 480.
 - The creator chooses an odd `maxPlayers` from 5 to 15 and a `pointsTarget` within the
   allowed bounds. Odd capacity makes a full room splittable up to 13; a 15-player room is
   allowed but cannot split within the 16-seat ceiling.
@@ -311,8 +314,8 @@ hang.
   final pause or rematch. No player is automatically placed in another room. The room
   becomes dead and keeps its records.
 - A game that ends at the target shows the final scoreboard for a short pause.
-- If the room was full and can split, it splits into two child rooms after the final pause.
-  The parent room becomes dead.
+- If the room was full and can split, it splits into two child rooms with two more capacity
+  slots and double the points target after the final pause. The parent room becomes dead.
 - Otherwise, if 2+ confirmed players remain, a new game starts automatically with scores
   reset.
 - If fewer than 2 remain, the room becomes dead.
@@ -471,7 +474,7 @@ that audio is never forced on me.
   clients; a room with an even limit or fewer than five seats plays normally but does not
   split. A fifteen-seat room also cannot split because the 16-seat protocol ceiling leaves
   no room for two extra child seats; thirteen is the highest parent capacity that can split.
-- `pointsTarget` is an integer from 1 to 1,000 inclusive. The default is 25.
+- `pointsTarget` is an integer from 1 to 1,000 inclusive. The default is 15.
 - `audio` is a boolean that says whether the room offers an optional live audio channel.
   The default is `false`. It never means audio is on: an audio room still starts silent for
   every player.
@@ -1066,7 +1069,7 @@ that audio is never forced on me.
   cache-replayed room is not eligible.
 - Ties are broken by the lower canonical room ID.
 - If no eligible room exists, the client creates and joins a room with `maxPlayers` 5,
-  `pointsTarget` 25, and `audio: false`.
+  `pointsTarget` 15, and `audio: false`.
 - Automatic entry is attempted at most once per landing load. A successful manual join or
   create also consumes the attempt. An explicit leave returns to the world map and does not
   immediately re-enter a room.
@@ -1107,8 +1110,10 @@ that audio is never forced on me.
 - The confirmed roster is ordered by canonical being ID. The first room receives the lower
   `floor(n / 2)` players and the second receives the remaining `ceil(n / 2)` players, so 5
   becomes 2 + 3 and 7 becomes 3 + 4. One room always gets exactly one more player.
-- Each child room keeps the parent's `pointsTarget`, `audio` flag, and dictionary, and gains
-  two capacity slots: `maxPlayers + 2`.
+- Each child room gains two capacity slots: `maxPlayers + 2`. It keeps the parent's `audio`
+  flag and dictionary, and doubles its points target, capped at the 1,000-point protocol
+  maximum. The default ladder is 5 players at 15 points, then 7 at 30, 9 at 60, 11 at 120,
+  13 at 240, and 15 at 480.
 - Child room IDs are derived deterministically from the parent room ID and the child index,
   so every peer computes the same two rooms without a coordinator or a new envelope kind.
 - Each player publishes the room announcement for its assigned child and joins it as an
@@ -1150,8 +1155,10 @@ moves to a room with other players, or to the lowest-ID lone room, and a quiet n
 that it moved because it was alone.
 
 The persistent **create a room** action opens a quiet modal: **start a room**. It asks for
-**players** (default 5, odd values 5–15) and **points to win** (default 25, 1–1,000), plus
-an unchecked **offer a live audio channel** toggle. A short line explains that the creator
+**players** (default 5, odd values 5–15) and **points to win** (default 15, 1–1,000).
+Changing the capacity updates the suggested target along the doubling ladder (7 → 30,
+9 → 60) until the creator types a custom value. The dialog also has an unchecked **offer a
+live audio channel** toggle. A short line explains that the creator
 is not a host, that a full room splits after its game, that configuration cannot change
 including the word list, and that audio never starts automatically. **create room**
 publishes the room and opens it. **not now** dismisses the dialog. The dialog does not trap
@@ -1179,8 +1186,8 @@ opens its records. An audio room explains that audio stays off until the player 
 after joining. A waiting room explains that a game starts automatically at 2+ players.
 Current game rounds and witness-signed records are linked from the panel. The player list is
 headed **beings**, with a one-line explanation that one being is one browser identity. A
-large target card reads **25 points to win** above the scores, and every being's total is
-shown against it as **7 / 25**. Each player row shows `direct` when this client has an open
+large target card reads **15 points to win** above the scores, and every being's total is
+shown against it as **7 / 15**. Each player row shows `direct` when this client has an open
 direct WebRTC data channel to that player, otherwise `relay` when the player is reachable
 through relayed roster claims. A direct row may add the coarse `v4`, `v6`, or `hidden` path
 family. The local player's row has no connection-path label.
@@ -1214,7 +1221,8 @@ history scrolls below the field without pushing the clock or word field away.
 When a player reaches the target, the room shows **game over**, the winner or **draw**, and
 every player's total. The board also shows each player's match count and best word. A
 10-second line counts down to the next game. In a full room the line says **split in 10s**,
-and the room divides into two child rooms with two more capacity slots when it reaches zero.
+and the room divides into two child rooms with two more capacity slots and double the points
+target when it reaches zero.
 If fewer than 2 players remain, the room reads **dead** and offers its records. A timeout
 skips the final board: the room closes immediately and the world map shows the timeout
 notice.

@@ -16,7 +16,7 @@ import type { Envelope, MaskRecord } from '../internet/types';
 export const DEFAULT_MAX_PLAYERS = 5;
 export const MIN_MAX_PLAYERS = 2;
 export const MAX_MAX_PLAYERS = 16;
-export const DEFAULT_POINTS_TARGET = 25;
+export const DEFAULT_POINTS_TARGET = 15;
 export const MIN_POINTS_TARGET = 1;
 export const MAX_POINTS_TARGET = 1000;
 export const DEFAULT_ROOM_AUDIO = false;

@@ -118,6 +118,30 @@ test('two rounds play out and the world canvas is captured', async ({ browser },
       });
     }
 
+    // Both completed rounds are persisted before the game record exists.
+    const receipts = (await aPage.evaluate(async () => {
+      return await new Promise<unknown[]>((resolve, reject) => {
+        const open = indexedDB.open('mmmm');
+        open.onerror = () => reject(open.error ?? new Error('Could not open mmmm storage.'));
+        open.onsuccess = () => {
+          const request = open.result
+            .transaction('roundReceipts', 'readonly')
+            .objectStore('roundReceipts')
+            .getAll();
+          request.onsuccess = () => resolve(request.result as unknown[]);
+          request.onerror = () =>
+            reject(request.error ?? new Error('Could not read round receipts.'));
+        };
+      });
+    })) as Array<{ roomId: string; round: number; reveals: unknown[] }>;
+    expect(
+      receipts
+        .filter((receipt) => receipt.roomId === roomId)
+        .map((receipt) => receipt.round)
+        .sort((left, right) => left - right),
+    ).toEqual([1, 2]);
+    expect(receipts.find((receipt) => receipt.round === 1)?.reveals).toHaveLength(2);
+
     // The observer stayed on the landing, so its force graph is the live world view.
     const roomRow = worldPage.locator(`.mmmm-room-row[data-id="${roomId}"]`);
     await expect(roomRow).toBeVisible({ timeout: 20_000 });

@@ -4,7 +4,9 @@ import {
   canSplitRoom,
   chooseAutoJoinRoom,
   chooseAutoMoveRoom,
+  defaultPointsTargetForCapacity,
   isNewRoomMaxPlayers,
+  nextPointsTarget,
   splitRoomConfig,
   splitRoomId,
   splitRoster,
@@ -18,6 +20,15 @@ describe('MMMM new room limits', () => {
     for (const value of [2, 3, 4, 6, 14, 16, 17]) {
       expect(isNewRoomMaxPlayers(value)).toBe(false);
     }
+  });
+
+  it('suggests a doubling target for each capacity step', () => {
+    expect(defaultPointsTargetForCapacity(5)).toBe(15);
+    expect(defaultPointsTargetForCapacity(7)).toBe(30);
+    expect(defaultPointsTargetForCapacity(9)).toBe(60);
+    expect(defaultPointsTargetForCapacity(11)).toBe(120);
+    expect(defaultPointsTargetForCapacity(13)).toBe(240);
+    expect(defaultPointsTargetForCapacity(15)).toBe(480);
   });
 
   it('splits only a full odd room that leaves child capacity inside the protocol cap', () => {
@@ -62,18 +73,30 @@ describe('MMMM room split', () => {
     expect(isCanonicalId(second)).toBe(true);
   });
 
-  it('adds two capacity slots and keeps the parent rules', async () => {
+  it('adds two capacity slots and doubles the points target', async () => {
     const parent = {
       roomId: randomRendezvousId(),
       maxPlayers: 5,
-      pointsTarget: 25,
+      pointsTarget: 15,
       audio: true,
     };
     const child = await splitRoomConfig(parent, 0);
     expect(child.maxPlayers).toBe(7);
-    expect(child.pointsTarget).toBe(25);
+    expect(child.pointsTarget).toBe(30);
     expect(child.audio).toBe(true);
     expect(child.roomId).toBe(await splitRoomId(parent.roomId, 0));
+
+    const grandchild = await splitRoomConfig(child, 1);
+    expect(grandchild.maxPlayers).toBe(9);
+    expect(grandchild.pointsTarget).toBe(60);
+  });
+
+  it('doubles the target at every capacity step and caps at the protocol ceiling', () => {
+    expect(nextPointsTarget(15)).toBe(30);
+    expect(nextPointsTarget(30)).toBe(60);
+    expect(nextPointsTarget(60)).toBe(120);
+    expect(nextPointsTarget(240)).toBe(480);
+    expect(nextPointsTarget(600)).toBe(1000);
   });
 });
 

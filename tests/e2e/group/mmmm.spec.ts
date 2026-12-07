@@ -224,7 +224,7 @@ test('five beings fill a room, finish a game, and split into two rooms', async (
 
     const childRoomIds = await Promise.all(
       pages.map(async (page) => {
-        await expect(page.locator('.mmmm-room-sub')).toContainText('7 players', {
+        await expect(page.locator('.mmmm-room-sub')).toContainText('7 players · 2 points', {
           timeout: 30_000,
         });
         return page.locator('.mmmm-room-head[data-room-id]').getAttribute('data-room-id');

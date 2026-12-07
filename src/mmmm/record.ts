@@ -42,6 +42,18 @@ export interface RoundRecord {
   scores: RoundScoreRecord[];
 }
 
+/**
+ * A completed round saved as soon as it scores, before the game ends. The
+ * receipt is local evidence for world-map closeness; the final game record
+ * remains the full-game transcript.
+ */
+export interface RoundReceipt extends RoundRecord {
+  id: string;
+  roomId: string;
+  gameId: string;
+  endedAt: number;
+}
+
 export interface GameRecord {
   digest: string;
   roomId: string;
@@ -169,6 +181,50 @@ export function recordParticipants(record: GameRecord): string[] {
     for (const reveal of round.reveals) players.add(reveal.author);
   }
   return [...players];
+}
+
+export function roundReceiptId(roomId: string, gameId: string, round: number): string {
+  return `${roomId}\u0000${gameId}\u0000${round}`;
+}
+
+export function roundReceiptFromRound(
+  roomId: string,
+  gameId: string,
+  round: RoundRecord,
+  endedAt: number,
+): RoundReceipt {
+  return {
+    id: roundReceiptId(roomId, gameId, round.round),
+    roomId,
+    gameId,
+    endedAt,
+    round: round.round,
+    startedAt: round.startedAt,
+    players: [...round.players],
+    seals: round.seals.map((seal) => ({ ...seal })),
+    reveals: round.reveals.map((reveal) => ({ ...reveal })),
+    scores: round.scores.map((score) => ({ ...score })),
+  };
+}
+
+export function roundReceiptsFromRecord(record: GameRecord): RoundReceipt[] {
+  return record.rounds.map((round) => roundReceiptFromRound(record.roomId, record.gameId, round, record.endedAt));
+}
+
+export function isRoundReceipt(value: unknown): value is RoundReceipt {
+  if (!value || typeof value !== 'object') return false;
+  const receipt = value as Partial<RoundReceipt>;
+  if (typeof receipt.roomId !== 'string' || typeof receipt.gameId !== 'string') return false;
+  if (!Number.isSafeInteger(receipt.round) || (receipt.round ?? 0) < 1) return false;
+  if (!Number.isSafeInteger(receipt.startedAt) || (receipt.startedAt ?? 0) <= 0) return false;
+  if (!Number.isSafeInteger(receipt.endedAt) || (receipt.endedAt ?? 0) <= 0) return false;
+  if (receipt.id !== roundReceiptId(receipt.roomId, receipt.gameId, receipt.round!)) return false;
+  return (
+    Array.isArray(receipt.players) &&
+    Array.isArray(receipt.seals) &&
+    Array.isArray(receipt.reveals) &&
+    Array.isArray(receipt.scores)
+  );
 }
 
 /** Verify that a record body is internally consistent and fully signed. */

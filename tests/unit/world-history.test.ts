@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { GameRecord, RoundRecord } from '../../src/mmmm/record';
+import {
+  roundReceiptFromRound,
+  type GameRecord,
+  type RoundReceipt,
+  type RoundRecord,
+} from '../../src/mmmm/record';
 import { buildWorldHistory, pairKey } from '../../src/mmmm/world-history';
 
 function round(
@@ -31,6 +36,10 @@ function round(
       points: scores[beingId]?.points ?? 0,
     })),
   };
+}
+
+function receipt(gameId: string, value: RoundRecord, endedAt: number): RoundReceipt {
+  return roundReceiptFromRound('room-a', gameId, value, endedAt);
 }
 
 function record(
@@ -170,6 +179,81 @@ describe('MMMM world history', () => {
     const history = buildWorldHistory([first, second]);
 
     expect(history.beings.get('a')).toMatchObject({ games: 1, points: 4, lastPlayed: 10_000 });
+    expect(history.pairs.get(pairKey('a', 'b'))).toMatchObject({
+      games: 1,
+      rounds: 1,
+      points: 8,
+    });
+  });
+
+  it('counts completed round receipts before a game record exists', () => {
+    const history = buildWorldHistory(
+      [],
+      [
+        receipt(
+          'g6',
+          round(1, ['a', 'b'], { a: 'meld', b: 'meld' }, {
+            a: { matches: 1, points: 4 },
+            b: { matches: 1, points: 4 },
+          }),
+          2_000,
+        ),
+      ],
+    );
+
+    expect(history.beings.get('a')).toMatchObject({
+      games: 1,
+      points: 4,
+      lastPlayed: 2_000,
+    });
+    expect(history.pairs.get(pairKey('a', 'b'))).toMatchObject({
+      games: 1,
+      rounds: 1,
+      points: 8,
+      lastPlayed: 2_000,
+    });
+  });
+
+  it('keeps every completed round when the game never reaches a record', () => {
+    const first = receipt(
+      'g7',
+      round(1, ['a', 'b'], { a: 'meld', b: 'meld' }, {
+        a: { matches: 1, points: 4 },
+        b: { matches: 1, points: 4 },
+      }),
+      2_000,
+    );
+    const second = receipt(
+      'g7',
+      round(2, ['a', 'b'], { a: 'meld', b: 'meld' }, {
+        a: { matches: 1, points: 4 },
+        b: { matches: 1, points: 4 },
+      }),
+      3_000,
+    );
+    const history = buildWorldHistory([], [first, second]);
+
+    expect(history.beings.get('a')).toMatchObject({ games: 1, points: 8 });
+    expect(history.pairs.get(pairKey('a', 'b'))).toMatchObject({
+      games: 1,
+      rounds: 2,
+      points: 16,
+    });
+  });
+
+  it('deduplicates receipt rounds once the final record arrives', () => {
+    const roundRecord = round(1, ['a', 'b'], { a: 'meld', b: 'meld' }, {
+      a: { matches: 1, points: 4 },
+      b: { matches: 1, points: 4 },
+    });
+    const final = record('g8', ['a', 'b'], [roundRecord], { a: 4, b: 4 }, 10_000);
+    const history = buildWorldHistory([final], [receipt('g8', roundRecord, 2_000)]);
+
+    expect(history.beings.get('a')).toMatchObject({
+      games: 1,
+      points: 4,
+      lastPlayed: 10_000,
+    });
     expect(history.pairs.get(pairKey('a', 'b'))).toMatchObject({
       games: 1,
       rounds: 1,

@@ -4,6 +4,7 @@ import {
   canonicalRank,
   commitmentFor,
   computeThinkTiming,
+  createRoomConfig,
   DEFAULT_MAX_PLAYERS,
   DEFAULT_POINTS_TARGET,
   gameWinner,
@@ -194,6 +195,14 @@ describe('MMMM game end', () => {
 });
 
 describe('MMMM game payload validation', () => {
+  it('defaults a new room to five players and fifteen points', () => {
+    const config = createRoomConfig();
+    expect(config.maxPlayers).toBe(5);
+    expect(config.pointsTarget).toBe(15);
+    expect(DEFAULT_MAX_PLAYERS).toBe(5);
+    expect(DEFAULT_POINTS_TARGET).toBe(15);
+  });
+
   it('accepts a room payload and rejects bad bounds', () => {
     const roomId = randomRendezvousId();
     expect(

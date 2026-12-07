@@ -471,3 +471,16 @@ not rewrite history without a reason.
     no one had sealed (two were missing, not one). The rule is unchanged: two valid seals
     close the round immediately, and the game ends if the second seal does not arrive within
     five minutes.
+
+## 2026-12-06 — Fifteen-point default and doubling split targets
+
+76. **A new room starts at fifteen points, and every growth step doubles the target.** The
+    default room is still five players and audio off, but `pointsTarget` now defaults to 15
+    instead of 25. When a full room splits, its children gain two capacity slots and double
+    the parent's target: the default ladder is 5 at 15, 7 at 30, 9 at 60, 11 at 120, 13 at
+    240, and 15 at 480. `splitRoomConfig` applies the doubling from the parent's actual
+    target, so a custom-target room scales from its own value rather than a fixed capacity
+    table. The 1,000-point protocol ceiling caps the result. The create form also follows the
+    same ladder when the player changes capacity, but stops following it as soon as the
+    creator types a custom target. This supersedes decision 10's 25-point default and
+    decision 47's split rule that kept the parent target unchanged.

@@ -378,7 +378,7 @@ it as opaque traffic; the game strictly parses `payload.game` before use.
     "kind": "room",
     "roomId": "1O8DVSJCmM_TUEo",
     "maxPlayers": 5,
-    "pointsTarget": 25,
+    "pointsTarget": 15,
     "audio": false
   }
 }
@@ -406,7 +406,7 @@ Announces a discoverable room.
   "kind": "room",
   "roomId": "1O8DVSJCmM_TUEo",
   "maxPlayers": 5,
-  "pointsTarget": 25,
+  "pointsTarget": 15,
   "audio": false
 }
 ```
@@ -415,7 +415,7 @@ Announces a discoverable room.
 | --- | --- | --- |
 | `roomId` | string | Canonical `<id>`. |
 | `maxPlayers` | number | Integer 2–16 accepted. New rooms use an odd value from 5–15; default 5. |
-| `pointsTarget` | number | Integer 1–1,000. Default 25. |
+| `pointsTarget` | number | Integer 1–1,000. Default 15. |
 | `audio` | boolean | Whether the room offers optional live audio. |
 
 Configuration is immutable for a room ID. Any player may re-announce the same

@@ -18,11 +18,34 @@ test('MMMM creates and joins a five-player room when no room is open', async ({ 
   await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every being');
   await waitForAutoRoom(page);
   await expect(page.locator('.mmmm-room-sub')).toContainText('5 players');
+  await expect(page.locator('.mmmm-room-sub')).toContainText('15 points');
   await expect(page.locator('.mmmm-room-sub')).toContainText('1/5 confirmed');
   await expect(page.locator('form[data-form="create-room"]')).toHaveCount(0);
   await leaveRoom(page);
   await expect(page.locator('[data-action="create-room"]').first()).toBeVisible();
   await expect(page.locator('[data-region="side"]')).toContainText(/event list is unavailable/i);
+});
+
+test('the create dialog suggests the doubling target for each capacity', async ({ page }) => {
+  await markWelcomeSeen(page.context());
+  await page.goto('/mmmm/?seed=off');
+  await waitForAutoRoom(page);
+  await leaveRoom(page);
+
+  await page.locator('[data-action="create-room"]').first().click();
+  const form = page.locator('form[data-form="create-room"]');
+  const players = form.locator('input[name="maxPlayers"]');
+  const points = form.locator('input[name="pointsTarget"]');
+  await expect(points).toHaveValue('15');
+
+  await players.fill('7');
+  await expect(points).toHaveValue('30');
+  await players.fill('9');
+  await expect(points).toHaveValue('60');
+
+  await points.fill('25');
+  await players.fill('11');
+  await expect(points).toHaveValue('25');
 });
 
 test('online being count sits above the seed events panel', async ({ page }) => {

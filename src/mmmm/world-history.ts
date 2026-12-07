@@ -1,21 +1,26 @@
 import { normalizeWord } from './protocol';
-import { recordParticipants, type GameRecord } from './record';
+import {
+  recordParticipants,
+  type GameRecord,
+  type RoundReceipt,
+  type RoundRecord,
+} from './record';
 
 /**
  * A being's local, record-backed history. The world map is a memory of this
  * browser's records, never a global truth shared by peers.
  */
 export interface BeingHistory {
-  /** Distinct local records that include this being. */
+  /** Distinct local games that include this being. */
   games: number;
-  /** Sum of this being's final totals across those records. */
+  /** Sum of this being's final totals across those games. */
   points: number;
   rooms: Set<string>;
   lastPlayed: number;
 }
 
 export interface PairHistory {
-  /** Distinct records in which both beings appeared. */
+  /** Distinct local games in which both beings appeared. */
   games: number;
   /** Rounds in which both beings revealed the same normalized word. */
   rounds: number;
@@ -31,6 +36,17 @@ export interface PairHistory {
 export interface WorldHistory {
   beings: Map<string, BeingHistory>;
   pairs: Map<string, PairHistory>;
+}
+
+interface HistoryGame {
+  roomId: string;
+  gameId: string;
+  startedAt: number;
+  endedAt: number;
+  hasRecord: boolean;
+  participants: Set<string>;
+  rounds: Map<number, RoundRecord>;
+  finalScores: Map<string, number> | null;
 }
 
 /** Stable, order-independent key for two being IDs. */
@@ -57,25 +73,87 @@ function ensurePair(pairs: Map<string, PairHistory>, left: string, right: string
   return stats;
 }
 
+function ensureGame(
+  games: Map<string, HistoryGame>,
+  roomId: string,
+  gameId: string,
+): HistoryGame {
+  const key = `${roomId}\u0000${gameId}`;
+  let game = games.get(key);
+  if (!game) {
+    game = {
+      roomId,
+      gameId,
+      startedAt: Number.POSITIVE_INFINITY,
+      endedAt: 0,
+      hasRecord: false,
+      participants: new Set(),
+      rounds: new Map(),
+      finalScores: null,
+    };
+    games.set(key, game);
+  }
+  return game;
+}
+
+function roundParticipants(round: RoundRecord): string[] {
+  const players = new Set(round.players);
+  for (const seal of round.seals) players.add(seal.author);
+  for (const reveal of round.reveals) players.add(reveal.author);
+  return [...players];
+}
+
+function addReceipt(game: HistoryGame, receipt: RoundReceipt): void {
+  for (const player of roundParticipants(receipt)) game.participants.add(player);
+  if (!game.rounds.has(receipt.round)) {
+    game.rounds.set(receipt.round, {
+      round: receipt.round,
+      startedAt: receipt.startedAt,
+      players: [...receipt.players],
+      seals: receipt.seals.map((seal) => ({ ...seal })),
+      reveals: receipt.reveals.map((reveal) => ({ ...reveal })),
+      scores: receipt.scores.map((score) => ({ ...score })),
+    });
+  }
+  if (!game.hasRecord) {
+    game.startedAt = Math.min(game.startedAt, receipt.startedAt);
+    game.endedAt = Math.max(game.endedAt, receipt.endedAt);
+  }
+}
+
 /**
- * Aggregate every locally held record into being and pair histories. Records
- * with the same room and game ID are counted once, so re-witnessed copies do
- * not inflate the world map.
+ * Aggregate locally held records and completed-round receipts into being and
+ * pair histories. A game or round is counted once by room, game, and round ID,
+ * so a final record supersedes the receipts that built the same history.
  */
-export function buildWorldHistory(records: readonly GameRecord[]): WorldHistory {
+export function buildWorldHistory(
+  records: readonly GameRecord[],
+  receipts: readonly RoundReceipt[] = [],
+): WorldHistory {
   const beings = new Map<string, BeingHistory>();
   const pairs = new Map<string, PairHistory>();
-  const seenGames = new Set<string>();
+  const games = new Map<string, HistoryGame>();
 
   for (const record of records) {
-    const gameKey = `${record.roomId}\u0000${record.gameId}`;
-    if (seenGames.has(gameKey)) continue;
-    seenGames.add(gameKey);
+    const key = `${record.roomId}\u0000${record.gameId}`;
+    if (games.has(key)) continue;
+    const game = ensureGame(games, record.roomId, record.gameId);
+    game.hasRecord = true;
+    game.startedAt = record.startedAt;
+    game.endedAt = record.endedAt;
+    for (const participant of recordParticipants(record)) game.participants.add(participant);
+    for (const round of record.rounds) game.rounds.set(round.round, round);
+    game.finalScores = new Map(record.scores.map((entry) => [entry.beingId, entry.total]));
+  }
 
-    const participants = recordParticipants(record);
-    const finalScores = new Map(record.scores.map((entry) => [entry.beingId, entry.total]));
+  for (const receipt of receipts) {
+    addReceipt(ensureGame(games, receipt.roomId, receipt.gameId), receipt);
+  }
+
+  for (const game of games.values()) {
+    const participants = [...game.participants];
     const roundTotals = new Map<string, number>();
-    for (const round of record.rounds) {
+    for (const round of game.rounds.values()) {
       for (const entry of round.scores) {
         roundTotals.set(entry.beingId, (roundTotals.get(entry.beingId) ?? 0) + entry.points);
       }
@@ -84,9 +162,9 @@ export function buildWorldHistory(records: readonly GameRecord[]): WorldHistory 
     for (const id of participants) {
       const stats = ensureBeing(beings, id);
       stats.games += 1;
-      stats.points += finalScores.get(id) ?? roundTotals.get(id) ?? 0;
-      stats.rooms.add(record.roomId);
-      stats.lastPlayed = Math.max(stats.lastPlayed, record.endedAt);
+      stats.points += game.finalScores?.get(id) ?? roundTotals.get(id) ?? 0;
+      stats.rooms.add(game.roomId);
+      stats.lastPlayed = Math.max(stats.lastPlayed, game.endedAt);
     }
 
     for (let leftIndex = 0; leftIndex < participants.length; leftIndex += 1) {
@@ -94,11 +172,11 @@ export function buildWorldHistory(records: readonly GameRecord[]): WorldHistory 
       for (let rightIndex = leftIndex + 1; rightIndex < participants.length; rightIndex += 1) {
         const pair = ensurePair(pairs, left, participants[rightIndex]!);
         pair.games += 1;
-        pair.lastPlayed = Math.max(pair.lastPlayed, record.endedAt);
+        pair.lastPlayed = Math.max(pair.lastPlayed, game.endedAt);
       }
     }
 
-    for (const round of record.rounds) {
+    for (const round of game.rounds.values()) {
       const groups = new Map<string, Set<string>>();
       for (const reveal of round.reveals) {
         const word = normalizeWord(reveal.word) ?? reveal.word.trim().toLowerCase();
@@ -120,7 +198,7 @@ export function buildWorldHistory(records: readonly GameRecord[]): WorldHistory 
             pair.points +=
               matchContribution(scores.get(left), word) +
               matchContribution(scores.get(right), word);
-            pair.lastPlayed = Math.max(pair.lastPlayed, record.endedAt);
+            pair.lastPlayed = Math.max(pair.lastPlayed, game.endedAt);
           }
         }
       }
