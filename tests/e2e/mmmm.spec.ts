@@ -193,8 +193,11 @@ test('the welcome splash explains the game and embeds both examples', async ({ p
   await page.goto('/mmmm/?seed=off');
   const welcome = page.locator('.mmmm-welcome');
   await expect(welcome).toBeVisible();
-  await expect(welcome.locator('h2')).toContainText('One word. Everyone at once.');
-  await expect(welcome).toContainText('Massively Multiplayer Mind Meld');
+  await expect(welcome.locator('#mmmm-welcome-title')).toHaveText(
+    'Massively Multiplayer Mind Meld',
+  );
+  await expect(welcome).not.toContainText('No prompt');
+  await expect(welcome).not.toContainText('Everyone at once');
   await expect(welcome.locator('.mmmm-welcome-lead')).toContainText('secretly seals one word');
   await expect(welcome).not.toContainText('pins a dictionary');
   const stepLefts = await welcome

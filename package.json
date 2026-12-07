@@ -1,6 +1,6 @@
 {
   "name": "rdz",
-  "version": "2.10.4",
+  "version": "2.10.5",
   "description": "The internet base and MMMM, a peer-to-peer word-chain game.",
   "type": "module",
   "private": true,
