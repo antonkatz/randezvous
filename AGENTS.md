@@ -23,10 +23,11 @@ and this file should be corrected.
 
 ## Versioning
 
-- **The working tree stays on major version 2.** Do not bump to 3.x without the
-  user's explicit approval, even for a breaking protocol or stored-data change.
+- **The working tree must not move past major version 3.** A 4.x or higher
+  version requires a direct instruction from the user, even for a breaking
+  protocol or stored-data change.
 - **No major version bump without the user's explicit say.** Only a direct
-  instruction from the user authorizes a major bump; never infer one from the
+  instruction from the user authorizes a 3.x bump; never infer one from the
   size or breakage of a change.
 - **Bump the version on every commit.** No commit lands without a version bump.
 - The version lives in `package.json` (`version`) and must stay mirrored in

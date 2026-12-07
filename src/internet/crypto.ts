@@ -6,6 +6,7 @@ import {
   isRawP256Signature,
   isRecord,
   parseEnvelopePayload,
+  parseRelayReceipts,
 } from './validation';
 import type { Envelope, EnvelopePayload, StoredIdentity } from './types';
 
@@ -85,14 +86,26 @@ export async function createEnvelope<T extends EnvelopePayload>(
 }
 
 export async function verifyEnvelope(value: unknown): Promise<Envelope | null> {
-  if (!isRecord(value) || !hasOnlyKeys(value, ENVELOPE_KEYS)) return null;
-  if (value.v !== 1) return null;
+  if (!isRecord(value)) return null;
   if (typeof value.type !== 'string') return null;
+  const receiptable = value.type !== 'SIGNAL';
+  if (
+    !hasOnlyKeys(
+      value,
+      receiptable ? [...ENVELOPE_KEYS, 'receipts'] : ENVELOPE_KEYS,
+    )
+  ) {
+    return null;
+  }
+  if (value.v !== 1) return null;
   if (typeof value.author !== 'string' || !isCanonicalId(value.author)) return null;
   if (!isRawP256PublicKey(value.publicKey)) return null;
   if (typeof value.createdAt !== 'number' || !Number.isSafeInteger(value.createdAt)) return null;
   if (value.createdAt <= 0) return null;
   if (!isRawP256Signature(value.signature)) return null;
+  if (!receiptable && value.receipts !== undefined) return null;
+  const receipts = receiptable ? parseRelayReceipts(value.receipts ?? []) : undefined;
+  if (receiptable && !receipts) return null;
   const payload = parseEnvelopePayload(value.payload);
   if (!payload || payload.type !== value.type) return null;
 
@@ -117,11 +130,14 @@ export async function verifyEnvelope(value: unknown): Promise<Envelope | null> {
     canonicalJson(body),
   );
   if (!valid) return null;
-  return { ...body, signature: value.signature } as Envelope;
+  const envelope = { ...body, signature: value.signature } as Envelope;
+  if (receipts && receipts.length > 0) envelope.receipts = receipts;
+  return envelope;
 }
 
 export async function envelopeId(envelope: Envelope): Promise<string> {
-  return sha256Base64Url(canonicalJson(envelope));
+  const { receipts: _receipts, ...body } = envelope;
+  return sha256Base64Url(canonicalJson(body));
 }
 
 export const PRESENCE_MS = 5 * 60 * 1000;

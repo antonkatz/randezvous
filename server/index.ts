@@ -18,6 +18,12 @@ import {
 } from '../src/internet/crypto';
 import { beingIdFromPublicKey, isCanonicalId } from '../src/internet/ids';
 import { envelopeTransportKey, meshHelloBody } from '../src/internet/mesh-control';
+import {
+  createRelayReceipt,
+  isReceiptableEnvelope,
+  verifyRelayReceiptChain,
+} from '../src/internet/relay-receipts';
+import { MAX_RELAY_HOPS } from '../src/internet/relay-receipt-constants';
 import { RelayCounter, type SeedRelayStats } from '../src/internet/relay-stats';
 import { clientAddressKey } from './client-address';
 import { loadSeedEvents, type SeedEvent } from './events';
@@ -87,6 +93,8 @@ interface CachedEnvelope {
   envelope: Envelope;
   expiresAt: number;
   bytes: number;
+  /** Reused receipted copy for replays; receipts are not peer-specific. */
+  relayed?: Envelope;
 }
 
 interface Session {
@@ -269,14 +277,37 @@ function prune(): void {
   }
 }
 
-function replay(session: Session): void {
+async function appendSeedReceipt(envelope: Envelope): Promise<Envelope | null> {
+  if (!isReceiptableEnvelope(envelope)) return envelope;
+  if (!(await verifyRelayReceiptChain(envelope, envelope.receipts ?? []))) return null;
+  if (envelope.author === SEED_BEING_ID) return envelope;
+  const receipts = envelope.receipts ?? [];
+  if (receipts.some((receipt) => receipt.relay === SEED_BEING_ID)) return null;
+  if (receipts.length >= MAX_RELAY_HOPS) return null;
+  try {
+    const receipt = await createRelayReceipt(seedIdentity, envelope, receipts);
+    return { ...envelope, receipts: [...receipts, receipt] };
+  } catch {
+    return null;
+  }
+}
+
+async function replay(session: Session): Promise<void> {
   prune();
   const now = Date.now();
   for (const map of [cache, gameCache]) {
-    for (const { id, envelope, expiresAt } of map.values()) {
-      if (!sendChannel(session, envelope)) continue;
-      if (session.humanId !== envelope.author && envelope.author !== SEED_BEING_ID) {
-        relayCounter.record(id, now, expiresAt);
+    for (const entry of map.values()) {
+      if (now >= entry.expiresAt) continue;
+      let relayed = entry.relayed;
+      if (!relayed) {
+        const appended = await appendSeedReceipt(entry.envelope);
+        if (!appended) continue;
+        relayed = appended;
+        entry.relayed = appended;
+      }
+      if (!sendChannel(session, relayed)) continue;
+      if (session.humanId !== entry.envelope.author && entry.envelope.author !== SEED_BEING_ID) {
+        relayCounter.record(entry.id, now, entry.expiresAt);
       }
     }
   }
@@ -415,10 +446,12 @@ async function processEnvelopeData(session: Session, parsed: unknown): Promise<v
     if (hasCached(id)) return;
     const expiresAt = envelope.createdAt + MMMM_TTL_MS;
     if (expiresAt <= Date.now()) return;
-    const bytes = Buffer.byteLength(JSON.stringify(envelope));
+    const relayed = await appendSeedReceipt(envelope);
+    if (!relayed) return;
+    const bytes = Buffer.byteLength(JSON.stringify(relayed));
     if (bytes > MAX_MESSAGE_BYTES) return;
-    rememberCached(id, envelope, expiresAt, bytes);
-    const destinations = broadcast(envelope, session);
+    rememberCached(id, envelope, expiresAt, Buffer.byteLength(JSON.stringify(envelope)));
+    const destinations = broadcast(relayed, session);
     if (destinations > 0) relayCounter.record(id, Date.now(), expiresAt);
     return;
   }
@@ -439,10 +472,12 @@ async function processEnvelopeData(session: Session, parsed: unknown): Promise<v
 
   if (hasCached(id)) return;
   const expiresAt = cacheExpiry(envelope);
-  const bytes = Buffer.byteLength(JSON.stringify(envelope));
+  const relayed = await appendSeedReceipt(envelope);
+  if (!relayed) return;
+  const bytes = Buffer.byteLength(JSON.stringify(relayed));
   if (bytes > MAX_MESSAGE_BYTES) return;
-  rememberCached(id, envelope, expiresAt, bytes);
-  const destinations = broadcast(envelope, session);
+  rememberCached(id, envelope, expiresAt, Buffer.byteLength(JSON.stringify(envelope)));
+  const destinations = broadcast(relayed, session);
   if (destinations > 0) relayCounter.record(id, Date.now(), expiresAt);
 }
 
@@ -492,7 +527,7 @@ async function handleMeshHello(session: Session, value: unknown): Promise<void> 
     publicKey: seedIdentity.publicKey,
     untrustable: true,
   });
-  replay(session);
+  await replay(session);
   sendSeedStats(session);
   sendSeedEvents(session);
   schedulePeersBroadcast();

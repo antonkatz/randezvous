@@ -1099,6 +1099,32 @@ button.live:focus-visible {
   border-style: dashed;
 }
 
+.being-route.is-path {
+  font-family: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.being-relay-paths {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.being-relay-paths ol {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  padding-left: 1.2rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.being-relay-paths li {
+  overflow-wrap: anywhere;
+}
+
 .row-actions {
   display: flex;
   gap: 6px;

@@ -773,6 +773,16 @@ that audio is never forced on me.
 - The selected-path label comes from local WebRTC stats, is session-only, and is best effort.
   It never includes an address, port, hostname, SDP body, or candidate body. `hidden` covers
   mDNS and peer-reflexive candidates. It does not affect scoring, records, audio, or trust.
+- The game uses the base's signed relay receipts on `PING`, `GOING`, and `MMMM` to show how
+  messages from a room player reach this browser. Receipts are never added to `SIGNAL`. A
+  player row with an open direct data channel reads `direct`; an indirect player reads
+  `relay · via` up to three observed hops with a `+N` expansion for the rest. The seed is an
+  ordinary hop. Paths are inbound, session-only, display-only, best effort, never used for
+  routing, and never affect scoring, records, audio, or trust.
+- Receipts are stripped before game envelopes enter a record or record digest, so different
+  observed paths cannot split record consensus.
+- Path observations follow the same privacy rule: no address, port, hostname, SDP body, or
+  candidate body is shown. Intermediate relays learn the identities of other hops.
 - Seed event snapshots use the separate unsigned `mesh-events` control frame, not `MMMM`.
 - The base mesh drops every `MMMM` envelope authored by or addressed to a banned being
   under the base's FR-28. The game never receives, stores, relays, or scores it.

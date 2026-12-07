@@ -1,5 +1,6 @@
 import { canonicalJson } from '../internet/bytes';
 import { sha256Base64Url, verifyEnvelope } from '../internet/crypto';
+import { stripRelayReceipts } from '../internet/relay-receipts';
 import type { Envelope } from '../internet/types';
 import {
   commitmentFor,
@@ -106,7 +107,7 @@ export function recordBody(record: Omit<GameRecord, 'digest' | 'signatures'>): R
           left.author.localeCompare(right.author) ||
           left.signature.localeCompare(right.signature),
       )
-      .map((envelope) => ({ ...envelope })),
+      .map((envelope) => stripRelayReceipts(envelope)),
   };
 }
 

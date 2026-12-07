@@ -280,8 +280,8 @@ test('relay-only peers confirm through the seed when direct links fail', async (
   for (const page of [aPage, bPage]) {
     const relay = page.locator('.mmmm-player .mmmm-route.is-relay');
     await expect(relay).toHaveCount(1);
-    await expect(relay).toHaveText('relay');
-    await expect(relay).toHaveAttribute('title', 'connected through relay');
+    await expect(relay).toHaveText(/relay · via seed/, { timeout: 20_000 });
+    await expect(relay).toHaveAttribute('title', /relayed .+ → seed → you/);
   }
 
   await a.close();

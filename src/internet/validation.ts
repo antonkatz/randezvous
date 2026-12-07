@@ -1,6 +1,12 @@
 import { base64UrlToBytes, bytesToBase64Url } from './bytes';
 import { isCanonicalId } from './ids';
-import type { EnvelopePayload, SignalKind, SignalPayload } from './types';
+import { MAX_RELAY_HOPS } from './relay-receipt-constants';
+import type {
+  EnvelopePayload,
+  RelayReceipt,
+  SignalKind,
+  SignalPayload,
+} from './types';
 
 /**
  * Strict wire-format validation. Every field that reaches signature
@@ -95,6 +101,11 @@ export function isRawP256PublicKey(value: unknown): value is string {
 /** A raw P-256 ECDSA signature (r || s), as produced by Web Crypto. */
 export function isRawP256Signature(value: unknown): value is string {
   return isCanonicalBase64UrlBytes(value, RAW_P256_SIGNATURE_BYTES);
+}
+
+/** A SHA-256 digest encoded as 32 canonical base64url bytes. */
+export function isCanonicalHash(value: unknown): value is string {
+  return isCanonicalBase64UrlBytes(value, 32);
 }
 
 /** A seed challenge nonce: exactly 16 random bytes. */
@@ -280,6 +291,36 @@ function parseSignalPayload(value: JsonRecord): SignalPayload | null {
     transferId: value.transferId,
     ...(data.data === undefined ? {} : { data: data.data }),
   };
+}
+
+/** Parse one signed relay receipt and reject malformed or oversized fields. */
+export function parseRelayReceipt(value: unknown): RelayReceipt | null {
+  if (!isRecord(value)) return null;
+  if (!hasOnlyKeys(value, ['relay', 'publicKey', 'previous', 'signature'])) return null;
+  if (typeof value.relay !== 'string' || !isCanonicalId(value.relay)) return null;
+  if (!isRawP256PublicKey(value.publicKey)) return null;
+  if (value.previous !== '' && !isCanonicalHash(value.previous)) return null;
+  if (!isRawP256Signature(value.signature)) return null;
+  return {
+    relay: value.relay,
+    publicKey: value.publicKey,
+    previous: value.previous,
+    signature: value.signature,
+  };
+}
+
+/** Parse an append-only receipt chain with no repeated relay. */
+export function parseRelayReceipts(value: unknown): RelayReceipt[] | null {
+  if (!Array.isArray(value) || value.length > MAX_RELAY_HOPS) return null;
+  const receipts: RelayReceipt[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    const receipt = parseRelayReceipt(entry);
+    if (!receipt || seen.has(receipt.relay)) return null;
+    seen.add(receipt.relay);
+    receipts.push(receipt);
+  }
+  return receipts;
 }
 
 /** Parse a signed envelope payload, rejecting unknown fields and invalid shapes. */

@@ -12,6 +12,16 @@ import {
 } from './crypto';
 import { envelopeTransportKey, meshHelloBody } from './mesh-control';
 import { beingIdFromPublicKey, isCanonicalId, randomTransferId } from './ids';
+import {
+  createRelayReceipt,
+  isReceiptableEnvelope,
+  verifyRelayReceiptChain,
+} from './relay-receipts';
+import {
+  MAX_OBSERVED_RELAY_PATHS,
+  MAX_RELAY_HOPS,
+  RELAY_TRACE_TTL_MS,
+} from './relay-receipt-constants';
 import { MAX_PEER_ANNOUNCEMENTS, parsePeerAnnouncements } from './peer-announcements';
 import { parseSeedRelayStats, type SeedRelayStats } from './relay-stats';
 import {
@@ -50,6 +60,13 @@ export interface PeerRoute {
   hiddenByMdns: boolean;
 }
 
+/** A display-only observation of the relay hops on messages from a being. */
+export interface PeerPathTrace {
+  target: BeingId;
+  paths: BeingId[][];
+  updatedAt: number;
+}
+
 interface MeshOptions {
   budget: ConnectionBudget;
   bootstrapUrl: string;
@@ -64,6 +81,8 @@ interface MeshOptions {
   onSeedStats?: (stats: SeedRelayStats | null) => void;
   /** Called when a direct peer's selected address family changes. */
   onRoutes?: () => void;
+  /** Called when the observed relay path for a being changes. */
+  onPath?: () => void;
   /** The connected seed's current ephemeral being identity, or null when it disconnects. */
   onSeedIdentity?: (info: SeedIdentityInfo | null) => void;
   /** Raw seed event snapshot. The game validates the payload. */
@@ -98,6 +117,8 @@ interface MeshPeer {
 interface CachedEnvelope {
   envelope: Envelope;
   expiresAt: number;
+  /** Reused receipted copy for replays; receipts are not peer-specific. */
+  relayed?: Envelope;
 }
 
 const MAX_OUTBOX = 100;
@@ -124,6 +145,7 @@ export class MeshManager {
   private bootstrapRemoteReady = false;
   private readonly peers = new Map<string, MeshPeer>();
   private readonly routes = new Map<string, PeerRoute>();
+  private readonly pathTraces = new Map<BeingId, PeerPathTrace>();
   private readonly registry = new Map<BeingId, MeshPeerInfo>();
   private readonly cache = new Map<string, CachedEnvelope>();
   private readonly seen = new Map<string, number>();
@@ -178,6 +200,7 @@ export class MeshManager {
     for (const peer of [...this.peers.values()]) this.closePeer(peer, true);
     this.peers.clear();
     this.inFlight.clear();
+    this.clearPathState();
     this.setStatus('offline');
   }
 
@@ -228,6 +251,19 @@ export class MeshManager {
   /** Selected address family for a direct peer, keyed by being ID or `seed`. */
   routeFor(key: string): PeerRoute | null {
     return this.routes.get(key) ?? null;
+  }
+
+  /** The connected seed's current ephemeral being identity, if known. */
+  get seedBeingId(): BeingId | null {
+    return this.seedHumanId;
+  }
+
+  /** Latest display-only relay path observed on messages from a being. */
+  pathTraceFor(target: BeingId): PeerPathTrace | null {
+    const trace = this.pathTraces.get(target);
+    if (!trace) return null;
+    if (Date.now() - trace.updatedAt > RELAY_TRACE_TTL_MS) return null;
+    return trace;
   }
 
   /** Publish a locally-created application envelope to the WebRTC mesh. */
@@ -610,7 +646,7 @@ export class MeshManager {
     this.peers.set(peer.key, peer);
     this.failedAt.delete(peer.key);
     this.setStatus('online');
-    this.replayTo(peer);
+    void this.replayTo(peer);
     this.flushOutbox(peer);
     void this.refreshRoutes();
   }
@@ -756,6 +792,15 @@ export class MeshManager {
     if (expiresAt <= Date.now()) return;
     const prior = this.seen.get(id);
     if (prior && prior > Date.now()) return;
+
+    if (isReceiptableEnvelope(envelope)) {
+      if (!(await verifyRelayReceiptChain(envelope, envelope.receipts ?? []))) return;
+      this.recordObservedRelayPath(envelope, source);
+    }
+    const relayed = await this.appendRelayReceipt(envelope);
+    if (!relayed) return;
+    // Only a verified, forwardable envelope may claim the dedup ID. A bad
+    // receipt chain must not poison later valid copies of the same message.
     this.rememberSeen(id, expiresAt);
 
     if (envelope.type === 'PING' && envelope.author === this.seedHumanId) {
@@ -768,7 +813,7 @@ export class MeshManager {
     }
 
     const peer = this.peerLabel(source);
-    const bytes = envelopeBytes(envelope);
+    const bytes = envelopeBytes(relayed);
     const gameTraffic = envelope.type === 'MMMM';
     if (!gameTraffic || this.options.acceptGameTraffic) {
       this.reportTraffic({
@@ -785,7 +830,14 @@ export class MeshManager {
       if (!gameTraffic || this.options.acceptGameTraffic) {
         this.options.onEnvelope(envelope);
       }
-      this.reportRelay(envelope, id, expiresAt, peer, this.broadcast(envelope, source), bytes);
+      this.reportRelay(
+        relayed,
+        id,
+        expiresAt,
+        peer,
+        this.broadcast(relayed, source),
+        bytes,
+      );
       return;
     }
 
@@ -804,6 +856,69 @@ export class MeshManager {
       return;
     }
     this.reportRelay(envelope, id, expiresAt, peer, this.broadcast(envelope, source), bytes);
+  }
+
+  private async appendRelayReceipt(envelope: Envelope): Promise<Envelope | null> {
+    if (!isReceiptableEnvelope(envelope)) return envelope;
+    if (envelope.author === this.identity.humanId) return envelope;
+    const receipts = envelope.receipts ?? [];
+    if (receipts.some((receipt) => receipt.relay === this.identity.humanId)) return null;
+    if (receipts.length >= MAX_RELAY_HOPS) return null;
+    try {
+      const receipt = await createRelayReceipt(this.identity, envelope, receipts);
+      const next: Envelope = { ...envelope, receipts: [...receipts, receipt] };
+      return envelopeBytes(next) > MAX_MESSAGE_BYTES ? null : next;
+    } catch {
+      return null;
+    }
+  }
+
+  private recordObservedRelayPath(
+    envelope: Envelope,
+    source: MeshPeer | null,
+  ): void {
+    if (!isReceiptableEnvelope(envelope) || envelope.author === this.identity.humanId) {
+      return;
+    }
+    const receipts = envelope.receipts ?? [];
+    if (receipts.length === 0) {
+      if (source?.humanId === envelope.author && this.pathTraces.delete(envelope.author)) {
+        this.notifyPath();
+      }
+      return;
+    }
+    if (receipts.some((receipt) => receipt.relay === this.identity.humanId)) return;
+    const path = receipts.map((receipt) => receipt.relay);
+    const existing = this.pathTraces.get(envelope.author);
+    const paths = existing ? [...existing.paths] : [];
+    const key = path.join(':');
+    if (!paths.some((entry) => entry.join(':') === key)) {
+      paths.push(path);
+      paths.sort(
+        (left, right) =>
+          left.length - right.length ||
+          left.join(':').localeCompare(right.join(':')),
+      );
+      if (paths.length > MAX_OBSERVED_RELAY_PATHS) paths.length = MAX_OBSERVED_RELAY_PATHS;
+    }
+    this.pathTraces.set(envelope.author, {
+      target: envelope.author,
+      paths,
+      updatedAt: Date.now(),
+    });
+    this.notifyPath();
+  }
+
+  private notifyPath(): void {
+    try {
+      this.options.onPath?.();
+    } catch {
+      // Observability must never break transport.
+    }
+  }
+
+  private clearPathState(): void {
+    this.pathTraces.clear();
   }
 
   private async handleMeshSignal(envelope: Envelope, payload: SignalPayload): Promise<void> {
@@ -924,21 +1039,30 @@ export class MeshManager {
     }
   }
 
-  private replayTo(peer: MeshPeer): void {
+  private async replayTo(peer: MeshPeer): Promise<void> {
     const now = Date.now();
-    for (const [id, { envelope, expiresAt }] of this.cache) {
-      if (expiresAt <= now) continue;
-      if (!this.sendTo(peer, envelope)) continue;
-      if (peer.humanId !== envelope.author) this.reportRelayCount(id, envelope, expiresAt);
-      if (envelope.type !== 'MMMM' || this.options.acceptGameTraffic) {
+    for (const [id, entry] of this.cache) {
+      if (entry.expiresAt <= now) continue;
+      let relayed = entry.relayed;
+      if (!relayed) {
+        const appended = await this.appendRelayReceipt(entry.envelope);
+        if (!appended) continue;
+        relayed = appended;
+        entry.relayed = appended;
+      }
+      if (!this.sendTo(peer, relayed)) continue;
+      if (peer.humanId !== entry.envelope.author) {
+        this.reportRelayCount(id, entry.envelope, entry.expiresAt);
+      }
+      if (entry.envelope.type !== 'MMMM' || this.options.acceptGameTraffic) {
         this.reportTraffic({
           direction: 'relaying',
-          envelope,
+          envelope: relayed,
           peer: this.peerLabel(peer),
           peerRole: 'to',
           destinations: 1,
           replayed: true,
-          bytes: envelopeBytes(envelope),
+          bytes: envelopeBytes(relayed),
         });
       }
     }
@@ -1112,6 +1236,9 @@ export class MeshManager {
     }
     for (const [humanId, at] of this.failedAt) {
       if (now - at > RETRY_AFTER_MS) this.failedAt.delete(humanId);
+    }
+    for (const [beingId, trace] of this.pathTraces) {
+      if (now - trace.updatedAt > RELAY_TRACE_TTL_MS) this.pathTraces.delete(beingId);
     }
   }
 

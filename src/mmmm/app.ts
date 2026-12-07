@@ -24,6 +24,7 @@ import {
   type PeerRoute,
 } from '../internet/mesh';
 import { loadMaskState, loadVerifications } from '../internet/store';
+import { stripRelayReceipts } from '../internet/relay-receipts';
 import type { Envelope, MaskRecord, VerificationRecord } from '../internet/types';
 import { AudioChannel, type AudioChannelState } from './audio';
 import {
@@ -356,6 +357,10 @@ export class MmmmApp {
       onTraffic: () => undefined,
       onSeedEvents: (value) => this.handleSeedEvents(value),
       onRoutes: () => {
+        this.dirty = true;
+        this.render();
+      },
+      onPath: () => {
         this.dirty = true;
         this.render();
       },
@@ -698,7 +703,7 @@ export class MmmmApp {
       totals,
       roundResult: null,
       rounds: [],
-      envelopes: [envelope],
+      envelopes: [stripRelayReceipts(envelope)],
       final: null,
       endedAt: null,
       record: null,
@@ -1431,8 +1436,9 @@ export class MmmmApp {
   private addGameEnvelope(envelope: Envelope): void {
     const game = this.active?.game;
     if (!game) return;
-    if (game.envelopes.some((entry) => sameEnvelope(entry, envelope))) return;
-    game.envelopes.push(envelope);
+    const clean = stripRelayReceipts(envelope);
+    if (game.envelopes.some((entry) => sameEnvelope(entry, clean))) return;
+    game.envelopes.push(clean);
     if (game.envelopes.length > 400) game.envelopes.shift();
   }
 
@@ -2286,7 +2292,7 @@ export class MmmmApp {
             return `
             <div class="mmmm-player">
               <span class="mmmm-player-id">${escapeHtml(this.beingLabel(player))}${player === self ? ' · me' : ''}</span>
-              ${player === self ? '' : this.renderPlayerConnection(direct, route)}
+              ${player === self ? '' : this.renderPlayerConnection(player, direct, route)}
               <strong>${totals.get(player) ?? 0}</strong>
             </div>
           `;
@@ -2296,13 +2302,61 @@ export class MmmmApp {
     `;
   }
 
-  private renderPlayerConnection(direct: boolean, route: PeerRoute | null): string {
+  private renderPlayerConnection(
+    player: string,
+    direct: boolean,
+    route: PeerRoute | null,
+  ): string {
     if (direct) {
       const detail = route ? this.routeTitle(route) : 'connected directly';
       const family = route ? ` · ${this.routeLabel(route)}` : '';
       return `<span class="mmmm-route is-direct" title="${escapeAttr(detail)}" aria-label="${escapeAttr(detail)}">direct${family}</span>`;
     }
-    return '<span class="mmmm-route is-relay" title="connected through relay" aria-label="connected through relay">relay</span>';
+    const trace = this.mesh?.pathTraceFor(player);
+    const shortest = trace?.paths[0];
+    if (!trace || !shortest || shortest.length === 0) {
+      return '<span class="mmmm-route is-relay" title="connected through relay" aria-label="connected through relay">relay</span>';
+    }
+    const visible = shortest.slice(0, 3).map((id) => this.pathPeerLabel(id));
+    const more = shortest.length - visible.length;
+    const summary = `relay · via ${visible.join(' · ')}${more > 0 ? ` +${more}` : ''}`;
+    const detail = `relayed ${this.pathFullLabel(shortest, player)}${
+      trace.paths.length > 1 ? ` · ${trace.paths.length} paths observed` : ''
+    }`;
+    const lines = trace.paths
+      .map((path) => `<span class="mmmm-path-line">${escapeHtml(this.pathFullLabel(path, player))}</span>`)
+      .join('');
+    return `
+      <details class="mmmm-path">
+        <summary class="mmmm-route is-relay is-path" title="${escapeAttr(detail)}">${escapeHtml(summary)}</summary>
+        <span class="mmmm-path-list">
+          ${lines}
+          <span class="mmmm-path-note">Shortest first. Inbound observations from this player's messages; best effort, not routing.</span>
+        </span>
+      </details>
+    `;
+  }
+
+  private pathPeerLabel(beingId: string): string {
+    if (beingId === this.mesh?.seedBeingId) return 'seed';
+    const verification = this.verifications.get(beingId);
+    if (verification?.nickname) return verification.nickname;
+    return formatWords(shortWords(idToWords(beingId), 1));
+  }
+
+  private pathPeerFullLabel(beingId: string): string {
+    if (beingId === this.mesh?.seedBeingId) return 'seed';
+    const words = formatWords(idToWords(beingId));
+    const verification = this.verifications.get(beingId);
+    return verification?.nickname ? `${verification.nickname} (${words})` : words;
+  }
+
+  private pathFullLabel(path: readonly string[], targetId: string): string {
+    return [
+      this.pathPeerFullLabel(targetId),
+      ...path.map((id) => this.pathPeerFullLabel(id)),
+      'you',
+    ].join(' → ');
   }
 
   private routeLabel(route: PeerRoute): string {

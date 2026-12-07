@@ -96,6 +96,7 @@ The base is a permissionless, peer-to-peer rendezvous board.
 - Presence is announced with signed `PING` messages. A peer may declare itself
   `untrustable`; it remains visible and relayable but is never verified or pinned.
 - A rendezvous is just beings announcing `GOING` to a channel at a time.
+- Each online being shows `direct` or `relay`. Relayed `PING`, `GOING`, and `MMMM` envelopes carry signed hop receipts, so the row can list observed relay peers; the seed is an ordinary hop. Paths are session-only observations of messages received from that being, never routing.
 - Images and live voice travel directly between browsers over WebRTC.
 - Local audio cues distinguish incoming media requests, voice start, and voice end.
 - The seed is a headless WebRTC peer with an ephemeral being identity. It appears as

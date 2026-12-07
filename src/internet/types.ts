@@ -59,6 +59,19 @@ export interface MmmmPayload {
   game: Record<string, unknown>;
 }
 
+/**
+ * One relay's signed receipt for a forwarded envelope. The signature covers
+ * the original envelope ID, this relay, and the hash of the previous receipt,
+ * forming an append-only chain. Receipts are evidence, never routing state.
+ */
+export interface RelayReceipt {
+  relay: BeingId;
+  publicKey: string;
+  /** Hash of the previous receipt, or an empty string for the first hop. */
+  previous: string;
+  signature: string;
+}
+
 export type EnvelopePayload = PingPayload | GoingPayload | SignalPayload | MmmmPayload;
 export type EnvelopeType = EnvelopePayload['type'];
 
@@ -70,6 +83,12 @@ export interface Envelope<T extends EnvelopePayload = EnvelopePayload> {
   createdAt: number;
   payload: T;
   signature: string;
+  /**
+   * Append-only hop receipts for relayed PING, GOING, and MMMM envelopes. The
+   * author signature covers the rest of the envelope; each receipt signs the
+   * prior receipt hash. SIGNAL is never receipted.
+   */
+  receipts?: RelayReceipt[];
 }
 
 export interface StoredIdentity {

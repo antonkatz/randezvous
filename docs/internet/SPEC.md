@@ -74,7 +74,7 @@ As anyone on the board, I want to see every being currently online, so that I kn
 - A being banned on this browser never appears in the online list, search, a channel, a request, or a game surface. FR-28 overrides every visibility rule in this section.
 - The list includes the active mask, marked as me. It is not treated as another being.
 - The connected seed appears in the list while connected, labelled `seed: <domain>`. It declares itself untrustable by design, is never verified or pinned, and offers no direct media action.
-- An online being shows the current connection path beside its presence: `direct` when a direct WebRTC data channel is open, otherwise `relay` when its presence reaches this browser through connected peers. The active mask has no connection-path label. A direct link may also show the selected path's coarse address family (`v4`, `v6`, or `hidden`). The labels are diagnostic only: no address, port, hostname, SDP, or ICE candidate is displayed. `hidden` covers mDNS and peer-reflexive candidates.
+- An online being shows the current connection path beside its presence: `direct` when a direct WebRTC data channel is open, otherwise `relay` when its presence reaches this browser through connected peers. A relay may show up to three observed hops and a `+N` expansion; the being panel lists all observed paths shortest first under FR-29. The active mask has no connection-path label. A direct link may also show the selected path's coarse address family (`v4`, `v6`, or `hidden`). The labels are diagnostic only: no address, port, hostname, SDP, or ICE candidate is displayed. `hidden` covers mDNS and peer-reflexive candidates.
 - There is no cap or allowlist on the number of online beings.
 - Presence is best effort and limited to the connected peer graph.
 - Verified beings are shown before unverified beings.
@@ -427,6 +427,21 @@ As anyone using the mesh, I want to ban any other being locally, so that I can r
 - I cannot ban myself or one of this browser's other masks. The connected seed is exempt by connection role.
 - A ban is not a network identity ban. A being who presents a new mask has a new being ID and is not covered by the old ban.
 
+### US-26 — I can see the observed relay path for another being
+
+As anyone looking at an online being, I want to see whether they are directly connected or arrived through relay peers, so that I can understand latency, NAT reachability, and how much infrastructure or other browsers traffic from that being passes through.
+
+**Acceptance criteria**
+
+- A being row shows `direct` when this browser has an open direct WebRTC data channel to that being. A direct row may also show the selected path's coarse address family (`v4`, `v6`, or `hidden`).
+- An online being without a direct link shows `relay`. When an inbound path has been observed, the row shows the first three relay peers and a `+N` count for the rest. The full path list is available from the being's panel.
+- The seed is shown as one ordinary relay hop, not a special route class.
+- Multiple observed paths are shown shortest first. A path is a best-effort observation from messages received from that being, never a routing guarantee, proof of the outbound path, or a trust signal.
+- The path list contains only being identifiers and labels. It never contains an address, port, hostname, SDP body, or ICE candidate.
+- Receipt collection is session-only, bounded, and display-only. It never changes presence, routing, relay counters, verification, media, or game state.
+- When no path has been observed, the row remains honestly `relay` rather than inventing a route.
+- Receipts reveal relay identities to downstream peers. That topology exposure is accepted as the cost of the diagnostic.
+
 ## Functional Requirements
 
 ### FR-0 — WebRTC-exclusive application messages and peer-assisted signalling
@@ -437,6 +452,7 @@ This is the primary transport invariant, ahead of every other functional require
 - No `PING`, `GOING`, or `SIGNAL` may be sent, received, cached, replayed, or forwarded over WebSocket, HTTP, or any other non-WebRTC transport.
 - WebSocket or HTTPS may be used only for bootstrap discovery and the SDP/ICE exchange required to establish the first WebRTC data channel. Bootstrap messages are not `PING`, `GOING`, or `SIGNAL`, and must not carry application content.
 - The seed peer is a real headless WebRTC peer with an ephemeral being identity. It may receive, cache, replay, and forward `PING`, `GOING`, `SIGNAL`, and `MMMM` only over WebRTC data channels.
+- Relayed `PING`, `GOING`, and `MMMM` envelopes carry signed hop receipts. `SIGNAL` is never receipted.
 - The seed cannot be an image or audio endpoint. It never accepts, stores, or relays photographs or voice memos.
 - `MMMM` game envelopes, when present, follow the same WebRTC-only transport and are relayed as opaque signed game traffic. They are never base application messages.
 - Peer-assisted signalling is a key design principle. Connected peers forward `SIGNAL` envelopes for other peers over WebRTC data channels. A new peer uses an existing peer as its introducer wherever possible.
@@ -459,7 +475,7 @@ The 24/7 RDZ peer is optional. No core function may depend on it. Presence, rend
 - While connected, the seed announces its current identity with a signed `PING` carrying `untrustable: true`.
 - The seed is untrusted relay/bootstrap infrastructure. It declares itself untrustable by design. Clients MUST NOT offer verification or pinning for it, and MUST clear any existing verification or pin for its being ID when they observe the declaration. Its envelopes are still signature-verified like any peer's.
 - It may author its own signed envelopes like any peer, including `PING`. Deployment policy forbids it from joining an MMMM game, sealing, revealing, scoring, or witnessing a record, and from acting as an image or audio endpoint.
-- Over WebRTC, it may receive, cache, replay, and forward `PING`, `GOING`, `SIGNAL`, and `MMMM`.
+- Over WebRTC, it may receive, cache, replay, and forward `PING`, `GOING`, `SIGNAL`, and `MMMM`. It appends its signed hop receipt to relayed `PING`, `GOING`, and `MMMM`, including replays.
 - It may replay every valid, unexpired `PING` and `GOING` it holds to a newly connected peer.
 - It may act as an introducer and relay `SIGNAL` envelopes between peers over WebRTC.
 - Bootstrap discovery and the first SDP/ICE exchange may use WebSocket or HTTPS. All application messages use WebRTC.
@@ -736,6 +752,7 @@ The specification does not promise that every peer can reach every other peer. N
 - Memory bounds: the log is capped at 250 events. SDP and media bodies are far larger than metadata and would break the bounded, session-only design.
 - Message-surface integrity: `SIGNAL` is connection mechanics and is never a user-visible message. `PING` and `GOING` remain the only user-visible application messages; the traffic view is diagnostics, not a second message reader.
 - The traffic event log MUST remain local and in-memory. It clears on reload, never uploads, and never becomes a stored log. Aggregate relay counters use the separate persistence rules in FR-26.
+- Hop receipts are transport metadata and do not appear in the traffic event log, relay counters, replay cache, or stored game records.
 - Invalid, duplicate, expired, or unauthorized traffic remains silently discarded per FR-20.
 - Traffic from a banned being, and traffic addressed to a banned being, is dropped before relay and never appears in the event log or relay counters.
 
@@ -846,6 +863,23 @@ The specification does not promise that every peer can reach every other peer. N
 - A ban binds to one being ID and public key. A being who presents a new mask has a new being ID and must be banned separately. There is no IP, device, network, or human-level ban.
 - Banning does not delete or rewrite historical game records. It stops live interaction and prevents the being from entering new rosters or records from this browser.
 
+### FR-29 — Signed relay receipts
+
+- There is no separate path envelope type. A relay that forwards a `PING`, `GOING`, or `MMMM` appends a signed receipt to that existing envelope. `SIGNAL` is never receipted.
+- The original author signature is preserved. The envelope ID stays stable because it excludes `receipts`; flood-once deduplication, relay counters, replay, and cache identity continue to use that ID.
+- Each receipt names one relay, its public key, the hash of the previous receipt (or an empty string for the first hop), and a signature. The receipt signature covers the envelope ID, author, relay, and previous receipt hash.
+- A relay verifies every existing receipt before forwarding: author signature, each receipt signature, the ID-to-key binding, and the previous-hash chain. It rejects repeated relay IDs, malformed receipts, and chains longer than eight hops.
+- A relay appends at most one receipt per envelope forwarding and never appends itself twice. A receipt chain that reaches the hop limit is not forwarded further.
+- Cache entries store the original envelope without receipts. A replay to a newly connected peer appends the replaying relay's receipt, and the seed follows the same rule.
+- A receiving client records the observed inbound chain for that envelope's author. It keeps a bounded, session-only set of observed paths per being, sorted shortest first. The UI shows up to three hops plus a `+N` count; the being panel lists all observed paths.
+- Direct links do not require receipts. A being with an open direct data channel is `direct`; a being without one remains `relay` until a receipted message from that being is observed.
+- A direct message with no receipts clears stale observed paths for its author. A receipted message refreshes the observation timestamp. Observed paths expire after a short session window and never survive reload or mask switch.
+- The path is inbound: it describes how messages from that being reached this browser. It is not a guarantee of the outbound path, a routing instruction, delivery proof, or a trust signal.
+- Receipts are excluded from stored game records and record digests. The game strips them before adding an envelope to a record so two clients cannot disagree about a record because their messages took different paths.
+- Receipts reveal relay identities to downstream peers. This topology exposure is accepted and is never used for routing, scoring, recording, verification, bans, or trust.
+- A relay can withhold or strip receipts before forwarding. The displayed path is best effort and is neither proof of completeness nor proof that no other route exists.
+- Old clients that reject unknown envelope fields drop receipted envelopes. Receipt-based paths may therefore be incomplete in a mixed-version mesh.
+
 ## Visual User Stories
 
 ### VS-1 — The landing page
@@ -858,7 +892,7 @@ For a rendezvous channel, I see the beings grouped by the `HH:mm` time they anno
 
 ### VS-3 — Online beings
 
-When I see all beings online, verified beings are shown first. Verified beings who are offline remain visible with an offline state. Every being row shows a distinguishing emoji prefix of at least 6 emoji, extended to 11 if needed, never collapsed to a single ellipsized emoji. Selecting a verified being who is online opens their panel with **send photo** and **open voice**; selecting an unverified being opens verification.
+When I see all beings online, verified beings are shown first. Verified beings who are offline remain visible with an offline state. Every being row shows a distinguishing emoji prefix of at least 6 emoji, extended to 11 if needed, never collapsed to a single ellipsized emoji. Selecting a verified being who is online opens their panel with **send photo** and **open voice**; selecting an unverified being opens verification. Each online being also shows whether this browser has a **direct** link or reaches it through a **relay**. A relay with an observed inbound path shows the first three hops and a **+N** count; the being panel lists every observed path from them to you, shortest first. The seed appears as an ordinary hop.
 
 ### VS-4 — Emoji IDs
 

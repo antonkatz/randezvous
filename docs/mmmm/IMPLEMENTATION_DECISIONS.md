@@ -230,5 +230,15 @@ not rewrite history without a reason.
     presence or roster claims. The local mask row carries no network path label because it is
     not a peer connection. Direct rows keep the coarse `v4`, `v6`, or `hidden` path family
     when the selected pair is known. Relay detection is a session-only diagnostic: it says
-    that the observed path is indirect, not which peer forwarded the traffic, and it never
-    affects scoring, records, audio, trust, or routing.
+    that an inbound message was relayed, and receipted messages may name the hops under
+    decision 44. It never affects scoring, records, audio, trust, or routing.
+
+## 2026-12-06 — Signed relay receipts in the game
+
+44. **Room player rows use signed receipts on existing game messages.** A player without a
+    direct data channel shows `relay` until a receipted `MMMM` message from that player
+    arrives, then shows up to three hops with a `+N` expansion and the full shortest-first
+    list. `PING`, `GOING`, and `MMMM` carry receipts; `SIGNAL` does not. The seed is an
+    ordinary hop. Receipts are stripped from game envelopes before they enter a record, so
+    different observed paths cannot change a record digest. The game adds no new envelope
+    type and no score, audio, or ban rule for paths.

@@ -13,7 +13,7 @@ This file is the compact handoff from the specification conversation. It is cont
 - The base is served at `/internet/` and lives in `src/internet/`. The game shell is at `/mmmm/` and lives in `src/mmmm/`.
 - The new RDZ app, WebRTC mesh, headless WebRTC seed, multi-mask UI/store, protocol, and automated tests are implemented.
 - `npm test` and `npm run test:e2e` pass.
-- `PING`, `GOING`, and `SIGNAL` travel only over WebRTC data channels. WebSocket is bootstrap-only.
+- `PING`, `GOING`, and `SIGNAL` travel only over WebRTC data channels. WebSocket is bootstrap-only. Relayed `PING`, `GOING`, and `MMMM` carry signed hop receipts; `SIGNAL` does not.
 - Peer-assisted signalling, direct peer links, replay, dedup, the shared 100-connection budget, and 20% peer rotation are implemented.
 - Multiple masks are implemented with one active identity, per-mask verification, and a mask switcher.
 - `README.md` describes the current app.
@@ -155,7 +155,7 @@ The 24/7 peer is optional infrastructure and must behave as an ordinary peer. No
 - The seed is optional. Everything must work with zero configured seeds if at least one known peer exists.
 - The seed is a long-running, in-memory-only headless WebRTC peer.
 - It creates a fresh P-256 keypair per process, derives an ephemeral being ID, and appears in the being list as `seed: <domain>`. It declares itself untrustable, is never verified or pinned, and its being ID rotates on restart.
-- It may receive, cache, replay, and forward `PING`, `GOING`, `SIGNAL`, and `MMMM` only over WebRTC data channels.
+- It may receive, cache, replay, and forward `PING`, `GOING`, `SIGNAL`, and `MMMM` only over WebRTC data channels. It appends its signed receipt to relayed `PING`, `GOING`, and `MMMM`, including replays; `SIGNAL` is never receipted.
 - It never joins an MMMM game, witnesses a record, or accepts/stores/relays images or audio.
 - It has no durable state.
 - It follows the same signature, dedup, expiry, and relay rules.
@@ -266,7 +266,7 @@ Work in this order and keep the build green as often as practical:
    - P-256 identity, IndexedDB store, being ID derivation.
    - 88-bit IDs, word/emoji encoding, display disambiguation.
    - Signed envelope format, canonical encoding, dedup hash.
-   - `PING`, `GOING`, `SIGNAL` types and validation.
+   - `PING`, `GOING`, `SIGNAL` types and validation; signed relay receipts on `PING`, `GOING`, and `MMMM`.
    - Floors: bounded clock-skew `created-at`, expiry, signature verification.
 
 3. **Relay, presence, and rendezvous state**
@@ -278,7 +278,7 @@ Work in this order and keep the build green as often as practical:
 4. **Seed peer**
    - In-memory peer with an ephemeral being identity and no media.
    - Appears as `seed: <domain>`, declares itself untrustable, and is never verified or pinned.
-   - Relay and replay `PING`, `GOING`, `SIGNAL`, `MMMM`; never joins a game.
+   - Relay and replay `PING`, `GOING`, `SIGNAL`, `MMMM`; append receipts to `PING`, `GOING`, and `MMMM`; never joins a game.
    - HTTPS bootstrap SDP/ICE exchange, then WebRTC.
    - Optional seed configuration and default seed address.
    - Tests proving the network works with the seed removed.

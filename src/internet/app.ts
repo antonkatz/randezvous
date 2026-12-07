@@ -384,6 +384,9 @@ export class RdzApp {
       onRoutes: () => {
         if (current()) this.scheduleRender();
       },
+      onPath: () => {
+        if (current()) this.scheduleRender();
+      },
     });
   }
 
@@ -2404,7 +2407,73 @@ export class RdzApp {
       const detail = route ? `connected directly · ${family}` : 'connected directly';
       return ` · <span class="being-route is-direct" title="${escapeAttr(detail)}">${label}</span>`;
     }
+    const trace = this.mesh?.pathTraceFor(beingId);
+    const shortest = trace?.paths[0];
+    if (shortest && shortest.length > 0) {
+      const visible = shortest.slice(0, 3).map((id) => this.pathPeerLabel(id));
+      const more = shortest.length - visible.length;
+      const detail = `relayed ${this.pathFullLabel(shortest, beingId)}${
+        trace.paths.length > 1 ? ` · ${trace.paths.length} paths observed` : ''
+      }`;
+      const label = `relay · via ${visible.join(' · ')}${more > 0 ? ` +${more}` : ''}`;
+      return ` · <span class="being-route is-relay is-path" title="${escapeAttr(detail)}">${escapeHtml(label)}</span>`;
+    }
     return ' · <span class="being-route is-relay" title="connected through relay">relay</span>';
+  }
+
+  private pathPeerLabel(beingId: string): string {
+    if (beingId === this.seedBeingId) return 'seed';
+    const nickname = this.nicknameFor(beingId);
+    if (nickname) return nickname;
+    return formatWords(shortWords(idToWords(beingId), 1));
+  }
+
+  private pathPeerFullLabel(beingId: string): string {
+    if (beingId === this.seedBeingId) {
+      return this.seedOrigin ? `seed: ${this.seedOrigin}` : 'seed';
+    }
+    const words = formatWords(idToWords(beingId));
+    const nickname = this.nicknameFor(beingId);
+    return nickname ? `${nickname} (${words})` : words;
+  }
+
+  private pathFullLabel(path: readonly string[], targetId: string): string {
+    return [
+      this.pathPeerFullLabel(targetId),
+      ...path.map((id) => this.pathPeerFullLabel(id)),
+      'you',
+    ].join(' → ');
+  }
+
+  private renderBeingRelayPaths(being: Being): string {
+    if (
+      being.id === this.identity.humanId ||
+      being.id === this.seedBeingId ||
+      this.mesh?.isDirectPeer(being.id) === true ||
+      !isOnline(being, this.now)
+    ) {
+      return '';
+    }
+    const trace = this.mesh?.pathTraceFor(being.id);
+    if (!trace || trace.paths.length === 0) {
+      return `
+        <section class="being-relay-paths" aria-label="Relay path">
+          <p class="eyebrow">relay path</p>
+          <p class="modal-copy">No relay path has been observed yet. Relayed presence and game messages carry signed hop receipts.</p>
+        </section>
+      `;
+    }
+    return `
+      <section class="being-relay-paths" aria-label="Relay paths">
+        <p class="eyebrow">relay path${trace.paths.length === 1 ? '' : 's'}</p>
+        <ol>
+          ${trace.paths
+            .map((path) => `<li>${escapeHtml(this.pathFullLabel(path, being.id))}</li>`)
+            .join('')}
+        </ol>
+        <p class="modal-copy">Shortest first. These are best-effort observations from messages received from this being, not routing guarantees.</p>
+      </section>
+    `;
   }
 
   private routeFamilyLabel(route: PeerRoute): string {
@@ -2844,6 +2913,7 @@ export class RdzApp {
             <div class="identity-words full mono">${escapeHtml(formatWords(being.words))}</div>
             <p class="modal-copy">This peer declares itself untrustable by design. It can still be discovered and relay traffic, but it cannot be verified, pinned, nicknamed, or used for media.</p>
             <p class="presence ${isOnline(being, this.now) ? 'online' : ''}">${isOnline(being, this.now) ? 'here now' : 'away'}</p>
+          ${this.renderBeingRelayPaths(being)}
             <div class="modal-actions">
               <button class="small ghost" data-action="close-modal" type="button">close</button>
             </div>
@@ -2859,6 +2929,7 @@ export class RdzApp {
           <div class="identity-words full mono">${escapeHtml(formatWords(being.words))}</div>
           <p class="modal-copy">Compare these eight words out loud or through another app. Do not compare them over the same channel that delivered the introduction.</p>
           <p class="presence ${isOnline(being, this.now) ? 'online' : ''}">${isOnline(being, this.now) ? 'here now' : 'away'}</p>
+          ${this.renderBeingRelayPaths(being)}
           ${
             being.verified && isOnline(being, this.now)
               ? `<div class="modal-actions direct-media-actions">

@@ -32,7 +32,8 @@ Conventions used below:
 
 The only signed application envelope types are `PING`, `GOING`, `SIGNAL`, and `MMMM`.
 Everything else is unsigned transport or connection mechanics and must never be treated
-as an application message.
+as an application message. Relayed `PING`, `GOING`, and `MMMM` envelopes carry an optional
+`receipts` array; `SIGNAL` never does.
 
 ## Signed envelopes
 
@@ -77,10 +78,12 @@ and so on).
    `r || s`.
 4. The being ID is the first 11 bytes of `SHA-256(raw publicKey)`, base64url encoded.
    A receiver rejects an envelope whose `author` does not match its key.
-5. The envelope has exactly the seven keys above. Extra keys are rejected at the envelope,
-   payload, and `data` levels.
-6. The envelope ID is `SHA-256(canonical JSON of the full signed envelope)`, base64url
-   encoded. Relays use it for flood-once deduplication.
+5. The envelope has exactly the seven keys above, plus an optional `receipts` array on a
+   relayed `PING`, `GOING`, or `MMMM`. `SIGNAL` never carries receipts. Extra keys are
+   rejected at the envelope, payload, and `data` levels.
+6. The envelope ID is the SHA-256 of the canonical JSON of the signed envelope with any
+   `receipts` field omitted, base64url encoded. Relays use it for flood-once deduplication;
+   receipt chains do not change message identity.
 
 A signed message larger than 200,000 bytes is dropped. Application envelopes travel only
 over WebRTC data channels; the seed WebSocket refuses `PING`, `GOING`, and `SIGNAL` and
@@ -97,7 +100,55 @@ closes the connection if it sees one.
 
 `PING`, `GOING`, and `MMMM` are cached and replayed to newly connected peers. `SIGNAL` is
 forwarded flood-once while live and deduplicated for its short TTL, but it is not replayed
-as history.
+as history. A relay appends its signed receipt when it forwards or replays a `PING`,
+`GOING`, or `MMMM`; the cache stores the original envelope without receipts.
+
+## Relay receipts
+
+There is no separate path envelope. Every relay that forwards a `PING`, `GOING`, or
+`MMMM` appends a signed receipt to the original envelope. The original author signature is
+never replaced, and the envelope ID does not change because it excludes `receipts`.
+
+```json
+"receipts": [
+  {
+    "relay": "R1bE7cKp2mQxT9n",
+    "publicKey": "BHUTzVAkYaeXNu6Ksm5oeTGdBvVKEW5yRTqo3H7AiZKVZPqb1KEqB8j5yN_OualscV3IFDEyQJFltRUHLpW3mA",
+    "previous": "",
+    "signature": "bHUTzVAkYaeXNu6Ksm5oeTGdBvVKEW5yRTqo3H7AiZKVZPqb1KEqB8j5yN_OualscV3IFDEyQJFltRUHLpW3mA"
+  }
+]
+```
+
+| Receipt field | Type | Constraints |
+| --- | --- | --- |
+| `relay` | string | Canonical `<id>` derived from `publicKey`. |
+| `publicKey` | string | Raw uncompressed P-256 key. |
+| `previous` | string | `""` for the first hop, otherwise a 32-byte base64url SHA-256 digest. |
+| `signature` | string | Raw ECDSA P-256 / SHA-256 signature. |
+
+A receipt signs canonical JSON:
+
+```json
+{
+  "v": 1,
+  "purpose": "rdz-relay-receipt",
+  "envelopeId": "<SHA-256 of the envelope without receipts>",
+  "author": "ptl3ifyP2bzkFmU",
+  "relay": "R1bE7cKp2mQxT9n",
+  "previous": ""
+}
+```
+
+A relay verifies every existing receipt, rejects duplicate relays or a broken previous-hash
+chain, refuses to append beyond eight receipts, and appends its own receipt before forwarding.
+The cache stores the original envelope; replay appends the replaying relay's receipt. The
+seed is an ordinary relay and signs its forwarded envelopes.
+
+Receiving a receipted envelope gives the recipient an **inbound** observation: the ordered
+relays that carried that message from its author to this browser. A client keeps a bounded,
+session-only set of observed paths per author and shows them shortest first. Receipts are
+diagnostic evidence, not routing state, delivery proof, trust, or part of a game record.
 
 ## GOING
 

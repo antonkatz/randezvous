@@ -766,6 +766,10 @@ button {
   border-bottom: 0;
 }
 
+.mmmm-player {
+  flex-wrap: wrap;
+}
+
 .mmmm-score-list strong,
 .mmmm-player strong {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -804,6 +808,47 @@ button {
 
 .mmmm-route.is-relay {
   border-style: dashed;
+}
+
+.mmmm-route.is-path {
+  font-family: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.mmmm-path {
+  min-width: 0;
+}
+
+.mmmm-path summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.mmmm-path summary::-webkit-details-marker {
+  display: none;
+}
+
+.mmmm-path[open] {
+  flex-basis: 100%;
+}
+
+.mmmm-path-list {
+  display: grid;
+  gap: 3px;
+  margin-top: 4px;
+  color: var(--ink-quiet);
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+
+.mmmm-path-line {
+  overflow-wrap: anywhere;
+}
+
+.mmmm-path-note {
+  color: var(--ink-faint);
+  font-size: 0.62rem;
 }
 
 .mmmm-record-row {
