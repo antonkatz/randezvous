@@ -331,6 +331,15 @@ describe('MMMM roster convergence', () => {
     expect(rosterKey(confirmed)).toBe('a,b');
   });
 
+  it('breaks equal-size ties by canonical code-unit ID, not locale order', () => {
+    const claims = new Map([
+      ['B', claim(['m', 'B'])],
+      ['a', claim(['m', 'a'])],
+    ]);
+    const confirmed = confirmedRoster('m', ['m', 'B', 'a'], ['B', 'a'], claims);
+    expect(confirmed).toEqual(['B', 'm']);
+  });
+
   it('returns self alone when no peer confirms it', () => {
     const claims = new Map([['b', claim(['b'])]]);
     expect(confirmedRoster('a', ['a', 'b'], ['b'], claims)).toEqual(['a']);

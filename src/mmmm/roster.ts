@@ -78,8 +78,10 @@ export function confirmedRoster(
 function compareRoster(left: readonly string[], right: readonly string[]): number {
   const length = Math.min(left.length, right.length);
   for (let index = 0; index < length; index += 1) {
-    const compared = left[index]!.localeCompare(right[index]!);
-    if (compared !== 0) return compared;
+    const leftId = left[index]!;
+    const rightId = right[index]!;
+    if (leftId < rightId) return -1;
+    if (leftId > rightId) return 1;
   }
   return left.length - right.length;
 }

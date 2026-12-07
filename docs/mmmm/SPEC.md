@@ -26,6 +26,13 @@ The game is good-faith. It guarantees that honest clients share a rule set and c
 one another's signed submissions. It does not claim Byzantine consensus, a global
 leaderboard, or protection against a modified client.
 
+## Axioms
+
+- **The world map is never complete.** It is a local, partial view assembled from the
+  records and presence a client happens to hold. No client, seed, or network-wide index can
+  enumerate every being, room, match, or game. Missing data means “not observed here,” never
+  “does not exist.”
+
 ## Relationship to the internet base
 
 - The base product is served at `/internet/` and its source lives in `src/internet/`.

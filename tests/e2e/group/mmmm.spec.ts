@@ -439,10 +439,12 @@ test('banning a room-mate keeps you in the room and hides them', async ({ browse
     });
     await expect(aPage.locator('.mmmm-player')).toHaveCount(2, { timeout: 30_000 });
 
-    const other = aPage.locator('.mmmm-player-link').filter({ hasNotText: '· me' }).first();
-    await other.click();
-    await aPage.getByRole('button', { name: 'ban being', exact: true }).click();
-    await aPage.getByRole('button', { name: 'ban being', exact: true }).click();
+    const other = aPage.locator('.mmmm-player').filter({ hasNotText: '· me' }).first();
+    await other.locator('.mmmm-player-ban').click();
+    await aPage
+      .locator('.mmmm-dialog')
+      .getByRole('button', { name: 'ban being', exact: true })
+      .click();
 
     await expect(aPage.locator('[data-region="room"]')).toBeVisible();
     await expect(aPage.locator('[data-region="bans"]')).toBeVisible();

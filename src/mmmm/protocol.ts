@@ -859,7 +859,9 @@ export function playerLabel(id: string): string {
 }
 
 export function sortedRoster(players: Iterable<string>): string[] {
-  return [...new Set(players)].sort((left, right) => left.localeCompare(right));
+  return [...new Set(players)].sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  );
 }
 
 export function lowestBeing(players: Iterable<string>): string | null {

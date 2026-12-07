@@ -277,6 +277,58 @@ this work is in the current tree yet.
 - Residual: owned records can grow past the archive budget up to the browser quota; export
   and explicit user deletion are the only hard guarantees.
 
+## 2026-12-06 — Local bans and roster divergence (design review)
+
+### B1. A local ban can fragment the room and strand a player — **ACCEPTED FOR NOW**
+
+A ban is always local: no envelope is sent, no other peer is told, and the ban list is never
+gossiped. However, a ban does change the banner's signed roster claim. Because confirmation
+requires mutual inclusion, excluding one being can prevent the full roster from confirming.
+Each client then chooses the largest mutually agreeing set containing itself, with the
+existing lowest-ID / lowest-hash tie-break.
+
+With five players A–E, if A bans B:
+
+- A's largest set is `A + C + D + E`.
+- B's largest set is `B + C + D + E`.
+- The other three see two equal-size sets and pick one by tie-break.
+- The losing side is stranded alone and cannot start a 2+ game.
+
+So a ban can indirectly remove the banned player from the room's main game, even though
+nobody else banned them. The reverse is also possible: if the tie-break favors B, A is the
+one stranded. In a two-player room, banning the only other player necessarily ends the game
+because no two-player confirmed set remains.
+
+This is not a protocol-level global ejection and is not a security bug. It is the unavoidable
+cost of both staying in the same game and refusing to validate that player's submissions; a
+valid shared round requires a mutually confirmed roster. The current product decision is to
+keep the local-roster behavior and treat it as a known tradeoff.
+
+Options if this becomes a problem:
+
+1. Warn explicitly in the in-room ban confirmation that the room may split or end.
+2. Disable in-room bans; require leaving the room before the ban takes effect.
+3. Defer the ban until the banner leaves the room, so the current roster is unchanged.
+4. Add a spectator mode where the banner stays but leaves the game, which still changes the
+   game roster and needs its own rules.
+
+### B2. Roster tie-break is locale-sensitive — **FIXED**
+
+`compareRoster()` used `localeCompare()`, and `sortedRoster()` used it to build the candidate
+universe. The spec says the tie-break uses the lowest canonical being ID, which must be a
+locale-independent code-unit comparison. Both now compare ID strings by code unit. A
+regression test covers two equal-size sets where locale ordering would choose the wrong side.
+Peers in different locales now choose the same equal-size confirmed set during a divergence.
+
+### B3. Record-body canonical sorting still uses localeCompare — **OPEN**
+
+`recordBody()` sorts seal authors, reveal authors, score rows, and envelope authors/signatures
+with `localeCompare()`. Those arrays feed the canonical JSON and the SHA-256 record digest.
+Peers in different locales can therefore compute different digests for the same record and
+reject each other's witness offers. Migrate these canonical sorts to the same code-unit
+comparison. This changes new record digests, so treat it as a record-format migration:
+existing records remain readable, but new records need the new comparator.
+
 ## 🟡 Low severity / hardening
 
 | # | Issue | Location |

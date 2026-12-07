@@ -3044,11 +3044,17 @@ export class MmmmApp {
           ${sorted.map((player) => {
             const direct = player !== self && directPeers.has(player);
             const route = direct ? this.mesh?.routeFor(player) ?? null : null;
+            const canBan =
+              player !== self &&
+              !this.localMaskIds.has(player) &&
+              player !== this.mesh?.seedBeingId &&
+              !this.isBanned(player);
             return `
             <div class="mmmm-player">
               <button class="mmmm-player-id mmmm-player-link" type="button" data-action="open-being" data-id="${escapeAttr(player)}">${escapeHtml(this.beingLabel(player))}${player === self ? ' · me' : ''}</button>
               ${player === self ? '' : this.renderPlayerConnection(player, direct, route)}
               <strong class="mmmm-player-score">${totals.get(player) ?? 0}${this.renderTargetDenominator(target)}</strong>
+              ${canBan ? `<button class="mmmm-chip mmmm-player-ban" type="button" data-action="ban-being" data-id="${escapeAttr(player)}" aria-label="ban being" title="ban being">ban</button>` : ''}
             </div>
           `;
           }).join('')}
