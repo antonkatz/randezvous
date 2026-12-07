@@ -178,9 +178,10 @@ internet base.
   ID stays and the higher room IDs move to it.
 - A game starts automatically with 2+ confirmed players. Players can join until the room is
   full; late joiners enter the next round.
-- A full room splits after its game into two child rooms: 5 players become 2+3, and 7 become
-  3+4. Each child gains two capacity slots and keeps the parent's rules. The parent becomes
-  a dead, read-only record.
+- A full room splits after a normal target game into two child rooms when its confirmed roster
+  is full and its odd capacity is 5–13. 5 players become 2+3, and 7 become 3+4. Each child
+  gains two capacity slots and keeps the parent's rules. A 15-player room cannot split within
+  the 16-seat ceiling and rematches instead. The parent becomes a dead, read-only record.
 - Every round, each player seals one word from the room's word list. Only the hash is
   exchanged at first.
 - The think clock starts at 20 seconds. Each submission adds 10 seconds up to 60 seconds,
@@ -198,6 +199,33 @@ internet base.
   participation is simply being online during the event window.
 - Dead rooms keep their records in the room list but can never be joined and never return to
   the World Map.
+
+### Rosters, splits, and divergence
+
+A room's **confirmed roster** is the largest set of connected players whose latest signed
+roster claims list every other member. Ties go to the set containing the lowest canonical
+being ID, then the lowest roster hash. Roster changes apply at round boundaries: joiners
+start the next round at 0, leavers are removed after the current round, and a leaver in the
+current round counts as no-answer.
+
+If peers cannot converge on one roster, each mutually agreeing subgroup of 2+ may play a
+separate game with its own game ID. These split games are valid records and never merge
+retroactively.
+
+A full room splits into two child rooms only after a normal target game, when the roster is
+full, capacity is odd and between 5 and 13, and both children stay within the 16-seat
+ceiling. The roster is sorted by canonical being ID; the lower half joins one child and the
+upper half the other (5→2+3, 7→3+4). Child IDs are deterministic from the parent ID and child
+index. Children inherit the points target, audio flag, and word list, and gain two seats. A
+15-player room does not split and rematches.
+
+Banning a player removes them from your live roster and current round without ejecting you.
+Play continues if 2+ confirmed players remain; otherwise the normal abandonment/death rules
+apply. The room may still diverge or split rather than include the banned being.
+
+A room dies when it has no confirmed players, or after a game when fewer than 2 remain. A
+round that cannot reach two valid seals for five minutes ends the game as abandoned; clients
+return to the world map and the room becomes dead.
 
 The full game spec is [`docs/mmmm/SPEC.md`](docs/mmmm/SPEC.md). The implementation is
 playable against that spec.

@@ -157,7 +157,8 @@ form around my rules.
 - Creating a room generates a fresh 88-bit room ID and a signed room announcement.
 - Defaults are 5 players and 25 points, with room audio disabled.
 - The creator chooses an odd `maxPlayers` from 5 to 15 and a `pointsTarget` within the
-  allowed bounds. The odd limit is what makes a full room splittable into unequal groups.
+  allowed bounds. Odd capacity makes a full room splittable up to 13; a 15-player room is
+  allowed but cannot split within the 16-seat ceiling.
 - The creator chooses whether the room offers an audio channel. The choice is immutable
   like the rest of the configuration; changing it requires a new room.
 - Every room pins the creator's current dictionary in its immutable configuration. The
@@ -460,7 +461,8 @@ that audio is never forced on me.
 - A newly created room uses an odd `maxPlayers` from 5 to 15 inclusive. The default is 5.
   It counts the creator and every other player. The parser still accepts 2–16 from older
   clients; a room with an even limit or fewer than five seats plays normally but does not
-  split, and fifteen is the highest parent capacity that can produce a sixteen-seat child.
+  split. A fifteen-seat room also cannot split because the 16-seat protocol ceiling leaves
+  no room for two extra child seats; thirteen is the highest parent capacity that can split.
 - `pointsTarget` is an integer from 1 to 1,000 inclusive. The default is 25.
 - `audio` is a boolean that says whether the room offers an optional live audio channel.
   The default is `false`. It never means audio is on: an audio room still starts silent for
