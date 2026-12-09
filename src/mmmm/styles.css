@@ -2271,6 +2271,23 @@ button {
   font-size: clamp(1.8rem, 3.2vw, 2.8rem);
 }
 
+/* The compact rail is too narrow to keep the points beside the room info or
+   the seal action beside its field. Stack the points under the room info and
+   let seal span a full row beneath the input. */
+@media (min-width: 981px) {
+  .mmmm-main.is-playing.is-room-minimized .mmmm-room-head-main {
+    flex-direction: column;
+  }
+
+  .mmmm-main.is-playing.is-room-minimized .mmmm-seal-row {
+    flex-direction: column;
+  }
+
+  .mmmm-main.is-playing.is-room-minimized .mmmm-seal-row .mmmm-button {
+    width: 100%;
+  }
+}
+
 @media (max-width: 980px) {
   .mmmm-main.is-playing {
     display: grid;
