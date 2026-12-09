@@ -245,8 +245,6 @@ interface ActiveRoomState {
   arrivalUntil: number;
   /** Game participants that left the live roster, mapped to their last claim time. */
   absentSince: Map<string, number>;
-  /** Short convergence wait when live game players are not confirmed yet. */
-  abandonAt: number;
   dead: boolean;
   starting: boolean;
   splitting: boolean;
@@ -1336,9 +1334,10 @@ export class MmmmApp {
     // A reload receives cached game traffic before the live roster confirms.
     // Hold the local clock so replay cannot close or abandon the room.
     if (this.now < room.syncingUntil) return;
-    // A reload can briefly drop the room to one confirmed peer. Let
-    // updateRoster apply the reconnect grace instead of ending the game here.
-    if (room.confirmed.length < 2) return;
+    // A reload can briefly drop the room to one confirmed peer. Keep running
+    // while the game roster still holds that peer's exit grace instead of
+    // freezing the round until the room is actually abandoned.
+    if (this.gameRoster(room).length < 2) return;
     // The room has already moved past this round. Wait for the signed
     // round-start instead of timing out or advancing from partial traffic.
     const remoteRound =
@@ -2222,24 +2221,13 @@ export class MmmmApp {
       this.dirty = true;
       this.graphDirty = true;
     }
-    this.refreshExitGrace(room, confirmed, live);
+    this.refreshExitGrace(room, confirmed);
     if (room.game && !room.dead) {
       const gamePlayers = this.gameRoster(room);
       // A dropped player keeps their seat for the exit grace, so this only
       // abandons once the game's effective roster is really below two.
       if (gamePlayers.length < 2 && this.now >= room.arrivalUntil) {
-        const waitingForLivePeer = room.game.players.some(
-          (id) => !this.isBanned(id) && !confirmed.includes(id) && live.has(id),
-        );
-        if (room.abandonAt === 0) {
-          room.abandonAt = this.now + (waitingForLivePeer ? ROSTER_SETTLE_MS : 0);
-          this.dirty = true;
-        }
-        if (this.now >= room.abandonAt) {
-          void this.markRoomDead('abandoned', room.game, this.totalEntries(room.game));
-        }
-      } else {
-        room.abandonAt = 0;
+        void this.markRoomDead('abandoned', room.game, this.totalEntries(room.game));
       }
     }
     this.audio?.setRoster(confirmed);
@@ -2254,7 +2242,6 @@ export class MmmmApp {
   private refreshExitGrace(
     room: ActiveRoomState,
     confirmed: readonly string[],
-    live: ReadonlySet<string>,
   ): void {
     const game = room.game;
     if (!game) {
@@ -2280,7 +2267,7 @@ export class MmmmApp {
     }
     const claims = this.claims.get(room.config.roomId);
     for (const id of game.players) {
-      if (present.has(id) || live.has(id) || this.isBanned(id)) continue;
+      if (present.has(id) || this.isBanned(id)) continue;
       if (room.absentSince.has(id)) continue;
       // The claim map keeps the last receipt time even after the liveness
       // window closes, so the grace is measured from the last heartbeat.
@@ -2649,7 +2636,6 @@ export class MmmmApp {
       syncingUntil: joinedAt + JOIN_SYNC_MS,
       arrivalUntil: joinedAt + ROSTER_LIVE_MS,
       absentSince: new Map(),
-      abandonAt: 0,
       dead: false,
       starting: false,
       splitting: false,
@@ -3395,12 +3381,17 @@ export class MmmmApp {
     }
     const game = room.game;
     const timer = this.phaseTimer(game);
+    const phase = this.phaseStack(game);
     return `
       ${audio}
       <div class="mmmm-round-head">
         <div>
           <p class="mmmm-eyebrow">round ${game.round || 1} · game ${shortId(game.gameId)}</p>
-          <p class="mmmm-phase">${escapeHtml(this.phaseLabel(game))}</p>
+          <div class="mmmm-phase-stack">
+            ${phase.previous ? `<p class="mmmm-phase is-prev">${escapeHtml(phase.previous)}</p>` : ''}
+            <p class="mmmm-phase is-current">${escapeHtml(phase.current)}</p>
+            ${phase.next ? `<p class="mmmm-phase is-next">next: ${escapeHtml(phase.next)}</p>` : ''}
+          </div>
         </div>
         <span class="mmmm-timer ${timer <= 5 ? 'is-urgent' : ''}" data-room-timer>${timer}s</span>
       </div>
@@ -3964,7 +3955,7 @@ export class MmmmApp {
           : this.modal === 'being'
             ? `being:${this.selectedBeingId ?? ''}:${this.worldOnline.has(this.selectedBeingId ?? '') ? 1 : 0}:${this.worldHistory.beings.get(this.selectedBeingId ?? '')?.games ?? 0}`
             : this.modal === 'connection' && this.selectedPair
-              ? `connection:${this.selectedPair.a}|${this.selectedPair.b}:${pairStats?.games ?? 0}:${pairStats?.points ?? 0}:${pairStats?.rounds ?? 0}`
+              ? `connection:${this.selectedPair.a}|${this.selectedPair.b}:${pairStats?.games ?? 0}:${pairStats?.points ?? 0}:${pairStats?.rounds ?? 0}:${pairStats?.words.size ?? 0}`
               : this.modal === 'ban'
                 ? `ban:${this.selectedBeingId ?? ''}`
                 : this.modal === 'bans'
@@ -4137,6 +4128,12 @@ export class MmmmApp {
     const lastPlayed = stats?.lastPlayed
       ? `last together ${new Date(stats.lastPlayed).toLocaleDateString()}`
       : 'no completed game held locally yet';
+    const sharedWords = [...(stats?.words ?? [])].sort(
+      ([leftWord, left], [rightWord, right]) =>
+        right.rounds - left.rounds ||
+        right.lastPlayed - left.lastPlayed ||
+        leftWord.localeCompare(rightWord),
+    );
     return `
       <div class="mmmm-dialog-backdrop" data-action="close-dialog">
         <section class="mmmm-dialog mmmm-being-dialog mmmm-connection-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-connection-title">
@@ -4163,6 +4160,28 @@ export class MmmmApp {
             </div>
           </div>
           <p class="mmmm-muted">Shared points count both beings' points from matching each other across every local record and round receipt. Another being may hold a different history.</p>
+          <div class="mmmm-side-head">
+            <h3>shared words</h3>
+            <span class="mmmm-side-note">${sharedWords.length}</span>
+          </div>
+          ${
+            sharedWords.length === 0
+              ? '<p class="mmmm-muted">No shared word is held locally yet.</p>'
+              : `<ul class="mmmm-shared-words">${sharedWords
+                  .slice(0, 12)
+                  .map(
+                    ([word, shared]) => `
+                      <li class="mmmm-shared-word">
+                        <bdi>${escapeHtml(word)}</bdi>
+                        <span class="mmmm-shared-word-count">${shared.rounds} ${shared.rounds === 1 ? 'round' : 'rounds'}</span>
+                      </li>`,
+                  )
+                  .join('')}</ul>${
+                  sharedWords.length > 12
+                    ? `<p class="mmmm-muted">${sharedWords.length - 12} more ${sharedWords.length - 12 === 1 ? 'word is' : 'words are'} held locally.</p>`
+                    : ''
+                }`
+          }
           <div class="mmmm-side-head">
             <h3>games with both beings</h3>
             <span class="mmmm-side-note">${records.length}</span>
@@ -4508,12 +4527,41 @@ export class MmmmApp {
   }
 
   private phaseLabel(game: LiveGame): string {
-    if (this.waitingForSecondSeal(game)) return 'waiting for a second seal';
-    if (game.phase === 'think') return 'thinking';
-    if (game.phase === 'reveal') return 'revealing';
-    if (game.phase === 'result') return 'round result';
-    if (game.phase === 'final') return 'game over';
-    return 'starting';
+    if (game.phase === 'think') return 'thinking phase';
+    if (game.phase === 'reveal') return 'reveal phase';
+    if (game.phase === 'result') return 'result phase';
+    if (game.phase === 'final') return 'final phase';
+    return 'waiting phase';
+  }
+
+  /** The current phase with the one behind and the one ahead, for the header wheel. */
+  private phaseStack(game: LiveGame): {
+    previous: string | null;
+    current: string;
+    next: string | null;
+  } {
+    const current = this.phaseLabel(game);
+    if (game.phase === 'think') {
+      return {
+        previous: game.round > 1 ? 'result phase' : 'waiting phase',
+        current,
+        next: 'reveal phase',
+      };
+    }
+    if (game.phase === 'reveal') {
+      return { previous: 'thinking phase', current, next: 'result phase' };
+    }
+    if (game.phase === 'result') {
+      return { previous: 'reveal phase', current, next: 'thinking phase' };
+    }
+    if (game.phase === 'final') {
+      return {
+        previous: game.final?.reason === 'target' ? 'reveal phase' : 'thinking phase',
+        current,
+        next: null,
+      };
+    }
+    return { previous: null, current, next: 'thinking phase' };
   }
 }
 

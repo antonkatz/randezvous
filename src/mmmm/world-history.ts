@@ -19,6 +19,13 @@ export interface BeingHistory {
   lastPlayed: number;
 }
 
+export interface SharedWordHistory {
+  /** Rounds in which both beings revealed this normalized word. */
+  rounds: number;
+  /** End time of the most recent local game that contained such a round. */
+  lastPlayed: number;
+}
+
 export interface PairHistory {
   /** Distinct local games in which both beings appeared. */
   games: number;
@@ -31,6 +38,8 @@ export interface PairHistory {
    */
   points: number;
   lastPlayed: number;
+  /** Normalized words both beings revealed together, keyed by the word. */
+  words: Map<string, SharedWordHistory>;
 }
 
 export interface WorldHistory {
@@ -67,7 +76,7 @@ function ensurePair(pairs: Map<string, PairHistory>, left: string, right: string
   const key = pairKey(left, right);
   let stats = pairs.get(key);
   if (!stats) {
-    stats = { games: 0, rounds: 0, points: 0, lastPlayed: 0 };
+    stats = { games: 0, rounds: 0, points: 0, lastPlayed: 0, words: new Map() };
     pairs.set(key, stats);
   }
   return stats;
@@ -201,6 +210,13 @@ export function buildWorldHistory(
               matchContribution(scores.get(left), word) +
               matchContribution(scores.get(right), word);
             pair.lastPlayed = Math.max(pair.lastPlayed, game.endedAt);
+            let sharedWord = pair.words.get(word);
+            if (!sharedWord) {
+              sharedWord = { rounds: 0, lastPlayed: 0 };
+              pair.words.set(word, sharedWord);
+            }
+            sharedWord.rounds += 1;
+            sharedWord.lastPlayed = Math.max(sharedWord.lastPlayed, game.endedAt);
           }
         }
       }

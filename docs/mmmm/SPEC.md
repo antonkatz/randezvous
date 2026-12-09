@@ -127,6 +127,11 @@ can understand the network at a glance and join a room.
 - The map never allows two bodies to overlap, keeping at least a 5 CSS-pixel gap.
 - Selecting a room opens its panel: identifier, game state, configuration, current players,
   and either a join action or its records. Selecting a being opens its full card.
+- While a room is open, its panel is a drawer that slides in over the world map from the
+  right and covers two thirds of the map width. A vertical **minimize** tab on the drawer's
+  left edge collapses the room to a 300px rail, giving the rest of the map back; the tab
+  reads **expand** while the room is minimized. Narrow screens keep the map pinned above the
+  room instead of overlaying it.
 - A semantic room list and the room player lists expose rooms and beings to assistive
   technology.
 - The `/internet/` landing page keeps its existing board and is not replaced by this map.
@@ -864,8 +869,9 @@ that audio is never forced on me.
   weight, so one long history does not swallow the map.
 - Hovering a link highlights it, names the pair, and shows its shared points. Selecting a
   link opens a connection card with both beings, their games together, matched rounds,
-  shared points, last played time, and the local records that include both. Each being in
-  the card opens its being card. The card is local history, never a global truth.
+  shared points, last played time, the normalized words they both revealed, and the local
+  records that include both. Each being in the card opens its being card. The card is local
+  history, never a global truth.
 - A room is a large circle, and only populated rooms are drawn. Room states are distinct:
   - **waiting**: no game yet, fewer than 2 confirmed players;
   - **active**: a game is in progress or 2+ players are present;
@@ -1258,12 +1264,17 @@ family. The local player's row has no connection-path label.
 ## VS-5 — The round
 
 The room view shows **round 4 · 38s** above a large empty word field labelled **your word**.
-The sealed count reads **3 of 4 beings**. After sealing, the field becomes **sealed · waiting
-for the room**. When the round ends, every revealed word appears at once with its player's
-short identifier and local nickname. The five-second reveal shows one card per player and
-does not repeat the words in a grouped result below. Each player's round points are shown
-as **matches × characters** in the round history. Missing reveals read **lost in
-thought**. The clock is text, never a colour-only bar.
+The round header names the phase in a small layered stack: the current phase reads **thinking
+phase**, **reveal phase**, **result phase**, or **final phase**; the finished phase peeks
+above at 30% opacity and one-fifth height, and the coming phase sits below at 50% opacity
+prefixed **next:**. Both neighbours are flattened with a vertical scale and carry a 5px left
+margin. The sealed count reads **3 of 4
+beings**. After sealing, the field becomes **sealed · waiting for the room**. When the round
+ends, every revealed word appears at once with its player's short identifier and local
+nickname. The five-second reveal shows one card per player and does not repeat the words in a
+grouped result below. Each player's round points are shown as **matches × characters** in the
+round history. Missing reveals read **lost in thought**. The clock is text, never a
+colour-only bar.
 
 If the clock expires with fewer than 2 seals, the room holds the round open and reads
 **waiting for a second seal**. A second seal closes the round immediately. A quiet

@@ -30,9 +30,17 @@ test('the world map stays live in a room, and leaving does not auto-rejoin', asy
   if (browserName === 'chromium') {
     const mainBox = await page.locator('.mmmm-main').boundingBox();
     const graphBox = await page.locator('.mmmm-graph-wrap').boundingBox();
-    const roomBox = await roomView.boundingBox();
     expect(mainBox).not.toBeNull();
     expect(graphBox).not.toBeNull();
+    // The drawer slides in, so let its right edge settle against the main box.
+    await expect
+      .poll(async () => {
+        const box = await roomView.boundingBox();
+        if (!box) return Number.POSITIVE_INFINITY;
+        return Math.abs(box.x + box.width - (mainBox!.x + mainBox!.width));
+      })
+      .toBeLessThan(1);
+    const roomBox = await roomView.boundingBox();
     expect(roomBox).not.toBeNull();
     expect(roomBox!.width / mainBox!.width).toBeCloseTo(2 / 3, 1);
     expect(roomBox!.x + roomBox!.width).toBeCloseTo(mainBox!.x + mainBox!.width, 0);

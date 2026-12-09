@@ -583,9 +583,9 @@ not rewrite history without a reason.
     check, and the final board use that effective roster, so a bad connection can rejoin and
     keep playing without losing the round. The grace never adds a being that was not already
     in the game, never exceeds the room's capacity, and never suppresses room death after it
-    expires. A live peer that is merely unconfirmed gets a two-second roster-convergence
-    pause instead of the exit grace. This supersedes decision 86's ten-second room-drop
-    timer. No wire format, record, or stored row changes.
+    expires. A live peer that is merely unconfirmed also keeps its seat for the same window.
+    This supersedes decision 86's ten-second room-drop timer. No wire format, record, or
+    stored row changes.
 
 ## 2026-12-09 — Round history shows its scoring arithmetic
 
@@ -619,3 +619,20 @@ not rewrite history without a reason.
     games, hidden in a dead room, and re-renders with the ordinary room clock, so a player
     can read their own score without scanning the being list. No wire, record, or stored
     data changes.
+93. **The round header layers its phases.** Phase labels end in *phase*: **thinking
+    phase**, **reveal phase**, **result phase**, **final phase**, and **waiting phase**.
+    The previous phase peeks above the current one at 30% opacity and one-fifth height; the
+    next phase sits below at 50% opacity with a **next:** prefix. Both neighbours carry a
+    5px left margin and are flattened with `scaleY(0.2)` rather than rotated in 3D, so the
+    three lines read as stacked phase slips. The label is presentational only and adds no
+    wire, record, or stored data.
+
+## 2026-12-09 — Connection cards list shared words
+
+94. **A connection card lists the words a pair shared.** The card adds a **shared words**
+    section beside the games list. It is built from the same deduplicated round reveals as
+    the matched-round count: each normalized word appears once per round in which both
+    beings revealed it, with the number of such rounds. Words sort by most shared, then
+    most recent, then alphabetically; the card shows the first twelve and a faint line for
+    the rest. The list is local, bidirectional-isolated, and adds no wire, record, or
+    stored data.

@@ -123,10 +123,11 @@ test('a world-map link opens its connection card', async ({ browser }) => {
     await expect(aPage.locator('.mmmm-final')).toBeVisible({ timeout: 30_000 });
     await expect(aPage.locator('.mmmm-record-row').first()).toBeVisible();
 
-    // Leave the room so the record-backed pair is the whole map, then point
-    // the camera at this client. Both beings are teal; the self is the canvas
-    // center, so the farthest teal pixel marks the other end of the link.
-    await leaveRoom(aPage);
+    // Reload with the seed off. The local record still draws the pair, but no
+    // presence or room replay can add ghost bodies around the link. The camera
+    // starts on self, so the farthest teal pixel marks the other endpoint.
+    await aPage.goto('mmmm/?seed=off&noauto');
+    await expect(aPage.locator('.mmmm-graph-head')).toBeVisible();
     await aPage.waitForTimeout(800);
     await aPage.locator('[data-action="recenter-world"]').click();
     const canvas = aPage.locator('#mmmm-graph');
@@ -140,8 +141,8 @@ test('a world-map link opens its connection card', async ({ browser }) => {
       let farthest = -1;
       let foundX = 0;
       let foundY = 0;
-      for (let y = 0; y < node.height; y += 2) {
-        for (let x = 0; x < node.width; x += 2) {
+      for (let y = 0; y < node.height; y += 1) {
+        for (let x = 0; x < node.width; x += 1) {
           const index = (y * node.width + x) * 4;
           const red = pixels[index] ?? 0;
           const green = pixels[index + 1] ?? 0;

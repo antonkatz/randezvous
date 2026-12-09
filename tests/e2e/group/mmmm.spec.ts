@@ -221,8 +221,10 @@ test('a recorded pair opens a connection card from a being card', async ({ brows
     await expect(connectionCard).toContainText('games together');
     await expect(connectionCard).toContainText('matched rounds');
     await expect(connectionCard).toContainText('shared points');
+    await expect(connectionCard).toContainText('shared words');
+    await expect(connectionCard.locator('.mmmm-shared-word').first()).toContainText('meld');
     await expect(connectionCard).toContainText('games with both beings');
-    await expect(connectionCard.locator('.mmmm-record-row')).toHaveCount(1);
+    await expect(connectionCard.locator('.mmmm-record-row').first()).toContainText(/won|draw/);
     await aPage.keyboard.press('Escape');
     await expect(connectionCard).toBeHidden();
     expect(errors).toEqual([]);
@@ -311,6 +313,9 @@ test('a finished game auto-rematches with zero scores', async ({ browser }) => {
   await waitForWordField(bPage);
   await expect(aPage.locator('.mmmm-round-history')).toContainText('round 1');
   await expect(aPage.locator('.mmmm-history-round.is-current')).toContainText('thinking');
+  await expect(aPage.locator('.mmmm-phase.is-current')).toHaveText('thinking phase');
+  await expect(aPage.locator('.mmmm-phase.is-prev')).toHaveText('waiting phase');
+  await expect(aPage.locator('.mmmm-phase.is-next')).toHaveText('next: reveal phase');
   const historyAbovePlayers = await aPage.evaluate(() => {
     const history = document
       .querySelector('.mmmm-game-meta > .mmmm-round-history')
@@ -411,19 +416,27 @@ test('revealed words are direction-isolated and wrap inside the reveal grid', as
 
     await Promise.all(pages.map((page) => seal(page, 'שלום')));
 
+    // Check both reveal boards while they are up. The history assertions below
+    // wait for the round to settle, which would outlive the reveal window if
+    // they ran between the two pages' style checks.
+    await Promise.all(
+      pages.map(async (page) => {
+        const word = page.locator('.mmmm-reveal strong bdi').first();
+        await expect(word).toHaveText('שלום', { timeout: 30_000 });
+        // The live reveal re-renders while the round settles. Poll the computed
+        // style so a snapshot taken mid-render cannot read an empty value.
+        await expect
+          .poll(() => word.evaluate((element) => getComputedStyle(element).unicodeBidi))
+          .toBe('isolate');
+        await expect
+          .poll(() =>
+            word.evaluate((element) => getComputedStyle(element.parentElement!).overflowWrap),
+          )
+          .toBe('anywhere');
+      }),
+    );
+
     for (const page of pages) {
-      const word = page.locator('.mmmm-reveal strong bdi').first();
-      await expect(word).toHaveText('שלום', { timeout: 30_000 });
-      // The live reveal re-renders while the round settles. Poll the computed
-      // style so a snapshot taken mid-render cannot read an empty value.
-      await expect
-        .poll(() => word.evaluate((element) => getComputedStyle(element).unicodeBidi))
-        .toBe('isolate');
-      await expect
-        .poll(() =>
-          word.evaluate((element) => getComputedStyle(element.parentElement!).overflowWrap),
-        )
-        .toBe('anywhere');
       await expect(page.locator('.mmmm-round-history')).toContainText('round 1', {
         timeout: 20_000,
       });

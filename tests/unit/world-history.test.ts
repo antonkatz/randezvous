@@ -157,11 +157,44 @@ describe('MMMM world history', () => {
       ),
     ]);
 
-    expect(history.pairs.get(pairKey('a', 'b'))).toMatchObject({
+    const pair = history.pairs.get(pairKey('a', 'b'));
+    expect(pair).toMatchObject({
       games: 1,
       rounds: 0,
       points: 0,
     });
+    expect(pair?.words.size).toBe(0);
+  });
+
+  it('lists the normalized words a pair shared and counts repeated rounds', () => {
+    const history = buildWorldHistory([
+      record(
+        'g9',
+        ['a', 'b', 'c'],
+        [
+          round(1, ['a', 'b', 'c'], { a: 'Meld', b: 'meld', c: 'cat' }, {
+            a: { matches: 1, points: 4 },
+            b: { matches: 1, points: 4 },
+            c: { matches: 0, points: 0 },
+          }),
+          round(2, ['a', 'b', 'c'], { a: 'meld', b: 'meld', c: 'meld' }, {
+            a: { matches: 2, points: 8 },
+            b: { matches: 2, points: 8 },
+            c: { matches: 2, points: 8 },
+          }),
+        ],
+        { a: 12, b: 12, c: 8 },
+        12_000,
+      ),
+    ]);
+
+    const ab = history.pairs.get(pairKey('a', 'b'));
+    expect([...(ab?.words.keys() ?? [])]).toEqual(['meld']);
+    expect(ab?.words.get('meld')).toMatchObject({ rounds: 2, lastPlayed: 12_000 });
+
+    const ac = history.pairs.get(pairKey('a', 'c'));
+    expect([...(ac?.words.keys() ?? [])]).toEqual(['meld']);
+    expect(ac?.words.get('meld')).toMatchObject({ rounds: 1, lastPlayed: 12_000 });
   });
 
   it('counts a re-stored game once and keeps the latest play time', () => {
