@@ -2254,13 +2254,10 @@ export class MmmmApp {
     let changed = false;
     const present = new Set(confirmed);
     const participants = new Set(game.players);
-    for (const [id, since] of room.absentSince) {
-      if (
-        !participants.has(id) ||
-        present.has(id) ||
-        this.isBanned(id) ||
-        this.now - since >= GAME_EXIT_GRACE_MS
-      ) {
+    for (const [id] of room.absentSince) {
+      // An expired entry is kept as a tombstone so claim pruning cannot give
+      // the same departed seat a fresh grace window later. A return removes it.
+      if (!participants.has(id) || present.has(id) || this.isBanned(id)) {
         room.absentSince.delete(id);
         changed = true;
       }
@@ -2270,9 +2267,9 @@ export class MmmmApp {
       if (present.has(id) || this.isBanned(id)) continue;
       if (room.absentSince.has(id)) continue;
       // The claim map keeps the last receipt time even after the liveness
-      // window closes, so the grace is measured from the last heartbeat.
-      const since = claims?.get(id)?.receivedAt ?? this.now;
-      if (this.now - since >= GAME_EXIT_GRACE_MS) continue;
+      // window closes, so the grace is measured from the last heartbeat. A
+      // claim can arrive just after the clock tick, so clamp to local now.
+      const since = Math.min(this.now, claims?.get(id)?.receivedAt ?? this.now);
       room.absentSince.set(id, since);
       changed = true;
     }

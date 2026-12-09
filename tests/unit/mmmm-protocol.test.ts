@@ -392,6 +392,14 @@ describe('MMMM roster convergence', () => {
     ).toEqual(['a', 'b', 'c']);
   });
 
+  it('treats a claim timestamp just ahead of the clock as recent', () => {
+    const now = 100_000;
+    const absent = new Map([['c', now + 200]]);
+    expect(
+      gameRosterWithGrace(['a', 'b'], ['a', 'b', 'c'], absent, now, 30_000, 5),
+    ).toEqual(['a', 'b', 'c']);
+  });
+
   it('drops an expired exit grace and ignores non-participants', () => {
     const now = 100_000;
     const absent = new Map([

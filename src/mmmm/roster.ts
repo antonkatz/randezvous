@@ -105,7 +105,9 @@ export function gameRosterWithGrace(
   const recent = [...absentSince]
     .filter(
       ([id, since]) =>
-        gamePlayers.has(id) && !roster.has(id) && since <= now && now - since < graceMs,
+        gamePlayers.has(id) &&
+        !roster.has(id) &&
+        Math.max(0, now - since) < graceMs,
     )
     .sort((left, right) => left[1] - right[1] || left[0].localeCompare(right[0]));
   for (const [id] of recent) {
