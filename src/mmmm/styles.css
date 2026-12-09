@@ -812,22 +812,25 @@ button {
 }
 
 /* The neighbouring phases are flat, faint slices above and below the current
-   one: a fifth of its height, offset a few pixels to the right. */
+   one. The previous phase is compressed to a fifth of the height; the next
+   phase gets a little more room at two-fifths. */
 .mmmm-phase.is-prev,
 .mmmm-phase.is-next {
-  height: 0.4rem;
   margin-left: 5px;
   overflow: visible;
-  transform: scaleY(0.2);
   transform-origin: center;
 }
 
 .mmmm-phase.is-prev {
+  height: 0.4rem;
   opacity: 0.3;
+  transform: scaleY(0.2);
 }
 
 .mmmm-phase.is-next {
+  height: 0.8rem;
   opacity: 0.5;
+  transform: scaleY(0.4);
 }
 
 .mmmm-timer {

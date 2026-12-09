@@ -622,10 +622,10 @@ not rewrite history without a reason.
 93. **The round header layers its phases.** Phase labels end in *phase*: **thinking
     phase**, **reveal phase**, **result phase**, **final phase**, and **waiting phase**.
     The previous phase peeks above the current one at 30% opacity and one-fifth height; the
-    next phase sits below at 50% opacity with a **next:** prefix. Both neighbours carry a
-    5px left margin and are flattened with `scaleY(0.2)` rather than rotated in 3D, so the
-    three lines read as stacked phase slips. The label is presentational only and adds no
-    wire, record, or stored data.
+    next phase sits below at 50% opacity and two-fifths height with a **next:** prefix. Both
+    neighbours carry a 5px left margin and are flattened with a vertical scale rather than
+    rotated in 3D, so the three lines read as stacked phase slips. The label is
+    presentational only and adds no wire, record, or stored data.
 
 ## 2026-12-09 — Connection cards list shared words
 

@@ -1266,9 +1266,9 @@ family. The local player's row has no connection-path label.
 The room view shows **round 4 · 38s** above a large empty word field labelled **your word**.
 The round header names the phase in a small layered stack: the current phase reads **thinking
 phase**, **reveal phase**, **result phase**, or **final phase**; the finished phase peeks
-above at 30% opacity and one-fifth height, and the coming phase sits below at 50% opacity
-prefixed **next:**. Both neighbours are flattened with a vertical scale and carry a 5px left
-margin. The sealed count reads **3 of 4
+above at 30% opacity and one-fifth height, and the coming phase sits below at 50% opacity at
+two-fifths height, prefixed **next:**. Both neighbours are flattened with a vertical scale
+and carry a 5px left margin. The sealed count reads **3 of 4
 beings**. After sealing, the field becomes **sealed · waiting for the room**. When the round
 ends, every revealed word appears at once with its player's short identifier and local
 nickname. The five-second reveal shows one card per player and does not repeat the words in a
