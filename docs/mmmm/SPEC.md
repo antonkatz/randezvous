@@ -330,8 +330,8 @@ hang.
   slots and double the points target after the final pause. The parent room becomes dead.
 - Otherwise, if 2+ confirmed players remain, a new game starts automatically with scores
   reset.
-- If fewer than 2 remain, the room becomes dead after a short reconnect grace that lets a
-  reloading peer return.
+- If fewer than 2 remain, the room becomes dead after a 30-second exit grace that lets a
+  reloading or briefly disconnected peer return.
 
 ## US-10 — A dead room keeps its record
 
@@ -563,14 +563,18 @@ that audio is never forced on me.
   - a joiner enters the next round at 0 points;
   - a leaver is removed after the current round;
   - a leaver in the current round is treated as no-answer.
+- A player who stops confirming keeps their game seat for a 30-second exit grace and can
+  still be named in rounds during it. If they reconfirm inside the grace, play continues as
+  if they had not left. Once the grace expires, the ordinary leaver rule applies at the next
+  round boundary.
 - A rejoining client does not start another game while fresh live claims name an existing
   game. It rebuilds the game from available `game-start` and `round-start` traffic, or adopts
   the current game from a live `round-start` when the original start is no longer available.
 - A round that started before the client rejoined is neither finalized nor timed out by the
   rejoining client. The peers present for its start enforce the round rules.
 - If the confirmed roster drops below 2 during a game, the game ends as abandoned after the
-  reconnect grace and the room becomes dead. A peer that reconfirms inside the grace keeps
-  the game alive.
+  30-second exit grace and the room becomes dead. A peer that reconfirms inside the grace
+  keeps the game alive.
 - No passive membership exists. A being is listed in a room only while it is an active
   player there. Historical room memberships live in records.
 
@@ -601,7 +605,7 @@ that audio is never forced on me.
 - The winner is the player with the highest total. An exact tie for the highest total is a
   draw. There is no extra round.
 - If the confirmed roster drops below 2 during a game, the game ends as abandoned after the
-  reconnect grace. No winner is declared for that game.
+  30-second exit grace. No winner is declared for that game.
 - A round that has fewer than 2 valid seals for 5 minutes after its canonical round start
   ends the game as abandoned. No winner is declared.
 - A timeout empties the room immediately. There is no final pause or rematch. Every client
@@ -797,7 +801,7 @@ that audio is never forced on me.
 - A record may be incomplete if this peer missed traffic. It is still this peer's local
   record.
 - Records are stored in IndexedDB and survive reloads. A dead room's records persist until
-  site data is cleared or the user removes them.
+  the local archive bound evicts the oldest, site data is cleared, or the user removes them.
 - A record is not authoritative. It is evidence. Witness signatures attest that another
   peer verified it.
 - The world map uses recorded participants, including the in-progress game's recorded
@@ -858,6 +862,10 @@ that audio is never forced on me.
   stored points earned from that match. Games and rounds with the same room, game, and round
   ID count once. The link's width, opacity, and spring strength grow with a log-scaled
   weight, so one long history does not swallow the map.
+- Hovering a link highlights it, names the pair, and shows its shared points. Selecting a
+  link opens a connection card with both beings, their games together, matched rounds,
+  shared points, last played time, and the local records that include both. Each being in
+  the card opens its being card. The card is local history, never a global truth.
 - A room is a large circle, and only populated rooms are drawn. Room states are distinct:
   - **waiting**: no game yet, fewer than 2 confirmed players;
   - **active**: a game is in progress or 2+ players are present;
@@ -878,8 +886,10 @@ that audio is never forced on me.
   not return.
 - Selecting a room opens its panel. An open room offers **join**. A full room explains that
   it is full. A record-backed dead room opens its records from the semantic room list.
-- The map supports keyboard selection through a semantic room list, and room player lists
-  open the same being cards. The canvas is not the only way to reach a room or a being.
+- The map supports keyboard selection through a semantic room list; room player lists and
+  record score rows open the same being cards. A being card lists that being's local
+  connections, so a link can be reached and read without the canvas. The canvas is not the
+  only way to reach a room, a being, or a connection.
 - The map is absent from `/internet/`; the base landing page is unchanged.
 - The map survives room, presence, and record updates without reloading the page.
 - The map remains visible while a room is open: a side pane beside the scrolling room on
@@ -987,10 +997,14 @@ that audio is never forced on me.
 - Accepted `maxPlayers` is 2–16; new rooms use an odd limit from 5 to 15.
   `pointsTarget` is 1–1,000.
 - A round roster is at most `maxPlayers`.
-- At most 512 room announcements, 512 roster claims, and 512 game records are retained per
-  client. Oldest inactive entries evict first.
-- At most 8,192 completed-round receipts are retained per client, evicting the oldest
+- At most 512 room announcements and 512 roster claims are retained per client, evicting the
+  oldest inactive entries first.
+- Each client retains at most 128 MiB and 65,536 game records, evicting the oldest
   `endedAt` first.
+- Each client retains at most 128 MiB and 65,536 rows of completed-round receipts, evicting
+  the oldest `endedAt` first.
+- The seed's opaque MMMM relay cache retains at most 128 MiB and 65,536 envelopes, evicting
+  the oldest first. It never parses game bodies.
 - A record body is at most 512 KiB and at most 64 chunks.
 - A client accepts at most one room announcement refresh per room per 30 seconds per
   author.
@@ -1234,7 +1248,9 @@ after joining. A waiting room explains that a game starts automatically at 2+ pl
 Current game rounds and witness-signed records are linked from the panel. The player list is
 headed **beings**, with a one-line explanation that one being is one browser identity. A
 large target card reads **15 points to win** above the scores, and every being's total is
-shown against it as **7 / 15**. Each player row shows `direct` when this client has an open
+shown against it as **7 / 15**. A square score box in the room header shows the local
+being's own total as **your points · 7 · of 15 to win**, so a player can read their score
+without scanning the being list. Each player row shows `direct` when this client has an open
 direct WebRTC data channel to that player, otherwise `relay` when the player is reachable
 through relayed roster claims. A direct row may add the coarse `v4`, `v6`, or `hidden` path
 family. The local player's row has no connection-path label.
@@ -1244,8 +1260,9 @@ family. The local player's row has no connection-path label.
 The room view shows **round 4 · 38s** above a large empty word field labelled **your word**.
 The sealed count reads **3 of 4 beings**. After sealing, the field becomes **sealed · waiting
 for the room**. When the round ends, every revealed word appears at once with its player's
-short identifier and local nickname. Matching groups are grouped together. Each player's
-round points are shown as **matches × characters**. Missing reveals read **lost in
+short identifier and local nickname. The five-second reveal shows one card per player and
+does not repeat the words in a grouped result below. Each player's round points are shown
+as **matches × characters** in the round history. Missing reveals read **lost in
 thought**. The clock is text, never a colour-only bar.
 
 If the clock expires with fewer than 2 seals, the room holds the round open and reads

@@ -19,7 +19,8 @@ test('the world map stays live in a room, and leaving does not auto-rejoin', asy
   const firstRoomId = await waitForRoom(page);
   expect(firstRoomId).not.toBe('');
 
-  // The map is still on screen, beside the room panel rather than hidden behind it.
+  // The world map stays live behind the room drawer, which covers the right
+  // two thirds of the map and leaves the world visible on the left.
   const canvas = page.locator('#mmmm-graph');
   const roomView = page.locator('[data-region="room"]');
   await expect(page.locator('[data-region="landing"]')).toBeVisible();
@@ -27,11 +28,27 @@ test('the world map stays live in a room, and leaving does not auto-rejoin', asy
   await expect(roomView).toBeVisible();
 
   if (browserName === 'chromium') {
+    const mainBox = await page.locator('.mmmm-main').boundingBox();
     const graphBox = await page.locator('.mmmm-graph-wrap').boundingBox();
     const roomBox = await roomView.boundingBox();
+    expect(mainBox).not.toBeNull();
     expect(graphBox).not.toBeNull();
     expect(roomBox).not.toBeNull();
-    expect(roomBox!.x).toBeGreaterThan(graphBox!.x + graphBox!.width - 2);
+    expect(roomBox!.width / mainBox!.width).toBeCloseTo(2 / 3, 1);
+    expect(roomBox!.x + roomBox!.width).toBeCloseTo(mainBox!.x + mainBox!.width, 0);
+    expect(roomBox!.x).toBeLessThan(graphBox!.x + graphBox!.width);
+    expect(roomBox!.x).toBeGreaterThan(graphBox!.x);
+
+    // Minimizing leaves the drawer a 300px rail and gives the rest to the map.
+    await page.getByRole('button', { name: 'minimize room drawer' }).click();
+    await expect(page.getByRole('button', { name: 'expand room drawer' })).toBeVisible();
+    await expect
+      .poll(() => roomView.evaluate((element) => element.getBoundingClientRect().width))
+      .toBeCloseTo(300, 0);
+    await page.getByRole('button', { name: 'expand room drawer' }).click();
+    await expect
+      .poll(() => roomView.evaluate((element) => element.getBoundingClientRect().width))
+      .toBeCloseTo(roomBox!.width, 0);
   }
 
   // Creating a room from the map exits the current room and opens the new one.

@@ -3,6 +3,7 @@ import {
   isGameRecord,
   isRoundReceipt,
   recordSize,
+  roundReceiptSize,
   type GameRecord,
   type RoundReceipt,
 } from './record';
@@ -13,9 +14,14 @@ const RECORD_STORE = 'records';
 const ROUND_RECEIPT_STORE = 'roundReceipts';
 const DEAD_ROOM_STORE = 'deadRooms';
 const REGISTRATION_STORE = 'registrations';
-const MAX_STORED_RECORDS = 512;
-export const MAX_STORED_ROUND_RECEIPTS = 8_192;
+const MAX_STORED_RECORDS = 65_536;
+export const MAX_STORED_RECORD_BYTES = 128 * 1024 * 1024;
+export const MAX_STORED_ROUND_RECEIPTS = 65_536;
+export const MAX_STORED_ROUND_RECEIPT_BYTES = 128 * 1024 * 1024;
 const MAX_STORED_DEAD_ROOMS = 512;
+let recordBytes = 0;
+let recordCount = 0;
+let roundReceiptBytes = 0;
 
 export interface DeadRoomRecord {
   roomId: string;
@@ -73,12 +79,37 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
   });
 }
 
+function recordStorageSize(record: GameRecord): number {
+  return new TextEncoder().encode(JSON.stringify(record)).length;
+}
+
 export async function loadRecords(): Promise<GameRecord[]> {
   const db = await openDb();
   const rows = (await request(
     db.transaction(RECORD_STORE, 'readonly').objectStore(RECORD_STORE).getAll(),
   )) as unknown[];
-  return rows.filter(isGameRecord).sort((left, right) => right.endedAt - left.endedAt);
+  const records = rows.filter(isGameRecord).sort((left, right) => right.endedAt - left.endedAt);
+  const kept: GameRecord[] = [];
+  const removed: string[] = [];
+  let bytes = 0;
+  for (const record of records) {
+    const size = recordStorageSize(record);
+    if (kept.length >= MAX_STORED_RECORDS || bytes + size > MAX_STORED_RECORD_BYTES) {
+      removed.push(record.digest);
+      continue;
+    }
+    kept.push(record);
+    bytes += size;
+  }
+  if (removed.length > 0) {
+    const tx = db.transaction(RECORD_STORE, 'readwrite');
+    const store = tx.objectStore(RECORD_STORE);
+    for (const digest of removed) store.delete(digest);
+    await transactionDone(tx);
+  }
+  recordBytes = bytes;
+  recordCount = kept.length;
+  return kept;
 }
 
 export async function saveRecord(record: GameRecord): Promise<void> {
@@ -87,23 +118,43 @@ export async function saveRecord(record: GameRecord): Promise<void> {
   }
   const db = await openDb();
   const tx = db.transaction(RECORD_STORE, 'readwrite');
-  tx.objectStore(RECORD_STORE).put(record);
+  const store = tx.objectStore(RECORD_STORE);
+  const old = (await request(store.get(record.digest))) as GameRecord | undefined;
+  store.put(record);
   await transactionDone(tx);
+  const oldSize = old && isGameRecord(old) ? recordStorageSize(old) : 0;
+  if (!old) recordCount += 1;
+  recordBytes = Math.max(0, recordBytes - oldSize + recordStorageSize(record));
   await trimRecords();
 }
 
 async function trimRecords(): Promise<void> {
+  if (recordCount <= MAX_STORED_RECORDS && recordBytes <= MAX_STORED_RECORD_BYTES) return;
   const db = await openDb();
   const rows = (await request(
     db.transaction(RECORD_STORE, 'readonly').objectStore(RECORD_STORE).getAll(),
-  )) as GameRecord[];
-  if (rows.length <= MAX_STORED_RECORDS) return;
-  rows.sort((left, right) => left.endedAt - right.endedAt);
-  const remove = rows.slice(0, rows.length - MAX_STORED_RECORDS);
-  const tx = db.transaction(RECORD_STORE, 'readwrite');
-  const store = tx.objectStore(RECORD_STORE);
-  for (const record of remove) store.delete(record.digest);
-  await transactionDone(tx);
+  )) as unknown[];
+  const records = rows.filter(isGameRecord).sort((left, right) => right.endedAt - left.endedAt);
+  const kept: GameRecord[] = [];
+  const removed: string[] = [];
+  let bytes = 0;
+  for (const record of records) {
+    const size = recordStorageSize(record);
+    if (kept.length >= MAX_STORED_RECORDS || bytes + size > MAX_STORED_RECORD_BYTES) {
+      removed.push(record.digest);
+      continue;
+    }
+    kept.push(record);
+    bytes += size;
+  }
+  if (removed.length > 0) {
+    const tx = db.transaction(RECORD_STORE, 'readwrite');
+    const store = tx.objectStore(RECORD_STORE);
+    for (const digest of removed) store.delete(digest);
+    await transactionDone(tx);
+  }
+  recordBytes = bytes;
+  recordCount = kept.length;
 }
 
 export async function loadRoundReceipts(): Promise<RoundReceipt[]> {
@@ -111,18 +162,69 @@ export async function loadRoundReceipts(): Promise<RoundReceipt[]> {
   const rows = (await request(
     db.transaction(ROUND_RECEIPT_STORE, 'readonly').objectStore(ROUND_RECEIPT_STORE).getAll(),
   )) as unknown[];
-  return rows
+  const receipts = rows
     .filter(isRoundReceipt)
     .sort((left, right) => right.endedAt - left.endedAt);
+  const kept: RoundReceipt[] = [];
+  const removed: string[] = [];
+  let bytes = 0;
+  for (const receipt of receipts) {
+    const size = roundReceiptSize(receipt);
+    if (
+      kept.length >= MAX_STORED_ROUND_RECEIPTS ||
+      bytes + size > MAX_STORED_ROUND_RECEIPT_BYTES
+    ) {
+      removed.push(receipt.id);
+      continue;
+    }
+    kept.push(receipt);
+    bytes += size;
+  }
+  if (removed.length > 0) {
+    const tx = db.transaction(ROUND_RECEIPT_STORE, 'readwrite');
+    const store = tx.objectStore(ROUND_RECEIPT_STORE);
+    for (const id of removed) store.delete(id);
+    await transactionDone(tx);
+  }
+  roundReceiptBytes = bytes;
+  return kept;
+}
+
+async function readRoundReceiptBytes(db: IDBDatabase): Promise<number> {
+  const rows = (await request(
+    db.transaction(ROUND_RECEIPT_STORE, 'readonly').objectStore(ROUND_RECEIPT_STORE).getAll(),
+  )) as unknown[];
+  return rows
+    .filter(isRoundReceipt)
+    .reduce((sum, receipt) => sum + roundReceiptSize(receipt), 0);
 }
 
 export async function saveRoundReceipts(receipts: readonly RoundReceipt[]): Promise<void> {
   if (receipts.length === 0) return;
   const db = await openDb();
-  const tx = db.transaction(ROUND_RECEIPT_STORE, 'readwrite');
-  const store = tx.objectStore(ROUND_RECEIPT_STORE);
-  for (const receipt of receipts) store.put(receipt);
-  await transactionDone(tx);
+  if (receipts.length <= 16) {
+    const tx = db.transaction(ROUND_RECEIPT_STORE, 'readwrite');
+    const store = tx.objectStore(ROUND_RECEIPT_STORE);
+    const previous = await Promise.all(
+      receipts.map((receipt) => request(store.get(receipt.id))),
+    );
+    let delta = 0;
+    for (let index = 0; index < receipts.length; index += 1) {
+      const receipt = receipts[index]!;
+      const old = previous[index];
+      delta += roundReceiptSize(receipt);
+      if (isRoundReceipt(old)) delta -= roundReceiptSize(old);
+      store.put(receipt);
+    }
+    await transactionDone(tx);
+    roundReceiptBytes = Math.max(0, roundReceiptBytes + delta);
+  } else {
+    const tx = db.transaction(ROUND_RECEIPT_STORE, 'readwrite');
+    const store = tx.objectStore(ROUND_RECEIPT_STORE);
+    for (const receipt of receipts) store.put(receipt);
+    await transactionDone(tx);
+    roundReceiptBytes = await readRoundReceiptBytes(db);
+  }
   await trimRoundReceipts();
 }
 
@@ -132,32 +234,46 @@ async function trimRoundReceipts(): Promise<void> {
   const done = transactionDone(tx);
   const store = tx.objectStore(ROUND_RECEIPT_STORE);
   const count = await request(store.count());
-  if (count > MAX_STORED_ROUND_RECEIPTS) {
-    let excess = count - MAX_STORED_ROUND_RECEIPTS;
-    const cursorRequest = store.index('endedAt').openCursor();
-    await new Promise<void>((resolve, reject) => {
-      cursorRequest.onerror = () =>
-        reject(cursorRequest.error ?? new Error('Could not trim round receipts.'));
-      cursorRequest.onsuccess = () => {
-        const cursor = cursorRequest.result;
-        if (!cursor || excess <= 0) {
-          resolve();
-          return;
-        }
-        cursor.delete();
-        excess -= 1;
-        cursor.continue();
-      };
-    });
+  if (count <= MAX_STORED_ROUND_RECEIPTS && roundReceiptBytes <= MAX_STORED_ROUND_RECEIPT_BYTES) {
+    await done;
+    return;
   }
+  let remaining = count;
+  let bytes = roundReceiptBytes;
+  const cursorRequest = store.index('endedAt').openCursor();
+  await new Promise<void>((resolve, reject) => {
+    cursorRequest.onerror = () =>
+      reject(cursorRequest.error ?? new Error('Could not trim round receipts.'));
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (
+        !cursor ||
+        (remaining <= MAX_STORED_ROUND_RECEIPTS && bytes <= MAX_STORED_ROUND_RECEIPT_BYTES)
+      ) {
+        resolve();
+        return;
+      }
+      bytes -= roundReceiptSize(cursor.value as RoundReceipt);
+      remaining -= 1;
+      cursor.delete();
+      cursor.continue();
+    };
+  });
+  roundReceiptBytes = Math.max(0, bytes);
   await done;
 }
 
 export async function deleteRecord(digest: string): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(RECORD_STORE, 'readwrite');
-  tx.objectStore(RECORD_STORE).delete(digest);
+  const store = tx.objectStore(RECORD_STORE);
+  const existing = (await request(store.get(digest))) as GameRecord | undefined;
+  store.delete(digest);
   await transactionDone(tx);
+  if (existing && isGameRecord(existing)) {
+    recordBytes = Math.max(0, recordBytes - recordStorageSize(existing));
+    recordCount = Math.max(0, recordCount - 1);
+  }
 }
 
 export async function addRecordWitness(
@@ -171,10 +287,13 @@ export async function addRecordWitness(
   )) as GameRecord | undefined;
   if (!record || !isGameRecord(record)) return null;
   if (record.signatures.some((entry) => entry.author === author)) return record;
+  const previousSize = recordStorageSize(record);
   record.signatures.push({ author, signature });
   const tx = db.transaction(RECORD_STORE, 'readwrite');
   tx.objectStore(RECORD_STORE).put(record);
   await transactionDone(tx);
+  recordBytes = Math.max(0, recordBytes - previousSize + recordStorageSize(record));
+  await trimRecords();
   return record;
 }
 

@@ -106,6 +106,7 @@ button {
 .mmmm-back:focus-visible,
 .mmmm-button:focus-visible,
 .mmmm-chip:focus-visible,
+.mmmm-drawer-tab:focus-visible,
 .mmmm-room-row:focus-visible,
 .mmmm-record-row:focus-visible,
 .mmmm-video-button:focus-visible,
@@ -252,6 +253,90 @@ button {
   font-size: 0.62rem;
   letter-spacing: 0.04em;
   pointer-events: none;
+}
+
+.mmmm-map-legend {
+  position: absolute;
+  top: 0.8rem;
+  left: 0.8rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.28rem 0.7rem;
+  max-width: calc(100% - 1.6rem);
+  padding: 0.36rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  background: rgb(248 244 236 / 82%);
+  color: var(--ink-faint);
+  font-size: 0.6rem;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.mmmm-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+
+.mmmm-legend-being {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex: none;
+  border: 1px solid rgb(47 143 131 / 58%);
+  border-radius: 999px;
+  background: transparent;
+}
+
+.mmmm-legend-being.is-online,
+.mmmm-legend-being.is-self {
+  border-color: rgb(33 104 96 / 92%);
+  background: rgb(47 143 131 / 84%);
+}
+
+.mmmm-legend-being.is-self {
+  box-shadow: 0 0 0 1.5px rgb(232 72 34 / 72%);
+}
+
+.mmmm-legend-room {
+  width: 0.62rem;
+  height: 0.62rem;
+  flex: none;
+  border-radius: 999px;
+}
+
+.mmmm-legend-room.is-waiting {
+  border: 1px solid rgb(21 19 16 / 32%);
+}
+
+.mmmm-legend-room.is-active {
+  position: relative;
+  border: 1.5px solid rgb(21 19 16 / 64%);
+}
+
+.mmmm-legend-room.is-active::after {
+  content: '';
+  position: absolute;
+  top: -1.5px;
+  right: -1.5px;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.mmmm-legend-room.is-full {
+  border: 2px solid rgb(21 19 16 / 82%);
+}
+
+.mmmm-legend-link {
+  width: 0.9rem;
+  height: 1px;
+  flex: none;
+  background: rgb(112 112 108 / 62%);
 }
 
 .mmmm-map-tools {
@@ -611,6 +696,57 @@ button {
   position: relative;
   padding: clamp(1rem, 3vw, 2rem) 0 1.5rem;
   border-bottom: 1px solid var(--line);
+}
+
+.mmmm-room-head-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: clamp(0.8rem, 3vw, 1.6rem);
+}
+
+.mmmm-room-head-copy {
+  min-width: 0;
+}
+
+.mmmm-score-box {
+  display: flex;
+  width: clamp(5.8rem, 7vw, 8rem);
+  aspect-ratio: 1;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12rem;
+  padding: 0.5rem;
+  border: 1px solid rgb(232 72 34 / 40%);
+  border-radius: 1.1rem;
+  background: var(--accent-soft);
+  text-align: center;
+}
+
+.mmmm-score-box-label {
+  color: var(--ink-quiet);
+  font-size: 0.54rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+
+.mmmm-score-box-value {
+  color: var(--accent);
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: clamp(2.5rem, 4.6vw, 3.4rem);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  line-height: 0.85;
+}
+
+.mmmm-score-box-target {
+  color: var(--ink-faint);
+  font-size: 0.58rem;
+  line-height: 1.3;
 }
 
 .mmmm-back {
@@ -1013,6 +1149,37 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+.mmmm-history-calc {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin-top: 0.4rem;
+  color: var(--ink-faint);
+  font-size: 0.64rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.mmmm-history-calc-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.mmmm-history-calc-line > bdi {
+  color: var(--ink-quiet);
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-history-calc-line strong {
+  color: var(--ink-quiet);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 500;
+}
+
 .mmmm-group-meta,
 .mmmm-group-players {
   margin-top: 0.35rem;
@@ -1079,6 +1246,7 @@ button {
   background: transparent;
   color: inherit;
   cursor: pointer;
+  font: inherit;
   text-align: left;
 }
 
@@ -1250,6 +1418,117 @@ button {
   font-family: 'Instrument Serif', Georgia, serif;
   font-size: 1.35rem;
   font-weight: 400;
+}
+
+.mmmm-connection-dialog {
+  width: min(36rem, 100%);
+}
+
+.mmmm-connection-title {
+  font-size: clamp(1.6rem, 4vw, 2.4rem);
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-connection-title em {
+  color: var(--accent);
+  font-style: normal;
+}
+
+.mmmm-connection-ends {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.5rem;
+}
+
+.mmmm-connection-end {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.12rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mmmm-connection-end:hover,
+.mmmm-connection-end:focus-visible {
+  border-color: var(--accent);
+}
+
+.mmmm-connection-emoji {
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+}
+
+.mmmm-connection-name {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 1.15rem;
+  line-height: 1.1;
+}
+
+.mmmm-connection-words {
+  color: var(--ink-faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.62rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-connection-stats {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mmmm-connection-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.mmmm-connection-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 0.2rem 0.7rem;
+  width: 100%;
+  padding: 0.55rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mmmm-connection-row:hover .mmmm-connection-row-name,
+.mmmm-connection-row:focus-visible .mmmm-connection-row-name {
+  color: var(--accent);
+}
+
+.mmmm-connection-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mmmm-connection-row-meta {
+  color: var(--ink-quiet);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mmmm-connection-row-games {
+  color: var(--ink-faint);
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .mmmm-footer a {
@@ -1749,9 +2028,27 @@ button {
     display: none;
   }
 
+  .mmmm-map-legend {
+    top: 0.6rem;
+    left: 0.6rem;
+    gap: 0.24rem 0.55rem;
+    max-width: calc(100% - 1.2rem);
+    padding: 0.3rem 0.5rem;
+    font-size: 0.56rem;
+  }
+
   .mmmm-map-tools {
     right: 0.7rem;
     bottom: 0.7rem;
+  }
+
+  .mmmm-score-box {
+    width: 5.3rem;
+    border-radius: 0.9rem;
+  }
+
+  .mmmm-score-box-value {
+    font-size: 2.3rem;
   }
 
   .mmmm-seal-row {
@@ -1790,8 +2087,10 @@ button {
   }
 }
 
-/* The world map stays on screen while a room is open. The room is a panel
-   beside it, so creating or joining another room is always one click away. */
+/* The world map is the persistent surface. A room opens as a drawer that
+   slides in from the right and covers two thirds of the map, so the world
+   stays visible and one click away. The drawer can collapse to a 300px rail
+   when the map needs more room. */
 .mmmm-app.is-playing {
   height: 100svh;
   min-height: 100svh;
@@ -1808,22 +2107,20 @@ button {
 }
 
 .mmmm-main.is-playing {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(22rem, 38rem);
-  grid-template-rows: minmax(0, 1fr);
-  align-items: stretch;
-  gap: clamp(1rem, 2.5vw, 1.8rem);
+  position: relative;
+  display: block;
   min-height: 0;
+  --room-drawer-width: 66.6667%;
+  --room-drawer-compact-width: 300px;
 }
 
-@media (max-width: 1180px) {
-  .mmmm-main.is-playing {
-    grid-template-columns: minmax(0, 1fr) minmax(21rem, 29rem);
-  }
+.mmmm-main.is-playing.is-room-minimized {
+  --room-drawer-width: var(--room-drawer-compact-width);
 }
 
 .mmmm-main.is-playing .mmmm-landing {
   display: block;
+  height: 100%;
   min-width: 0;
   min-height: 0;
 }
@@ -1850,17 +2147,103 @@ button {
   display: none;
 }
 
+/* Keep the map controls on the uncovered part of the world. */
+.mmmm-main.is-playing .mmmm-map-tools {
+  right: calc(var(--room-drawer-width) + 1rem);
+  transition: right 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* The visible map strip is narrow while the drawer is open, so the hint
+   moves above the controls instead of sharing their row. */
+.mmmm-main.is-playing .mmmm-map-hint {
+  bottom: 3.6rem;
+}
+
 .mmmm-main.is-playing .mmmm-room-view {
-  height: 100%;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  width: var(--room-drawer-width);
   min-width: 0;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   padding: 1.1rem 1.2rem 1.4rem;
-  border: 1px solid var(--line);
-  border-radius: 1.4rem;
-  background: rgb(255 255 255 / 18%);
+  border: 1px solid var(--line-strong);
+  border-right: 0;
+  border-radius: 1.4rem 0 0 1.4rem;
+  background:
+    radial-gradient(circle at 100% 0%, rgb(255 255 255 / 55%), transparent 55%),
+    var(--paper-raised);
+  box-shadow: -28px 0 60px -34px rgb(21 19 16 / 55%);
+  transition: width 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: mmmm-drawer-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes mmmm-drawer-in {
+  from {
+    opacity: 0.35;
+    transform: translateX(100%);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* The tab sits on the drawer's left edge, with vertical text. It rides the
+   edge while the drawer slides, expands, and minimizes. */
+.mmmm-drawer-tab {
+  position: absolute;
+  top: 50%;
+  right: calc(var(--room-drawer-width, 0px) - 1px);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.1rem;
+  padding: 1rem 0.45rem;
+  border: 1px solid var(--line-strong);
+  border-right: 0;
+  border-radius: 0.8rem 0 0 0.8rem;
+  background: var(--paper-raised);
+  box-shadow: -12px 14px 30px -22px rgb(21 19 16 / 65%);
+  color: var(--ink-quiet);
+  cursor: pointer;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  line-height: 1;
+  text-orientation: mixed;
+  text-transform: uppercase;
+  transform: translateY(-50%);
+  transition:
+    right 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 160ms ease,
+    color 160ms ease;
+  writing-mode: vertical-rl;
+  animation: mmmm-drawer-tab-in 220ms ease 180ms both;
+}
+
+.mmmm-drawer-tab:hover {
+  background: var(--paper);
+  color: var(--accent);
+}
+
+@keyframes mmmm-drawer-tab-in {
+  from {
+    opacity: 0;
+    transform: translate(0.4rem, -50%);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(0, -50%);
+  }
 }
 
 .mmmm-main.is-playing .mmmm-room-head {
@@ -1871,32 +2254,16 @@ button {
   font-size: clamp(1.8rem, 3.2vw, 2.8rem);
 }
 
-.mmmm-room-switcher {
-  margin: -0.25rem 0 1rem;
-  padding-bottom: 0.75rem;
-  border-bottom: 1px solid var(--line);
-}
-
-.mmmm-room-switcher summary {
-  cursor: pointer;
-  color: var(--ink-quiet);
-  font-size: 0.68rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.mmmm-room-switcher .mmmm-room-list {
-  margin-top: 0.65rem;
-}
-
 @media (max-width: 980px) {
   .mmmm-main.is-playing {
+    display: grid;
     grid-template-columns: 1fr;
     grid-template-rows: minmax(13rem, 38svh) minmax(0, 1fr);
     gap: 0.8rem;
   }
 
   .mmmm-main.is-playing .mmmm-landing {
+    height: auto;
     padding-block: 0.35rem 0.6rem;
     border-bottom: 1px solid var(--line);
     box-shadow: 0 16px 20px -24px rgb(21 19 16 / 55%);
@@ -1906,15 +2273,42 @@ button {
     height: 100%;
   }
 
+  .mmmm-main.is-playing .mmmm-map-tools {
+    right: 1rem;
+    transition: none;
+  }
+
+  .mmmm-main.is-playing .mmmm-map-hint {
+    bottom: 1rem;
+  }
+
   .mmmm-main.is-playing .mmmm-room-view {
+    position: static;
+    z-index: auto;
+    width: auto;
+    height: 100%;
     min-height: 0;
     padding: 0.9rem 1rem 1.2rem;
+    border: 1px solid var(--line);
+    border-radius: 1.4rem;
+    background: rgb(255 255 255 / 18%);
+    box-shadow: none;
+    transition: none;
+    animation: none;
+  }
+
+  .mmmm-drawer-tab {
+    display: none;
   }
 }
 
 @media (max-width: 620px) {
   .mmmm-main.is-playing {
     grid-template-rows: minmax(11rem, 34svh) minmax(0, 1fr);
+  }
+
+  .mmmm-main.is-playing .mmmm-map-legend {
+    display: none;
   }
 
   .mmmm-app.is-playing .mmmm-footer {

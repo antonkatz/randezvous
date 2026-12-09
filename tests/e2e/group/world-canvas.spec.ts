@@ -98,6 +98,91 @@ async function roundReceipts(
     .sort((left, right) => left.round - right.round);
 }
 
+test('a world-map link opens its connection card', async ({ browser }) => {
+  const contexts = await Promise.all([
+    browser.newContext(),
+    browser.newContext(),
+  ]);
+  await Promise.all(contexts.map((context) => markWelcomeSeen(context)));
+  const [aPage, bPage] = (await Promise.all(
+    contexts.map((context) => context.newPage()),
+  )) as [Page, Page];
+  const errors: string[] = [];
+  for (const page of [aPage, bPage]) {
+    page.on('pageerror', (error) => errors.push(error.message));
+  }
+
+  try {
+    await aPage.emulateMedia({ reducedMotion: 'reduce' });
+    await aPage.goto('mmmm/?noauto');
+    const roomId = await createRoom(aPage, 5, 1);
+    await bPage.goto('mmmm/?noauto');
+    await joinRoom(bPage, roomId);
+    await Promise.all([waitForWordField(aPage), waitForWordField(bPage)]);
+    await Promise.all([seal(aPage, 'meld'), seal(bPage, 'meld')]);
+    await expect(aPage.locator('.mmmm-final')).toBeVisible({ timeout: 30_000 });
+    await expect(aPage.locator('.mmmm-record-row').first()).toBeVisible();
+
+    // Leave the room so the record-backed pair is the whole map, then point
+    // the camera at this client. Both beings are teal; the self is the canvas
+    // center, so the farthest teal pixel marks the other end of the link.
+    await leaveRoom(aPage);
+    await aPage.waitForTimeout(800);
+    await aPage.locator('[data-action="recenter-world"]').click();
+    const canvas = aPage.locator('#mmmm-graph');
+    const target = await canvas.evaluate((element) => {
+      const node = element as HTMLCanvasElement;
+      const context = node.getContext('2d');
+      if (!context) throw new Error('Canvas is unavailable.');
+      const pixels = context.getImageData(0, 0, node.width, node.height).data;
+      const centerX = node.width / 2;
+      const centerY = node.height / 2;
+      let farthest = -1;
+      let foundX = 0;
+      let foundY = 0;
+      for (let y = 0; y < node.height; y += 2) {
+        for (let x = 0; x < node.width; x += 2) {
+          const index = (y * node.width + x) * 4;
+          const red = pixels[index] ?? 0;
+          const green = pixels[index + 1] ?? 0;
+          const blue = pixels[index + 2] ?? 0;
+          if (green > 100 && green > red + 40 && green > blue - 20) {
+            const distance = (x - centerX) ** 2 + (y - centerY) ** 2;
+            if (distance > farthest) {
+              farthest = distance;
+              foundX = x;
+              foundY = y;
+            }
+          }
+        }
+      }
+      const rect = node.getBoundingClientRect();
+      const scale = rect.width / node.width;
+      return {
+        found: farthest > 0,
+        x: ((centerX + foundX) / 2) * scale,
+        y: ((centerY + foundY) / 2) * scale,
+      };
+    });
+    expect(target.found).toBe(true);
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    await aPage.mouse.click(box!.x + target.x, box!.y + target.y);
+
+    const card = aPage.locator('.mmmm-connection-dialog');
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('games together');
+    await expect(card).toContainText('matched rounds');
+    await expect(card).toContainText('shared points');
+    await expect(card).toContainText('8');
+    await aPage.keyboard.press('Escape');
+    await expect(card).toBeHidden();
+    expect(errors).toEqual([]);
+  } finally {
+    await closeContexts(contexts);
+  }
+});
+
 test('two rounds play out and the world canvas is captured', async ({ browser }, testInfo) => {
   const contexts = await Promise.all(
     Array.from({ length: 3 }, () => browser.newContext()),

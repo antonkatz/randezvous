@@ -259,18 +259,19 @@ this work is in the current tree yet.
 - Residual: a record with a valid digest is still only evidence; clients must verify the
   signed envelopes, commitments, and scores.
 
-### S5. Peer record storage can exhaust quota — **PLANNED**
+### S5. Peer record storage can exhaust quota — **PARTIALLY IMPLEMENTED**
 
-- Enforce a byte budget of 200 MB or less, with a 512 KiB per-record maximum. Remove the
-  arbitrary 512-record count cap; evict by oldest `endedAt` when over budget.
-- Pin records for games played by any local mask. The 200 MB budget then applies to archive
+- Current tree: game records are capped at **128 MiB and 65,536 rows**, each record at
+  512 KiB, evicting the oldest `endedAt` first. Round receipts use the same budget. The
+  remaining work is pinning.
+- Pin records for games played by any local mask. The 128 MiB budget then applies to archive
   records only, or the app stops saving new records when owned records alone exceed it;
   never silently evict owned games.
 - Use `navigator.storage.estimate()` to adapt downward and surface whether
   `navigator.storage.persist()` was granted. Persistence is best-effort: private browsing,
   quota pressure, or clearing site data can still remove records.
-- Keep a lightweight metadata index for lazy loading. Do not load the full 200 MB into memory
-  at startup, and do not render unverified or malformed stored records.
+- Keep a lightweight metadata index for lazy loading. Do not load the full 128 MiB archive
+  into memory at startup, and do not render unverified or malformed stored records.
 - When the last record for a dead room is removed, remove the dead-room entry and its graph
   node. If a manifest remains but envelopes are missing, show the record as missing data
   rather than verified.
@@ -290,8 +291,9 @@ the rounds that already scored. The remaining gap is distribution:
 - The seed can cache opaque MMMM envelopes, but it has no record/receipt index. A peer that
   does not know a receipt ID cannot ask for it, and a receipt cached for someone else is
   ignored by target checks.
-- The local cap is 8,192 receipts, evicting the oldest `endedAt` first. Owned or especially
-  close pair history may need pinning or a larger browser quota.
+- The local caps are 128 MiB / 65,536 game records and 128 MiB / 65,536 round receipts,
+  each evicting the oldest `endedAt` first. Owned or especially close pair history may need
+  pinning or a larger browser quota.
 - Final records duplicate their rounds' receipts. A future compaction step must choose
   between deleting covered receipts, retaining them as a local backup, or rolling them into
   a pair ledger without losing evidence.

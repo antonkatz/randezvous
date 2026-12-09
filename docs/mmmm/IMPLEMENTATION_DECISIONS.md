@@ -490,9 +490,9 @@ not rewrite history without a reason.
 77. **A completed round is saved before the game ends.** `computeResult` writes a
     `RoundReceipt` to IndexedDB immediately, keyed by room, game, and round. The receipt
     carries the same roster, seals, reveals, and scores as the eventual `RoundRecord`. The
-    store is capped at 8,192 receipts, evicting the oldest `endedAt` first. A final game
-    record no longer has to arrive for a completed round to survive an early end, timeout,
-    reload, or record trimming.
+    store is capped at 128 MiB and 65,536 rows of serialized receipts, evicting the oldest
+    `endedAt` first. A final game record no longer has to arrive for a completed round to
+    survive an early end, timeout, reload, or record trimming.
 78. **World history merges records and receipts without double counting.** `buildWorldHistory`
     takes final game records plus round receipts. A final record wins for a game's metadata
     and totals; receipts fill in rounds the record does not contain. Games and rounds are
@@ -504,6 +504,13 @@ not rewrite history without a reason.
 79. **Receipts are local-only for now.** No envelope kind, offer, fetch, or seed-side index is
     added. Sharing receipts so another peer can rebuild the same closeness is tracked as C1
     in `ISSUES.md`; until then, the world map remains local and incomplete by axiom.
+80. **The MMMM caches use a 128 MiB budget at every peer.** The seed's opaque game cache
+    holds at most 128 MiB and 65,536 envelopes, evicting the oldest first. Each browser keeps
+    at most 128 MiB and 65,536 game records, evicting the oldest `endedAt` first, and at most
+    128 MiB and 65,536 completed-round receipts, also evicting the oldest `endedAt` first.
+    The general PING/GOING forwarding cache remains 1,024 envelopes and 4 MiB. This buys
+    reconnect and replay headroom without giving the seed an index, parser, or authoritative
+    game state.
 
 ## 2026-12-06 — A reload rejoins the room and live game
 
@@ -558,4 +565,57 @@ not rewrite history without a reason.
     second peer reconfirms first. A waiting room with one player is still not dead, and the
     five-minute round timeout still ends an abandoned game. The ten-second grace gives a
     reloading peer up to eighteen seconds from its last claim to return without losing the
-    room.
+    room. Decision 88 replaces this timer with a thirty-second per-player exit grace.
+
+## 2026-12-09 — The room panel drops its switcher
+
+87. **A room has no in-panel switch-room list.** The open-rooms list in the map sidebar is the
+    path to another room; the room panel shows only the current room. Joining another room
+    still goes through the map's room rows, create-a-room control, and room nodes. No wire
+    format, record, or stored row changes.
+
+## 2026-12-09 — A lost game seat waits thirty seconds
+
+88. **A lost game seat gets a thirty-second exit grace.** When a being in the current game
+    drops out of the live roster, `updateRoster` records its last claim receipt in
+    `ActiveRoomState.absentSince` and keeps it in the game's effective roster for
+    `GAME_EXIT_GRACE_MS` (thirty seconds). The next `round-start`, the below-two abandonment
+    check, and the final board use that effective roster, so a bad connection can rejoin and
+    keep playing without losing the round. The grace never adds a being that was not already
+    in the game, never exceeds the room's capacity, and never suppresses room death after it
+    expires. A live peer that is merely unconfirmed gets a two-second roster-convergence
+    pause instead of the exit grace. This supersedes decision 86's ten-second room-drop
+    timer. No wire format, record, or stored row changes.
+
+## 2026-12-09 — Round history shows its scoring arithmetic
+
+89. **A scored round explains its points below its words.** When at least one player earned
+    points in a finished round, the round record ends with a faint arithmetic line for each
+    scoring word, for example **apple — 2 matches × 5 characters = 10 each**. The calculation
+    sits below the word rows rather than beside the round total, is skipped when the round
+    scored nothing, and is derived from the stored matches, characters, and points rather
+    than adding anything to the wire or record.
+90. **A link is a first-class world-map selection.** Hovering a line highlights it and shows
+    the two labels plus its shared points; selecting it opens a connection card instead of a
+    being or room card. Hit testing gives beings precedence, then links inside a six-CSS-pixel
+    halo widened by the drawn line, then room interiors, so a line stays selectable inside a
+    room without taking the room's whole area. The card reads `buildWorldHistory` and the
+    ordinary local record list; it adds no wire format, record, or stored row. A being card
+    lists up to eight strongest connections (shared points, then last played) as the keyboard
+    path, excluding the seed, banned beings, and untrustable beings, and record score rows
+    open those being cards, so a dead room's history still reaches a pair without the canvas.
+
+## 2026-12-09 — One word board and a top score box
+
+91. **The reveal window shows one word board.** The per-player reveal grid is the only place
+    words appear during the five-second reveal; the grouped-result preview below it is gated
+    by `SHOW_REVEAL_GROUPED_RESULT`, which defaults to false. The renderer and preview
+    scoring stay in the tree so the grouped view can be restored without rebuilding it. The
+    transient result phase still owns the grouped view when a relay delay keeps it on
+    screen, and the round history keeps the per-player words and scoring arithmetic.
+92. **The local score sits in the room header.** A square score box in
+    `.mmmm-room-head-main` reads **your points**, shows the local being's total in large
+    type, and names the target as **of 15 to win**. It is present for waiting and live
+    games, hidden in a dead room, and re-renders with the ordinary room clock, so a player
+    can read their own score without scanning the being list. No wire, record, or stored
+    data changes.

@@ -30,14 +30,21 @@ export interface WorldData {
   links: WorldLink[];
 }
 
+export interface WorldLinkSelection {
+  a: string;
+  b: string;
+}
+
 export interface WorldSelection {
   being: string | null;
   room: string | null;
+  link: WorldLinkSelection | null;
 }
 
 export interface WorldMapOptions {
   onSelectBeing: (beingId: string) => void;
   onSelectRoom: (roomId: string) => void;
+  onSelectLink: (a: string, b: string) => void;
 }
 
 interface BeingNode extends WorldBeing {
@@ -63,10 +70,10 @@ interface ScreenPoint {
   y: number;
 }
 
-interface Hit {
-  kind: 'being' | 'room';
-  id: string;
-}
+type Hit =
+  | { kind: 'being'; id: string }
+  | { kind: 'room'; id: string }
+  | { kind: 'link'; id: string; a: string; b: string };
 
 interface PointerState extends ScreenPoint {
   pointerId: number;
@@ -98,9 +105,10 @@ export class WorldMap {
   private readonly beings = new Map<string, BeingNode>();
   private readonly rooms = new Map<string, RoomNode>();
   private links: WorldLink[] = [];
-  private selected: WorldSelection = { being: null, room: null };
+  private selected: WorldSelection = { being: null, room: null, link: null };
   private hoveredBeing: string | null = null;
   private hoveredRoom: string | null = null;
+  private hoveredLink: string | null = null;
   private frame = 0;
   private width = 0;
   private height = 0;
@@ -260,6 +268,12 @@ export class WorldMap {
     const linksChanged =
       previousLinks.size !== this.links.length ||
       this.links.some((link) => !previousLinks.has(linkKey(link)));
+    if (
+      this.hoveredLink !== null &&
+      !this.links.some((link) => linkKey(link) === this.hoveredLink)
+    ) {
+      this.hoveredLink = null;
+    }
 
     if (!this.cameraReady) {
       const self = this.selfNode();
@@ -296,8 +310,18 @@ export class WorldMap {
   }
 
   setSelected(selected: WorldSelection): void {
-    if (selected.being === this.selected.being && selected.room === this.selected.room) return;
-    this.selected = { ...selected };
+    if (
+      selected.being === this.selected.being &&
+      selected.room === this.selected.room &&
+      sameLink(selected.link, this.selected.link)
+    ) {
+      return;
+    }
+    this.selected = {
+      being: selected.being,
+      room: selected.room,
+      link: selected.link ? { ...selected.link } : null,
+    };
     this.draw();
   }
 
@@ -767,6 +791,8 @@ export class WorldMap {
 
     const focusBeing = this.hoveredBeing ?? this.selected.being;
     const focusRoom = this.selected.room ? this.rooms.get(this.selected.room) : null;
+    const focusLink =
+      this.hoveredLink ?? (this.selected.link ? linkKey(this.selected.link) : null);
     const now = this.reducedMotion ? 0 : performance.now();
     for (const link of this.links) {
       const leftNode = this.beings.get(link.a);
@@ -780,8 +806,11 @@ export class WorldMap {
       ) {
         continue;
       }
+      const active = focusLink !== null && linkKey(link) === focusLink;
       let focused = true;
-      if (focusBeing) {
+      if (focusLink) {
+        focused = active;
+      } else if (focusBeing) {
         focused = link.a === focusBeing || link.b === focusBeing;
       } else if (focusRoom) {
         focused = focusRoom.members.includes(link.a) && focusRoom.members.includes(link.b);
@@ -791,8 +820,13 @@ export class WorldMap {
       ctx.beginPath();
       ctx.moveTo(leftNode.x, leftNode.y);
       ctx.lineTo(rightNode.x, rightNode.y);
-      ctx.strokeStyle = `rgba(112, 112, 108, ${alpha})`;
-      ctx.lineWidth = (0.7 + Math.min(2.3, weight * 0.34)) / zoom;
+      if (active) {
+        ctx.strokeStyle = 'rgba(232, 72, 34, 0.72)';
+        ctx.lineWidth = (1.3 + Math.min(2.3, weight * 0.34)) / zoom;
+      } else {
+        ctx.strokeStyle = `rgba(112, 112, 108, ${alpha})`;
+        ctx.lineWidth = (0.7 + Math.min(2.3, weight * 0.34)) / zoom;
+      }
       ctx.stroke();
     }
 
@@ -859,6 +893,10 @@ export class WorldMap {
       }
       const selected = this.selected.being === being.id;
       const hovered = this.hoveredBeing === being.id;
+      const linkEndpoint = Boolean(
+        this.selected.link &&
+          (being.id === this.selected.link.a || being.id === this.selected.link.b),
+      );
       const pulse = this.reducedMotion
         ? 0.84
         : 0.76 + 0.1 * (0.5 + 0.5 * Math.sin(now / 900 + being.phase));
@@ -887,13 +925,15 @@ export class WorldMap {
         ctx.strokeStyle = 'rgba(232, 72, 34, 0.72)';
         ctx.stroke();
       }
-      if (selected || hovered) {
+      if (selected || hovered || linkEndpoint) {
         ctx.beginPath();
         ctx.arc(being.x, being.y, BEING_RADIUS + 4.5 / zoom, 0, Math.PI * 2);
         ctx.lineWidth = 1.3 / zoom;
         ctx.strokeStyle = selected
           ? 'rgba(232, 72, 34, 0.7)'
-          : 'rgba(21, 19, 16, 0.28)';
+          : linkEndpoint
+            ? 'rgba(232, 72, 34, 0.5)'
+            : 'rgba(21, 19, 16, 0.28)';
         ctx.stroke();
       }
     }
@@ -904,6 +944,38 @@ export class WorldMap {
       const being = this.beings.get(labelBeingId);
       if (being) this.drawTooltip(being);
     }
+    if (!this.hoveredBeing && this.hoveredLink) {
+      const link = this.links.find((entry) => linkKey(entry) === this.hoveredLink);
+      if (link) this.drawLinkTooltip(link);
+    }
+  }
+
+  private drawLinkTooltip(link: WorldLink): void {
+    const left = this.beings.get(link.a);
+    const right = this.beings.get(link.b);
+    if (!left || !right) return;
+    const ctx = this.ctx;
+    const screenX =
+      (((left.x + right.x) / 2 - this.cameraX) * this.zoom + this.width / 2);
+    const screenY =
+      (((left.y + right.y) / 2 - this.cameraY) * this.zoom + this.height / 2 - 12);
+    const points = `${link.points} ${link.points === 1 ? 'shared point' : 'shared points'}`;
+    const label = truncate(`${left.label} ↔ ${right.label} · ${points}`, 64);
+    ctx.font = '12px "DM Sans", system-ui, sans-serif';
+    const width = Math.ceil(ctx.measureText(label).width) + 16;
+    const height = 24;
+    const x = clamp(screenX - width / 2, 4, this.width - width - 4);
+    const y = clamp(screenY - height, 4, this.height - height - 4);
+    roundedRect(ctx, x, y, width, height, 6);
+    ctx.fillStyle = 'rgba(248, 244, 236, 0.96)';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(21, 19, 16, 0.16)';
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(21, 19, 16, 0.82)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + width / 2, y + height / 2 + 0.5);
   }
 
   private drawTooltip(being: BeingNode): void {
@@ -936,6 +1008,7 @@ export class WorldMap {
     this.pointers.set(event.pointerId, { ...point, pointerId: event.pointerId });
     this.hoveredBeing = null;
     this.hoveredRoom = null;
+    this.hoveredLink = null;
     this.suppressSelect = false;
     this.gesture = null;
     this.pinch = null;
@@ -1007,6 +1080,7 @@ export class WorldMap {
       if (!dragged) {
         const hit = this.hitTest(point);
         if (hit?.kind === 'being') this.options.onSelectBeing(hit.id);
+        else if (hit?.kind === 'link') this.options.onSelectLink(hit.a, hit.b);
         else if (hit?.kind === 'room') this.options.onSelectRoom(hit.id);
       }
       this.updateHover(point);
@@ -1039,9 +1113,16 @@ export class WorldMap {
 
   private readonly handlePointerLeave = (): void => {
     if (this.pointers.size > 0) return;
-    if (this.hoveredBeing === null && this.hoveredRoom === null) return;
+    if (
+      this.hoveredBeing === null &&
+      this.hoveredRoom === null &&
+      this.hoveredLink === null
+    ) {
+      return;
+    }
     this.hoveredBeing = null;
     this.hoveredRoom = null;
+    this.hoveredLink = null;
     this.canvas.style.cursor = 'grab';
     this.draw();
   };
@@ -1065,9 +1146,17 @@ export class WorldMap {
     const hit = this.hitTest(point);
     const being = hit?.kind === 'being' ? hit.id : null;
     const room = hit?.kind === 'room' ? hit.id : null;
-    if (being === this.hoveredBeing && room === this.hoveredRoom) return;
+    const link = hit?.kind === 'link' ? hit.id : null;
+    if (
+      being === this.hoveredBeing &&
+      room === this.hoveredRoom &&
+      link === this.hoveredLink
+    ) {
+      return;
+    }
     this.hoveredBeing = being;
     this.hoveredRoom = room;
+    this.hoveredLink = link;
     this.canvas.style.cursor = hit ? 'pointer' : 'grab';
     this.draw();
   }
@@ -1083,6 +1172,14 @@ export class WorldMap {
       }
     }
     if (nearestBeing) return { kind: 'being', id: nearestBeing.id };
+
+    // A link is a thin target, so give it a small screen-space halo. Beings
+    // still win near an endpoint, and a room only wins away from a link.
+    const link = linkAtPoint(this.links, this.beings, world.x, world.y, this.zoom);
+    if (link) {
+      return { kind: 'link', id: linkKey(link), a: link.a, b: link.b };
+    }
+
     for (const room of this.rooms.values()) {
       const distance = Math.hypot(room.x - world.x, room.y - world.y);
       if (distance <= room.radius + 4 / this.zoom) {
@@ -1123,8 +1220,67 @@ function radiusFor(capacity: number, members: number): number {
   return Math.max(46, capacityRadius, fitRadius);
 }
 
-function linkKey(link: WorldLink): string {
+/**
+ * The nearest link under a world-space point, or null. Links get a
+ * screen-space halo so a thin line stays clickable at every zoom.
+ */
+export function linkAtPoint<T extends { x: number; y: number }>(
+  links: readonly WorldLink[],
+  positions: ReadonlyMap<string, T>,
+  x: number,
+  y: number,
+  zoom: number,
+): WorldLink | null {
+  const tolerance = 6 / zoom;
+  let nearest: { link: WorldLink; distance: number } | null = null;
+  for (const link of links) {
+    const left = positions.get(link.a);
+    const right = positions.get(link.b);
+    if (!left || !right) continue;
+    const halfWidth =
+      (0.7 + Math.min(2.3, Math.log1p(link.points) * 0.34)) / zoom / 2;
+    const reach = tolerance + halfWidth;
+    if (
+      x < Math.min(left.x, right.x) - reach ||
+      x > Math.max(left.x, right.x) + reach ||
+      y < Math.min(left.y, right.y) - reach ||
+      y > Math.max(left.y, right.y) + reach
+    ) {
+      continue;
+    }
+    const distance = segmentDistance(x, y, left.x, left.y, right.x, right.y);
+    if (distance > reach) continue;
+    if (!nearest || distance < nearest.distance) nearest = { link, distance };
+  }
+  return nearest?.link ?? null;
+}
+
+function linkKey(link: { a: string; b: string }): string {
   return link.a < link.b ? `${link.a}:${link.b}` : `${link.b}:${link.a}`;
+}
+
+function sameLink(
+  left: { a: string; b: string } | null,
+  right: { a: string; b: string } | null,
+): boolean {
+  if (!left || !right) return left === right;
+  return left.a === right.a && left.b === right.b;
+}
+
+function segmentDistance(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared === 0) return Math.hypot(px - ax, py - ay);
+  const t = clamp(((px - ax) * dx + (py - ay) * dy) / lengthSquared, 0, 1);
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
 function hashedUnit(value: string, salt: number): number {

@@ -86,6 +86,35 @@ function compareRoster(left: readonly string[], right: readonly string[]): numbe
   return left.length - right.length;
 }
 
+/**
+ * Keep recently-lost game participants in the effective game roster for a
+ * grace window. A bad connection can otherwise read as an exit before the
+ * player has a chance to reconnect. The grace never fills more seats than the
+ * room allows and never adds a being that was not already in the game.
+ */
+export function gameRosterWithGrace(
+  confirmed: readonly string[],
+  participants: readonly string[],
+  absentSince: ReadonlyMap<string, number>,
+  now: number,
+  graceMs: number,
+  maxPlayers: number,
+): string[] {
+  const roster = new Set(confirmed);
+  const gamePlayers = new Set(participants);
+  const recent = [...absentSince]
+    .filter(
+      ([id, since]) =>
+        gamePlayers.has(id) && !roster.has(id) && since <= now && now - since < graceMs,
+    )
+    .sort((left, right) => left[1] - right[1] || left[0].localeCompare(right[0]));
+  for (const [id] of recent) {
+    if (roster.size >= maxPlayers) break;
+    roster.add(id);
+  }
+  return sortedRoster([...roster]);
+}
+
 export function rosterKey(players: readonly string[]): string {
   return sortedRoster(players).join(',');
 }

@@ -186,6 +186,51 @@ test('two beings play a game to the target and witness the record', async ({ bro
   await closeContexts([a]);
 });
 
+test('a recorded pair opens a connection card from a being card', async ({ browser }) => {
+  const a = await newMmmmContext(browser);
+  const b = await newMmmmContext(browser);
+  const aPage = await a.newPage();
+  const bPage = await b.newPage();
+  const errors: string[] = [];
+  for (const page of [aPage, bPage]) {
+    page.on('pageerror', (error) => errors.push(error.message));
+  }
+
+  try {
+    await aPage.goto('mmmm/?noauto');
+    const roomId = await createRoom(aPage);
+    await bPage.goto('mmmm/?noauto');
+    await joinRoom(bPage, roomId);
+    await waitForWordField(aPage);
+    await waitForWordField(bPage);
+    await Promise.all([seal(aPage, 'meld'), seal(bPage, 'meld')]);
+
+    await expect(aPage.locator('.mmmm-final')).toBeVisible({ timeout: 30_000 });
+    await expect(aPage.locator('.mmmm-record-row').first()).toBeVisible();
+
+    const opponent = aPage.locator('.mmmm-player-link').filter({ hasNotText: '· me' }).first();
+    await opponent.click();
+    const beingCard = aPage.locator('.mmmm-being-dialog');
+    await expect(beingCard).toContainText('connections');
+    const connection = beingCard.locator('.mmmm-connection-row').first();
+    await expect(connection).toContainText('8 pts');
+    await expect(connection).toContainText('1 round');
+    await connection.click();
+
+    const connectionCard = aPage.locator('.mmmm-connection-dialog');
+    await expect(connectionCard).toContainText('games together');
+    await expect(connectionCard).toContainText('matched rounds');
+    await expect(connectionCard).toContainText('shared points');
+    await expect(connectionCard).toContainText('games with both beings');
+    await expect(connectionCard.locator('.mmmm-record-row')).toHaveCount(1);
+    await aPage.keyboard.press('Escape');
+    await expect(connectionCard).toBeHidden();
+    expect(errors).toEqual([]);
+  } finally {
+    await closeContexts([a, b]);
+  }
+});
+
 test('five beings fill a room, finish a game, and split into two rooms', async ({ browser }) => {
   const { contexts, pages, errors } = await openGroup(browser, 5);
 
@@ -224,7 +269,7 @@ test('five beings fill a room, finish a game, and split into two rooms', async (
 
     const childRoomIds = await Promise.all(
       pages.map(async (page) => {
-        await expect(page.locator('.mmmm-room-sub')).toContainText('7 players · 2 points', {
+        await expect(page.locator('.mmmm-room-sub')).toContainText('7 players max · 2 points', {
           timeout: 30_000,
         });
         return page.locator('.mmmm-room-head[data-room-id]').getAttribute('data-room-id');
@@ -280,6 +325,9 @@ test('a finished game auto-rematches with zero scores', async ({ browser }) => {
   await seal(bPage, 'a');
   await expect(aPage.locator('.mmmm-final')).toBeVisible({ timeout: 30_000 });
   await expect(aPage.locator('.mmmm-round-history')).toContainText('round 1');
+  await expect(aPage.locator('.mmmm-history-calc')).toContainText(
+    '1 match × 1 character = 1 each',
+  );
   await waitForWordField(aPage);
   await waitForWordField(bPage);
   for (const page of [aPage, bPage]) {
@@ -350,7 +398,7 @@ test('relay-only peers confirm through the seed when direct links fail', async (
   await closeContexts([a, b]);
 });
 
-test('revealed words are direction-isolated and wrap inside the result panel', async ({
+test('revealed words are direction-isolated and wrap inside the reveal grid', async ({
   browser,
 }) => {
   const { contexts, pages, errors } = await openGroup(browser, 2);
@@ -364,9 +412,9 @@ test('revealed words are direction-isolated and wrap inside the result panel', a
     await Promise.all(pages.map((page) => seal(page, 'שלום')));
 
     for (const page of pages) {
-      const word = page.locator('.mmmm-group-word bdi').first();
+      const word = page.locator('.mmmm-reveal strong bdi').first();
       await expect(word).toHaveText('שלום', { timeout: 30_000 });
-      // The live result re-renders while the round settles. Poll the computed
+      // The live reveal re-renders while the round settles. Poll the computed
       // style so a snapshot taken mid-render cannot read an empty value.
       await expect
         .poll(() => word.evaluate((element) => getComputedStyle(element).unicodeBidi))

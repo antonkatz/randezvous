@@ -213,6 +213,10 @@ export function roundReceiptsFromRecord(record: GameRecord): RoundReceipt[] {
   );
 }
 
+export function roundReceiptSize(receipt: RoundReceipt): number {
+  return new TextEncoder().encode(JSON.stringify(receipt)).length;
+}
+
 export function isRoundReceipt(value: unknown): value is RoundReceipt {
   if (!value || typeof value !== 'object') return false;
   const receipt = value as Partial<RoundReceipt>;

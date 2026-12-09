@@ -20,6 +20,7 @@ import {
 } from '../../src/mmmm/protocol';
 import {
   confirmedRoster,
+  gameRosterWithGrace,
   mutualRoster,
   relayLivePeers,
   rosterKey,
@@ -381,6 +382,36 @@ describe('MMMM roster convergence', () => {
       ['gone', { receivedAt: now, firstReceivedAt: now }],
     ]);
     expect(relayLivePeers(replay, now, now - 1_000, 8_000, 2_000)).toEqual([]);
+  });
+
+  it('keeps a recently-lost game seat through the exit grace', () => {
+    const now = 100_000;
+    const absent = new Map([['c', now - 29_000]]);
+    expect(
+      gameRosterWithGrace(['a', 'b'], ['a', 'b', 'c'], absent, now, 30_000, 5),
+    ).toEqual(['a', 'b', 'c']);
+  });
+
+  it('drops an expired exit grace and ignores non-participants', () => {
+    const now = 100_000;
+    const absent = new Map([
+      ['c', now - 30_000],
+      ['stranger', now - 1_000],
+    ]);
+    expect(
+      gameRosterWithGrace(['a', 'b'], ['a', 'b', 'c'], absent, now, 30_000, 5),
+    ).toEqual(['a', 'b']);
+  });
+
+  it('never lets exit grace exceed the room capacity', () => {
+    const now = 100_000;
+    const absent = new Map([
+      ['c', now - 20_000],
+      ['d', now - 10_000],
+    ]);
+    expect(
+      gameRosterWithGrace(['a', 'b'], ['a', 'b', 'c', 'd'], absent, now, 30_000, 3),
+    ).toEqual(['a', 'b', 'c']);
   });
 });
 
