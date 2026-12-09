@@ -3490,7 +3490,7 @@ export class MmmmApp {
             <input id="mmmm-word" name="word" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="one word" ${canSeal ? '' : 'disabled'} />
             <button class="mmmm-button" type="submit" ${canSeal ? '' : 'disabled'}>seal</button>
           </div>
-          <p class="mmmm-muted">Only the hash leaves your browser until the reveal.</p>
+          <p class="mmmm-muted">Only the <a class="mmmm-wiki-link" href="https://en.wikipedia.org/wiki/Cryptographic_hash_function" target="_blank" rel="noopener noreferrer" aria-label="Cryptographic hash function on Wikipedia">hash</a> leaves your browser until the reveal.</p>
         </form>
         ${this.renderSealedCount(sealed, game.roundPlayers.length)}
         ${waitNote}
