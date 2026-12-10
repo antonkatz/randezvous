@@ -23,6 +23,9 @@ test('world map pans, recenters on you, and opens your being card', async ({ pag
   const legend = page.locator('.mmmm-map-legend');
   await expect(legend).toBeVisible();
   await expect(legend).toContainText('online');
+  await expect(legend).toContainText('waiting room');
+  await expect(legend).toContainText('active room');
+  await expect(legend).toContainText('full room');
   await expect(legend).toContainText('shared matches');
   const box = await canvas.boundingBox();
   expect(box).not.toBeNull();

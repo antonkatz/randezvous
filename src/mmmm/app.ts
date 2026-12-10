@@ -466,9 +466,9 @@ export class MmmmApp {
                   <span class="mmmm-legend-item" role="listitem" title="online being" aria-label="online being"><span class="mmmm-legend-being is-online" aria-hidden="true"></span>online</span>
                   <span class="mmmm-legend-item" role="listitem" title="offline being" aria-label="offline being"><span class="mmmm-legend-being" aria-hidden="true"></span>offline</span>
                   <span class="mmmm-legend-item" role="listitem" title="your being" aria-label="your being"><span class="mmmm-legend-being is-self" aria-hidden="true"></span>you</span>
-                  <span class="mmmm-legend-item" role="listitem" title="waiting room" aria-label="waiting room"><span class="mmmm-legend-room is-waiting" aria-hidden="true"></span>waiting</span>
-                  <span class="mmmm-legend-item" role="listitem" title="active room" aria-label="active room"><span class="mmmm-legend-room is-active" aria-hidden="true"></span>active</span>
-                  <span class="mmmm-legend-item" role="listitem" title="full room" aria-label="full room"><span class="mmmm-legend-room is-full" aria-hidden="true"></span>full</span>
+                  <span class="mmmm-legend-item" role="listitem" title="waiting room" aria-label="waiting room"><span class="mmmm-legend-room is-waiting" aria-hidden="true"></span>waiting room</span>
+                  <span class="mmmm-legend-item" role="listitem" title="active room" aria-label="active room"><span class="mmmm-legend-room is-active" aria-hidden="true"></span>active room</span>
+                  <span class="mmmm-legend-item" role="listitem" title="full room" aria-label="full room"><span class="mmmm-legend-room is-full" aria-hidden="true"></span>full room</span>
                   <span class="mmmm-legend-item" role="listitem" title="shared recorded match" aria-label="shared recorded match"><span class="mmmm-legend-link" aria-hidden="true"></span>shared matches</span>
                 </div>
                 <p class="mmmm-map-hint" id="mmmm-map-hint">drag to pan · scroll or pinch to zoom · select a link to inspect</p>
