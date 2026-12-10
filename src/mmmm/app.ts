@@ -1035,6 +1035,13 @@ export class MmmmApp {
   ): Promise<void> {
     const room = this.active;
     if (!room || room.dead || room.config.roomId !== payload.roomId) return;
+    const players = payload.players.filter((player) => !this.isBanned(player));
+    if (players.length < 2) return;
+    if (players.length > room.config.maxPlayers) return;
+    const trusted = this.trustedStartRoster(room);
+    if (!trusted.has(envelope.author)) return;
+    if (!players.includes(envelope.author)) return;
+    if (!players.every((player) => trusted.has(player))) return;
     if (room.game) {
       // A reload can replay the next game-start while the previous game is
       // still on its final board. Move to the live game instead of stalling.
@@ -1044,8 +1051,6 @@ export class MmmmApp {
       }
       room.game = null;
     }
-    const players = payload.players.filter((player) => !this.isBanned(player));
-    if (players.length < 2) return;
     const totals = new Map<string, number>();
     for (const player of players) totals.set(player, 0);
     room.game = {
@@ -1093,6 +1098,24 @@ export class MmmmApp {
   private handleRoundStart(envelope: Envelope, payload: RoundStartPayload): void {
     const room = this.active;
     if (!room || room.dead || room.config.roomId !== payload.roomId) return;
+    const players = payload.players.filter((player) => !this.isBanned(player));
+    if (players.length < 2 || players.length > room.config.maxPlayers) return;
+    const trusted = this.trustedStartRoster(room);
+    if (!trusted.has(envelope.author)) return;
+    if (!players.includes(envelope.author)) return;
+    const allowed = new Set(trusted);
+    if (room.game?.gameId === payload.gameId) {
+      for (const player of room.game.players) allowed.add(player);
+    } else {
+      // Adoption and game rollover: a confirmed claim that names this game can
+      // also name a player in its exit grace. The author still has to be
+      // confirmed, so an outsider cannot use this to inject a roster.
+      for (const { beingId, claim } of this.liveRemoteClaimEntries(room.config.roomId)) {
+        if (!trusted.has(beingId) || claim.gameId !== payload.gameId) continue;
+        for (const player of claim.players) allowed.add(player);
+      }
+    }
+    if (!players.every((player) => allowed.has(player))) return;
     let game = room.game;
     if (!game) {
       // A game-start can age out of the relay cache while the game is still
@@ -1122,7 +1145,6 @@ export class MmmmApp {
       this.finalizePreviousRound(game);
       if (this.active?.game?.phase === 'final') return;
     }
-    const players = payload.players.filter((player) => !this.isBanned(player));
     for (const player of players) {
       if (!game.players.includes(player)) {
         game.players.push(player);
@@ -1274,6 +1296,11 @@ export class MmmmApp {
     const room = this.active;
     const game = room?.game;
     if (!room || !game || game.gameId !== payload.gameId) return;
+    const trusted = this.trustedStartRoster(room);
+    if (!trusted.has(envelope.author)) return;
+    if (!game.players.includes(envelope.author)) return;
+    if (!payload.scores.every((entry) => game.players.includes(entry.beingId))) return;
+    if (payload.winner !== null && !game.players.includes(payload.winner)) return;
     if (payload.reason === 'abandoned') {
       if (game.final?.reason !== 'target') {
         await this.markRoomDead('abandoned', game, payload.scores);
@@ -2231,25 +2258,36 @@ export class MmmmApp {
     return highest;
   }
 
-  private updateRoster(): void {
-    const room = this.active;
-    if (!room || room.dead) return;
-    const claimMap = this.claims.get(room.config.roomId) ?? new Map();
-    const live = this.connectedRoomPeers(room.config.roomId);
+  /**
+   * Recompute the confirmed roster from the current claims. The tick-owned
+   * `room.confirmed` can lag behind replay and fresh traffic, so start and end
+   * authorization reads this instead of the stored snapshot.
+   */
+  private freshConfirmed(roomId: string): string[] {
+    if (!this.mask) return [];
+    const claimMap = this.claims.get(roomId) ?? new Map();
+    const live = this.connectedRoomPeers(roomId);
     const claimEntries = [...claimMap].filter(
       ([id]) => !this.isBanned(id) && live.has(id),
     );
     const selfPlayers = sortedRoster([
-      this.mask!.humanId,
+      this.mask.humanId,
       ...claimEntries.map(([id]) => id),
     ]);
     const claims = new Map(claimEntries.map(([id, state]) => [id, state.claim]));
-    const confirmed = confirmedRoster(
-      this.mask!.humanId,
-      selfPlayers,
-      [...live],
-      claims,
-    );
+    return confirmedRoster(this.mask.humanId, selfPlayers, [...live], claims);
+  }
+
+  private trustedStartRoster(room: ActiveRoomState): Set<string> {
+    const trusted = new Set(this.freshConfirmed(room.config.roomId));
+    for (const player of room.confirmed) trusted.add(player);
+    return trusted;
+  }
+
+  private updateRoster(): void {
+    const room = this.active;
+    if (!room || room.dead) return;
+    const confirmed = this.freshConfirmed(room.config.roomId);
     const changed = rosterKey(room.confirmed) !== rosterKey(confirmed);
     if (changed) {
       room.confirmed = confirmed;

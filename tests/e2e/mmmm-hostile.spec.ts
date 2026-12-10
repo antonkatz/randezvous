@@ -354,6 +354,105 @@ test('a late reveal cannot reopen a finished round', async ({ browser }) => {
   }
 });
 
+test('an outsider cannot start a game in an open room', async ({ browser }) => {
+  const victim = await openVictim(browser);
+  const peers: HostilePeer[] = [];
+  try {
+    const roomId = await createRoom(victim.page, 25);
+    const victimId = await readSelfId(victim.page);
+    const attacker = await connectHostilePeer();
+    peers.push(attacker);
+
+    attacker.send(
+      await signGameAt(
+        attacker.identity,
+        {
+          kind: 'game-start',
+          roomId,
+          gameId: randomRendezvousId(),
+          players: [victimId, attacker.identity.humanId],
+          startedAt: Date.now(),
+        },
+        Date.now(),
+      ),
+    );
+    await victim.page.waitForTimeout(750);
+
+    await expect(victim.page.locator('.mmmm-round-head')).toHaveCount(0);
+    await expect(victim.page.locator('#mmmm-word')).toHaveCount(0);
+    await expect(victim.page.locator('.mmmm-waiting')).toContainText(
+      'Waiting for at least one more being.',
+    );
+    expect(victim.errors).toEqual([]);
+  } finally {
+    for (const peer of peers) peer.close();
+    await closeContexts([victim.context]);
+  }
+});
+
+test('an outsider cannot advance a round, inject a player, or end a game', async ({ browser }) => {
+  const victim = await openVictim(browser);
+  const peers: HostilePeer[] = [];
+  let stopRoster: (() => void) | undefined;
+  try {
+    const roomId = await createRoom(victim.page, 100);
+    const victimId = await readSelfId(victim.page);
+    const events: Envelope[] = [];
+    const hostile = await connectHostilePeer((envelope) => events.push(envelope));
+    peers.push(hostile);
+    stopRoster = startRosterHeartbeat(hostile, roomId, [victimId, hostile.identity.humanId]);
+    const game = await waitForGame(victim.page, hostile, roomId, events);
+
+    const attacker = await connectHostilePeer();
+    peers.push(attacker);
+    attacker.send(
+      await signGameAt(
+        attacker.identity,
+        {
+          kind: 'round-start',
+          roomId,
+          gameId: game.gameId,
+          round: 2,
+          players: [victimId, hostile.identity.humanId, attacker.identity.humanId],
+        },
+        Date.now(),
+      ),
+    );
+    attacker.send(
+      await signGameAt(
+        attacker.identity,
+        {
+          kind: 'game-end',
+          roomId,
+          gameId: game.gameId,
+          reason: 'target',
+          scores: [
+            { beingId: attacker.identity.humanId, total: 100 },
+            { beingId: victimId, total: 0 },
+          ],
+          winner: attacker.identity.humanId,
+        },
+        Date.now() + 10,
+      ),
+    );
+    await victim.page.waitForTimeout(750);
+
+    await expect(victim.page.locator('.mmmm-round-head .mmmm-eyebrow')).toContainText('round 1');
+    await expect(victim.page.locator('.mmmm-player')).toHaveCount(2);
+    const playerIds = await victim.page
+      .locator('.mmmm-player-id')
+      .evaluateAll((elements) => elements.map((element) => element.getAttribute('data-id')));
+    expect(playerIds).not.toContain(attacker.identity.humanId);
+    await expect(victim.page.locator('.mmmm-final')).toHaveCount(0);
+    await expect(victim.page.locator('#mmmm-word')).toBeVisible();
+    expect(victim.errors).toEqual([]);
+  } finally {
+    stopRoster?.();
+    for (const peer of peers) peer.close();
+    await closeContexts([victim.context]);
+  }
+});
+
 test('churning roster claims cannot inject an outsider or a fake being', async ({ browser }) => {
   const victim = await openVictim(browser);
   const peers: HostilePeer[] = [];

@@ -684,3 +684,19 @@ not rewrite history without a reason.
     record card. A dead room with no local game record says so, and a live room keeps its
     compact record list. The card reuses the record renderer and adds no wire format,
     record, or stored row.
+
+## 2026-12-09 — Live starts and ends require a confirmed author
+
+99. **Only a confirmed participant can start, advance, or end a live game.** The live
+    `game-start`, `round-start`, and `game-end` handlers now recompute the confirmed roster
+    from the current claims instead of trusting a signed author whose room and game IDs
+    merely match. The author must be in that roster (or the stored confirmed snapshot when
+    the tick has not caught up) and must name itself in the announced roster. A start's
+    players must be confirmed peers or, for a round boundary, current game participants
+    with unexpired exit grace; the roster cannot exceed the room's capacity. A game end's
+    scores and winner must name current game participants. Adopting a game from a buffered
+    `round-start` still requires a live claim that names the game, but only a confirmed
+    author supplies the boundary. Seals and reveals keep their existing round-roster
+    checks. This blocks an outsider who knows the room and game IDs from starting a game,
+    advancing a round, injecting a player, or replacing the result. No wire format, record,
+    or stored row changes.

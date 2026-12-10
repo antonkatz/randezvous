@@ -1,6 +1,6 @@
 # Testing TODO
 
-Last reviewed: 2026-12-09 · version 2.14.4
+Last reviewed: 2026-12-09 · version 2.17.1
 
 This file tracks the gap between the current test suite and a robust,
 adversarial simulation of MMMM games. Product rules still live in
@@ -12,7 +12,7 @@ adversarial simulation of MMMM games. Product rules still live in
 - Playwright group suite — 16 scripted multi-browser games in
   `tests/e2e/group/` (full rooms, splits, rematches, reloads, relay-only play,
   late joining, world canvas).
-- `tests/e2e/mmmm-hostile.spec.ts` — 5 new signed-envelope adversarial games
+- `tests/e2e/mmmm-hostile.spec.ts` — 7 signed-envelope adversarial games
   against a real seed and a real headless WebRTC peer.
 - `tests/e2e/hostile.spec.ts` — 4 base-protocol attack regressions. These do
   not exercise MMMM round rules.
@@ -37,6 +37,9 @@ browser through a natural game start, then inject signed hostile traffic.
       fake beings cannot expand a stable confirmed pair.
 - [x] **Duplication / reordering** — a reveal that arrives before its seal is
       dropped rather than buffered and accepted later.
+- [x] **Start and end authorization** — an outsider cannot publish a
+      `game-start` in an open room or a `round-start`/`game-end` that advances
+      a live game, injects a player, or changes the result.
 
 Run just this suite:
 
@@ -47,12 +50,10 @@ npx playwright test tests/e2e/mmmm-hostile.spec.ts
 
 ## Next — high priority
 
-- [ ] **Authorize game and round starts.** `handleGameStart` and
-      `handleRoundStart` currently trust any signed author whose room/game IDs
-      match. They should require a confirmed participant (with the documented
-      rejoin/adoption exception) and should not accept arbitrary player lists.
-      Add regressions for an outsider publishing a `game-start` in an empty
-      room and a `round-start` that injects a fake player into a live game.
+- [ ] **Round-start timing.** A confirmed griefer can still publish the next
+      round before the current reveal window is due, finalizing the open round
+      with missing words. Validate the round boundary against the local phase
+      and keep multi-round catch-up only on the buffered rejoin path.
 - [ ] **Canonical seal ordering.** FR-7 says the canonical seal is the earliest
       `createdAt`, with ties broken by the lower canonical envelope hash. The
       app currently keeps the first seal it receives. Two peers can disagree
