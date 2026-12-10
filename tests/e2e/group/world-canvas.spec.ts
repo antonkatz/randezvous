@@ -224,9 +224,9 @@ test('two rounds play out and the world canvas is captured', async ({ browser },
 
     await Promise.all([seal(aPage, 'meld'), seal(bPage, 'meld')]);
     for (const page of [aPage, bPage]) {
-      await expect(page.locator('.mmmm-result')).toContainText('2 beings · 4 characters · 4 each', {
-        timeout: 30_000,
-      });
+      const roundTwo = page.locator('.mmmm-history-round').filter({ hasText: 'round 2' });
+      await expect(roundTwo).toContainText('8 points', { timeout: 30_000 });
+      await expect(roundTwo).toContainText('1 match × 4 characters = 4 each');
     }
 
     // Both completed rounds are persisted before the game record exists.

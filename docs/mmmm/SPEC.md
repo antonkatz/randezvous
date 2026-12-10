@@ -572,9 +572,16 @@ that audio is never forced on me.
   still be named in rounds during it. If they reconfirm inside the grace, play continues as
   if they had not left. Once the grace expires, the ordinary leaver rule applies at the next
   round boundary.
-- A rejoining client does not start another game while fresh live claims name an existing
-  game. It rebuilds the game from available `game-start` and `round-start` traffic, or adopts
-  the current game from a live `round-start` when the original start is no longer available.
+- A rejoining client does not start another game while fresh live claims from the confirmed
+  roster name an existing game. It rebuilds the game from available `game-start` and
+  `round-start` traffic, or adopts the current game from a live `round-start` when the
+  original start is no longer available. A live claim from a being outside the confirmed set
+  never vetoes a start.
+- Game traffic received for a known room before the client joins it is kept in a bounded
+  per-room buffer and replayed after joining. The buffer is limited to a small number of
+  rooms, envelopes, and bytes, expires after fifteen minutes, and replays only traffic whose
+  game ID a confirmed claim names. This lets a fresh join rebuild an in-progress game that
+  started before the client entered the room.
 - A round that started before the client rejoined is neither finalized nor timed out by the
   rejoining client. The peers present for its start enforce the round rules.
 - If the confirmed roster drops below 2 during a game, the game ends as abandoned after the
@@ -1250,9 +1257,10 @@ path to other rooms. **leave room** closes the panel and leaves me on the open m
 automatic re-entry. An open room offers
 **join**. A full room says **full** and offers no join action. A dead room shows **dead** and
 opens its records. An audio room explains that audio stays off until the player enables it
-after joining. A waiting room explains that a game starts automatically at 2+ players.
-Current game rounds and witness-signed records are linked from the panel. The player list is
-headed **beings**, with a one-line explanation that one being is one browser identity. A
+after joining. A waiting room explains that a game starts automatically at 2+ players; when
+a confirmed room-mate is already in a game it says so and that the joiner enters the next
+round. Current game rounds and witness-signed records are linked from the panel. The player
+list is headed **beings**, with a one-line explanation that one being is one browser identity. A
 large target card reads **15 points to win** above the scores, and every being's total is
 shown against it as **7 / 15**. A square score box in the room header shows the local
 being's own total as **your points · 7 · of 15 to win**, so a player can read their score

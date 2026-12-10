@@ -1,6 +1,6 @@
 # Testing TODO
 
-Last reviewed: 2026-12-09 · version 2.14.3
+Last reviewed: 2026-12-09 · version 2.14.4
 
 This file tracks the gap between the current test suite and a robust,
 adversarial simulation of MMMM games. Product rules still live in
@@ -8,10 +8,10 @@ adversarial simulation of MMMM games. Product rules still live in
 
 ## Current baseline
 
-- `npm test` — 236 unit/integration tests in 26 files.
-- Playwright group suite — 15 scripted multi-browser games in
+- `npm test` — 248 unit/integration tests in 28 files.
+- Playwright group suite — 16 scripted multi-browser games in
   `tests/e2e/group/` (full rooms, splits, rematches, reloads, relay-only play,
-  world canvas).
+  late joining, world canvas).
 - `tests/e2e/mmmm-hostile.spec.ts` — 5 new signed-envelope adversarial games
   against a real seed and a real headless WebRTC peer.
 - `tests/e2e/hostile.spec.ts` — 4 base-protocol attack regressions. These do

@@ -117,6 +117,27 @@ export function gameRosterWithGrace(
   return sortedRoster([...roster]);
 }
 
+/**
+ * Game IDs a confirmed room-mate reports as active. A live claim from outside
+ * the confirmed set must never veto a start: it may be a stranded peer or a
+ * stale final game that this client cannot reconcile with.
+ */
+export function confirmedGameIds(
+  claims: Iterable<{ beingId: string; gameId: string | null }>,
+  confirmed: readonly string[],
+  selfId: string,
+): string[] {
+  const allowed = new Set(confirmed);
+  const games = new Set<string>();
+  for (const claim of claims) {
+    if (claim.beingId === selfId || !allowed.has(claim.beingId) || claim.gameId === null) {
+      continue;
+    }
+    games.add(claim.gameId);
+  }
+  return [...games];
+}
+
 export function rosterKey(players: readonly string[]): string {
   return sortedRoster(players).join(',');
 }

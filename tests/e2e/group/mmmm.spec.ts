@@ -84,6 +84,27 @@ async function seal(page: Page, word: string): Promise<void> {
   await page.getByRole('button', { name: 'seal', exact: true }).click();
 }
 
+function disableDirectPeers(): void {
+  const Native = window.RTCPeerConnection;
+  let created = 0;
+  window.RTCPeerConnection = class extends Native {
+    constructor(...args: ConstructorParameters<typeof Native>) {
+      super(...args);
+      created += 1;
+      // The first connection is the seed bootstrap. Every later connection
+      // is a direct room peer, so make its negotiation fail.
+      if (created > 1) {
+        this.createOffer = async () => {
+          throw new Error('direct peer link disabled for test');
+        };
+        this.createAnswer = async () => {
+          throw new Error('direct peer link disabled for test');
+        };
+      }
+    }
+  };
+}
+
 async function openGroup(browser: Browser, count: number): Promise<{
   contexts: Awaited<ReturnType<Browser['newContext']>>[];
   pages: Page[];
@@ -179,8 +200,9 @@ test('two beings play a game to the target and witness the record', async ({ bro
 
   await bPage.getByRole('button', { name: '← leave room' }).click();
   await b.close();
+  // The lost game seat keeps its thirty-second exit grace before the room dies.
   await expect(aPage.locator('[data-region="room"]')).toContainText(/dead room|read-only/i, {
-    timeout: 20_000,
+    timeout: 45_000,
   });
   expect(errors).toEqual([]);
   await closeContexts([a]);
@@ -355,26 +377,6 @@ test('relay-only peers confirm through the seed when direct links fail', async (
   const b = await newMmmmContext(browser);
   const aPage = await a.newPage();
   const bPage = await b.newPage();
-  const disableDirectPeers = () => {
-    const Native = window.RTCPeerConnection;
-    let created = 0;
-    window.RTCPeerConnection = class extends Native {
-      constructor(...args: ConstructorParameters<typeof Native>) {
-        super(...args);
-        created += 1;
-        // The first connection is the seed bootstrap. Every later connection
-        // is a direct room peer, so make its negotiation fail.
-        if (created > 1) {
-          this.createOffer = async () => {
-            throw new Error('direct peer link disabled for test');
-          };
-          this.createAnswer = async () => {
-            throw new Error('direct peer link disabled for test');
-          };
-        }
-      }
-    };
-  };
 
   await aPage.addInitScript(disableDirectPeers);
   await bPage.addInitScript(disableDirectPeers);
@@ -401,6 +403,53 @@ test('relay-only peers confirm through the seed when direct links fail', async (
   }
 
   await closeContexts([a, b]);
+});
+
+test('a relay-only joiner replays an in-progress game', async ({ browser }) => {
+  const contexts = await Promise.all(
+    Array.from({ length: 3 }, () => newMmmmContext(browser)),
+  );
+  const [aPage, bPage, cPage] = await Promise.all(contexts.map((context) => context.newPage()));
+  const errors: string[] = [];
+  for (const page of [aPage!, bPage!, cPage!]) {
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.addInitScript(disableDirectPeers);
+  }
+
+  try {
+    await aPage!.goto('mmmm/?noauto');
+    const roomId = await createRoom(aPage!, false, 5, 25);
+    await bPage!.goto('mmmm/?noauto');
+    await joinRoom(bPage!, roomId);
+    await waitForWordField(aPage!);
+    await waitForWordField(bPage!);
+
+    // C loads while the room is already playing. The seed replay happens
+    // before C joins, so only the client-side room buffer can supply the
+    // game-start and round-start that were already broadcast.
+    await cPage!.goto('mmmm/?noauto');
+    const cRow = cPage!.locator(`.mmmm-room-row[data-id="${roomId}"]`);
+    await expect(cRow).toContainText('2/5', { timeout: 20_000 });
+    await joinRoom(cPage!, roomId);
+
+    await expect(cPage!.locator('.mmmm-round-head .mmmm-eyebrow')).toContainText('round 1', {
+      timeout: 10_000,
+    });
+    await expect(cPage!.locator('.mmmm-muted')).toContainText('You are watching this round.');
+
+    for (const page of [aPage!, bPage!, cPage!]) {
+      await expect(page.locator('.mmmm-room-sub')).toContainText('3/5 confirmed', {
+        timeout: 20_000,
+      });
+    }
+
+    // Finishing the open round must put the late joiner into the next one.
+    await Promise.all([seal(aPage!, 'a'), seal(bPage!, 'a')]);
+    await waitForWordField(cPage!);
+    expect(errors).toEqual([]);
+  } finally {
+    await closeContexts(contexts);
+  }
 });
 
 test('revealed words are direction-isolated and wrap inside the reveal grid', async ({

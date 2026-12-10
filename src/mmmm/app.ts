@@ -27,6 +27,7 @@ import { loadMaskState, loadBans, loadVerifications, saveBan, deleteBan, MAX_BAN
 import { stripRelayReceipts } from '../internet/relay-receipts';
 import type { BanRecord, Envelope, MaskRecord, VerificationRecord } from '../internet/types';
 import { AudioChannel, type AudioChannelState } from './audio';
+import { GAME_TRAFFIC_TTL_MS, GameTrafficBuffer } from './game-buffer';
 import {
   formatEventCountdown,
   isEventLive,
@@ -122,6 +123,7 @@ import {
   writeSavedSeal,
 } from './resume';
 import {
+  confirmedGameIds,
   confirmedRoster,
   gameRosterWithGrace,
   mutualRoster,
@@ -288,6 +290,8 @@ export class MmmmApp {
   private rooms = new Map<string, RoomAnnouncement>();
   private roomEnvelopes = new Map<string, Envelope>();
   private claims = new Map<string, Map<string, ClaimState>>();
+  /** Recent game traffic seen before this client rebuilt the room's game. */
+  private readonly gameTraffic = new GameTrafficBuffer();
   private records: GameRecord[] = [];
   private roundReceipts: RoundReceipt[] = [];
   private roundReceiptBytes = 0;
@@ -516,19 +520,16 @@ export class MmmmApp {
     window.addEventListener('keydown', this.handleKeydown);
     window.addEventListener('resize', this.handleViewportChange);
     window.visualViewport?.addEventListener('resize', this.handleViewportChange);
-    this.syncViewportState();
   }
 
-  /** Shorten the pinned map dock while an on-screen keyboard covers the view. */
+  /** Keep the map animation in step with the narrow-screen room layout. */
   private readonly handleViewportChange = (): void => {
-    this.syncViewportState();
+    this.graph?.setVisible(this.mapVisible());
   };
 
-  private syncViewportState(): void {
-    const app = this.root.querySelector<HTMLElement>('.mmmm-app');
-    if (!app) return;
-    const height = window.visualViewport?.height ?? window.innerHeight;
-    app.classList.toggle('is-keyboard', height < window.innerHeight * 0.72);
+  /** The map is hidden while a narrow screen shows only the open room. */
+  private mapVisible(): boolean {
+    return !this.active || !window.matchMedia('(max-width: 980px)').matches;
   }
 
   private startMesh(): void {
@@ -899,7 +900,19 @@ export class MmmmApp {
     if (!this.active && this.savedRoomId === game.roomId) {
       this.maybeRejoinRoom();
     }
-    if (!this.active || this.active.config.roomId !== game.roomId) return;
+    if (!this.active || this.active.config.roomId !== game.roomId) {
+      // The seed replays a room's traffic once, at connection. Keep the game
+      // part until the player actually joins, otherwise a fresh join can miss
+      // the start and wait for a round that already began.
+      this.rememberRoomGame(game, envelope);
+      return;
+    }
+    if (!this.active.dead && !this.active.game) {
+      // The room is active but its game is not rebuilt yet. Keep this traffic
+      // too: a replayed round-start can arrive before the roster claims that
+      // let adoption verify the game, and a later roster tick replays it.
+      this.rememberRoomGame(game, envelope);
+    }
     if (game.kind === 'audio-state') {
       this.audio?.handleState(envelope.author, game, envelope.createdAt);
       return;
@@ -1083,14 +1096,14 @@ export class MmmmApp {
       // A game-start can age out of the relay cache while the game is still
       // live. Join the current game from a signed round-start when room-mates
       // confirm that game ID.
-      if (!this.liveRemoteGames(room.config.roomId).has(payload.gameId)) return;
+      if (!this.liveRemoteGames(room.config.roomId, null).has(payload.gameId)) return;
       this.adoptRemoteGame(room, payload, envelope.createdAt);
       game = room.game;
       if (!game) return;
     } else if (game.gameId !== payload.gameId) {
       // The room moved on to a new game while this client was away.
       if (game.phase !== 'final' || envelope.createdAt < game.finalUntil) return;
-      if (!this.liveRemoteGames(room.config.roomId).has(payload.gameId)) return;
+      if (!this.liveRemoteGames(room.config.roomId, null).has(payload.gameId)) return;
       if (!game.record) void this.saveGameRecordIfNeeded(game.final?.reason ?? 'target', true);
       room.game = null;
       this.adoptRemoteGame(room, payload, envelope.createdAt);
@@ -1664,6 +1677,7 @@ export class MmmmApp {
     room.dead = true;
     room.game = game;
     room.absentSince.clear();
+    this.gameTraffic.clear(room.config.roomId);
     game.phase = 'final';
     if (!game.final || game.final.reason !== 'target') {
       game.final = { winner: null, totals: scores, reason };
@@ -2161,7 +2175,7 @@ export class MmmmApp {
    * Fresh claims from other beings that prove live peer traffic after this
    * client joined. Cache replays are excluded by the heartbeat window.
    */
-  private liveRemoteClaims(roomId: string): ClaimState[] {
+  private liveRemoteClaimEntries(roomId: string): Array<{ beingId: string; claim: RosterClaim }> {
     const claimMap = this.claims.get(roomId);
     if (!claimMap || !this.mask) return [];
     const joinedAt = this.active?.config.roomId === roomId ? this.active.joinedAt : 0;
@@ -2169,25 +2183,48 @@ export class MmmmApp {
       relayLivePeers(claimMap, this.now, joinedAt, ROSTER_LIVE_MS, ROSTER_INTERVAL_MS),
     );
     return [...claimMap]
-      .filter(([id]) => id !== this.mask!.humanId && live.has(id))
-      .map(([, state]) => state);
+      .filter(([id]) => id !== this.mask!.humanId && live.has(id) && !this.isBanned(id))
+      .map(([beingId, state]) => ({ beingId, claim: state.claim }));
   }
 
-  /** Game IDs other confirmed-room beings report as active. */
-  private liveRemoteGames(roomId: string): Set<string> {
-    const games = new Set<string>();
-    for (const state of this.liveRemoteClaims(roomId)) {
-      if (state.claim.gameId !== null) games.add(state.claim.gameId);
+  /**
+   * Game IDs other confirmed-room beings report as active. Claims outside the
+   * confirmed set never veto a start; a stranded peer can keep refreshing an
+   * old game ID forever without being able to play with this room.
+   */
+  private liveRemoteGames(
+    roomId: string,
+    confirmed: readonly string[] | null = this.active?.confirmed ?? [],
+  ): Set<string> {
+    const claims = this.liveRemoteClaimEntries(roomId).map(({ beingId, claim }) => ({
+      beingId,
+      gameId: claim.gameId,
+    }));
+    // Adoption may run during the seed replay, before the roster has caught
+    // up. A fresh live claim is enough to prove the game exists; only the
+    // start veto requires the claimant to be confirmed.
+    if (confirmed === null) {
+      const games = new Set<string>();
+      for (const claim of claims) {
+        if (claim.beingId === this.mask!.humanId || claim.gameId === null) continue;
+        games.add(claim.gameId);
+      }
+      return games;
     }
-    return games;
+    return new Set(confirmedGameIds(claims, confirmed, this.mask!.humanId));
   }
 
-  /** The highest round other beings report for this game, if any. */
-  private liveRemoteRound(roomId: string, gameId: string): number | null {
+  /** The highest round other confirmed beings report for this game, if any. */
+  private liveRemoteRound(
+    roomId: string,
+    gameId: string,
+    confirmed: readonly string[] = this.active?.confirmed ?? [],
+  ): number | null {
+    const allowed = new Set(confirmed);
     let highest: number | null = null;
-    for (const state of this.liveRemoteClaims(roomId)) {
-      if (state.claim.gameId !== gameId || state.claim.round === null) continue;
-      if (highest === null || state.claim.round > highest) highest = state.claim.round;
+    for (const { beingId, claim } of this.liveRemoteClaimEntries(roomId)) {
+      if (!allowed.has(beingId) || claim.gameId !== gameId || claim.round === null) continue;
+      if (highest === null || claim.round > highest) highest = claim.round;
     }
     return highest;
   }
@@ -2231,7 +2268,66 @@ export class MmmmApp {
       }
     }
     this.audio?.setRoster(confirmed);
-    if (!room.game && confirmed.length >= 2) this.maybeStartGame();
+    if (!room.game && confirmed.length >= 2) {
+      this.replayBufferedGame(room, confirmed);
+      this.maybeStartGame();
+    }
+  }
+
+  /**
+   * Rebuild the game a confirmed room-mate is already playing from traffic
+   * received before this client joined. Only a game the confirmed roster
+   * names is replayed; older buffered games are discarded instead of reviving
+   * a finished or abandoned board.
+   */
+  private rememberRoomGame(game: MmmmGamePayload, envelope: Envelope): void {
+    if (!isReplayableGamePayload(game)) return;
+    if (this.savedRoomId !== game.roomId && !this.rooms.has(game.roomId)) return;
+    if (Date.now() - envelope.createdAt > GAME_TRAFFIC_TTL_MS) return;
+    this.gameTraffic.add(game.roomId, game.gameId, envelope, Date.now());
+  }
+
+  private replayBufferedGame(room: ActiveRoomState, confirmed: readonly string[]): void {
+    if (room.game || room.dead) return;
+    const remoteGames = this.liveRemoteGames(room.config.roomId, confirmed);
+    if (remoteGames.size === 0) return;
+    const allowed = new Set(confirmed);
+    const candidates = this.gameTraffic.peek(room.config.roomId, remoteGames, Date.now());
+    if (candidates.length === 0) {
+      this.gameTraffic.clear(room.config.roomId);
+      return;
+    }
+    // Wait until a confirmed author has supplied a boundary. Otherwise a
+    // partial confirmation (say, one of three room-mates) could consume the
+    // buffer and drop the start before its signer joins the confirmed set.
+    const hasBoundary = candidates.some((envelope) => {
+      const game = gameFromEnvelope(envelope);
+      return (
+        (game?.kind === 'game-start' || game?.kind === 'round-start') &&
+        allowed.has(envelope.author)
+      );
+    });
+    if (!hasBoundary) return;
+    const envelopes = candidates.filter((envelope) => {
+      const game = gameFromEnvelope(envelope);
+      if (!game) return false;
+      // Round boundaries and ends must come from the confirmed roster. Seals
+      // and reveals keep their normal round-roster checks inside the handlers.
+      if (game.kind === 'seal' || game.kind === 'reveal') return true;
+      return allowed.has(envelope.author);
+    });
+    this.gameTraffic.clear(room.config.roomId);
+    if (envelopes.length === 0) return;
+    void this.applyBufferedGame(room.config.roomId, envelopes);
+  }
+
+  private async applyBufferedGame(roomId: string, envelopes: readonly Envelope[]): Promise<void> {
+    for (const envelope of envelopes) {
+      const active = this.active;
+      if (!active || active.dead || active.config.roomId !== roomId) return;
+      await this.handleGameEnvelope(envelope, false);
+    }
+    if (this.active?.config.roomId === roomId) this.updateRoster();
   }
 
   /**
@@ -3151,8 +3247,9 @@ export class MmmmApp {
     app?.classList.toggle('is-playing', playing);
     main?.classList.toggle('is-playing', playing);
     main?.classList.toggle('is-room-minimized', minimized);
-    // The world map is the persistent surface. The room opens as a drawer over
-    // it and can collapse to a rail, keeping the map reachable either way.
+    // On wide screens the world map is the persistent surface. The room opens
+    // as a drawer over it and can collapse to a rail. Narrow screens show only
+    // the room while it is open; leaving restores the map.
     if (landing) landing.hidden = false;
     if (room) room.hidden = !playing;
     if (drawerTab) {
@@ -3165,7 +3262,7 @@ export class MmmmApp {
       const label = drawerTab.querySelector<HTMLElement>('[data-region="drawer-tab-label"]');
       if (label) label.textContent = this.roomMinimized ? 'expand' : 'minimize';
     }
-    this.graph?.setVisible(true);
+    this.graph?.setVisible(this.mapVisible());
     const focus = captureFocus();
     const roomScroll = room?.scrollTop ?? 0;
     if (playing) this.renderRoom(room);
@@ -3367,11 +3464,12 @@ export class MmmmApp {
   private renderLiveRoom(room: ActiveRoomState): string {
     const audio = this.renderAudio(room);
     if (!room.game) {
+      const copy = this.waitingRoomCopy(room);
       return `
         ${audio}
         <div class="mmmm-waiting">
-          <p>${room.confirmed.length < 2 ? 'Waiting for at least one more being.' : 'A game starts automatically when the room settles.'}</p>
-          <p class="mmmm-muted">Stay connected. The first two confirmed players start the game. Late players enter the next round.</p>
+          <p>${copy.headline}</p>
+          <p class="mmmm-muted">${copy.detail}</p>
         </div>
         ${this.renderPlayers(room.confirmed, new Map(), room.config.pointsTarget)}
       `;
@@ -3398,6 +3496,26 @@ export class MmmmApp {
         ${this.renderPlayers(game.players, game.totals, room.config.pointsTarget)}
       </div>
     `;
+  }
+
+  private waitingRoomCopy(room: ActiveRoomState): { headline: string; detail: string } {
+    if (room.confirmed.length < 2) {
+      return {
+        headline: 'Waiting for at least one more being.',
+        detail: 'Stay connected. The first two confirmed players start the game.',
+      };
+    }
+    if (this.liveRemoteGames(room.config.roomId, room.confirmed).size > 0) {
+      return {
+        headline: 'A game is already in progress.',
+        detail: 'You join the next round at 0 points. Stay connected.',
+      };
+    }
+    return {
+      headline: 'A game starts automatically when the room settles.',
+      detail:
+        'Stay connected. The first two confirmed players start the game. Late players enter the next round.',
+    };
   }
 
   private renderAudio(room: ActiveRoomState): string {
@@ -4660,6 +4778,21 @@ function sameEnvelope(left: Envelope, right: Envelope): boolean {
     left.author === right.author &&
     left.createdAt === right.createdAt &&
     left.signature === right.signature
+  );
+}
+
+type ReplayableGamePayload = Extract<
+  MmmmGamePayload,
+  { kind: 'game-start' | 'round-start' | 'seal' | 'reveal' | 'game-end' }
+>;
+
+function isReplayableGamePayload(game: MmmmGamePayload): game is ReplayableGamePayload {
+  return (
+    game.kind === 'game-start' ||
+    game.kind === 'round-start' ||
+    game.kind === 'seal' ||
+    game.kind === 'reveal' ||
+    game.kind === 'game-end'
   );
 }
 

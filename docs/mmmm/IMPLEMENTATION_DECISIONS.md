@@ -636,3 +636,21 @@ not rewrite history without a reason.
     most recent, then alphabetically; the card shows the first twelve and a faint line for
     the rest. The list is local, bidirectional-isolated, and adds no wire, record, or
     stored data.
+
+## 2026-12-09 — Late joiners replay the game they missed
+
+95. **A late joiner rebuilds the game from buffered traffic, and only confirmed claims
+    veto a start.** The seed replays a room's MMMM envelopes once, when the mesh connects.
+    A client that joins a room after that replay used to drop its `game-start` and
+    `round-start`, then wait on the “game starts automatically” screen while a room-mate's
+    fresh roster claim kept naming the game. Game traffic for a known room is now retained
+    while the client is outside it, and while it is inside but has not rebuilt the game yet.
+    The per-room buffer is bounded to 8 rooms, 256 envelopes per room, 1 MiB total, and 15
+    minutes; duplicates are ignored and the oldest traffic is evicted first. When the
+    confirmed roster reaches 2+, the client replays only envelopes whose game ID a confirmed
+    claim names, in arrival order. Game starts, round starts, and game ends must be authored
+    by a confirmed being; seals and reveals keep their ordinary round-roster checks. A live
+    claim from outside the confirmed set no longer vetoes a start or gates a round, so a
+    stranded peer's stale game ID cannot wedge the mutually confirmed players. The waiting
+    room distinguishes “settling” from “a game is already in progress; you join the next
+    round.” No wire format, record, or stored row changes.
