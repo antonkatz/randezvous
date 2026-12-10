@@ -1,3 +1,4 @@
+import '../analytics';
 import './ui/styles.css';
 import { RdzApp } from './app';
 

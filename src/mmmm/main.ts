@@ -1,3 +1,4 @@
+import '../analytics';
 import './styles.css';
 import { MmmmApp } from './app';
 

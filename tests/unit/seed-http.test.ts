@@ -178,6 +178,11 @@ describe('seed HTTP request parsing', () => {
       'frame-src https://www.youtube-nocookie.com https://www.youtube.com',
     );
     expect(csp).toContain("img-src 'self' blob: data: https://i.ytimg.com");
+    // PostHog analytics uses the custom API host for capture and extensions.
+    expect(csp).toContain("script-src 'self' https://z.instanthero.ca");
+    expect(csp).toContain(
+      'connect-src \'self\' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com https://z.instanthero.ca',
+    );
   });
 
   it('closes a third WebSocket from the same IPv4 address', async () => {

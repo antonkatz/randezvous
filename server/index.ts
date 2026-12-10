@@ -782,12 +782,13 @@ const SECURITY_HEADERS = {
   'permissions-policy': 'camera=(), geolocation=(), microphone=(self)',
   'content-security-policy': [
     "default-src 'self'",
-    "script-src 'self'",
+    // PostHog loads optional extensions (such as surveys) from its API host.
+    "script-src 'self' https://z.instanthero.ca",
     "style-src 'self' 'unsafe-inline'",
     // The welcome splash embeds two YouTube Shorts and loads their posters.
-    "img-src 'self' blob: data: https://i.ytimg.com",
+    "img-src 'self' blob: data: https://i.ytimg.com https://z.instanthero.ca",
     "media-src 'self' blob:",
-    "connect-src 'self' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com",
+    "connect-src 'self' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com https://z.instanthero.ca",
     "font-src 'self'",
     "frame-src https://www.youtube-nocookie.com https://www.youtube.com",
     "object-src 'none'",

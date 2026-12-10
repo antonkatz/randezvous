@@ -1069,7 +1069,8 @@ that audio is never forced on me.
 - Words become public when revealed. Seals are commitments, not encryption; a one-word
   space can be guessed from a commitment by a determined client.
 - Nicknames, verification state, and local labels are never sent as game data.
-- Event registration is local. No analytics, telemetry, or remote logging exists.
+- Event registration is local. PostHog collects product analytics for both products; event
+  registration records stay local.
 - Game records are local transcripts. Sharing a record to a peer is explicit, bounded, and
   limited to the witness chain.
 
