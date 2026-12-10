@@ -654,3 +654,12 @@ not rewrite history without a reason.
     stranded peer's stale game ID cannot wedge the mutually confirmed players. The waiting
     room distinguishes “settling” from “a game is already in progress; you join the next
     round.” No wire format, record, or stored row changes.
+
+## 2026-12-09 — A returning phone recenters the world map
+
+96. **A returning mobile map recenters on self.** When a narrow-screen room closes, the
+    world map becomes visible again and centers its camera on this client's being before it
+    draws. On a coarse-pointer device the same happens when the page regains focus or
+    visibility after being away; focus and visibility share one flag, so returning recenters
+    once. A fine-pointer device only recenters when the map itself returns from a room. The
+    zoom level is unchanged. No wire format, record, or stored data changes.

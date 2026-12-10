@@ -121,7 +121,9 @@ export class WorldMap {
   private lastFrame = 0;
   private reducedMotion = false;
   private readonly motionQuery: MediaQueryList;
+  private readonly mobileQuery: MediaQueryList;
   private readonly resizeObserver: ResizeObserver;
+  private away = false;
   private disposed = false;
   private readonly pointers = new Map<number, PointerState>();
   private gesture: { startX: number; startY: number; moved: boolean } | null = null;
@@ -139,8 +141,11 @@ export class WorldMap {
     this.motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.reducedMotion = this.motionQuery.matches;
     this.motionQuery.addEventListener('change', this.handleMotionChange);
+    this.mobileQuery = window.matchMedia('(pointer: coarse)');
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas.parentElement ?? canvas);
+    window.addEventListener('blur', this.handleWindowBlur);
+    window.addEventListener('focus', this.handleWindowFocus);
     document.addEventListener('visibilitychange', this.handleVisibility);
     canvas.addEventListener('pointerdown', this.handlePointerDown);
     canvas.addEventListener('pointermove', this.handlePointerMove);
@@ -156,6 +161,8 @@ export class WorldMap {
     this.stop();
     this.resizeObserver.disconnect();
     this.motionQuery.removeEventListener('change', this.handleMotionChange);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    window.removeEventListener('focus', this.handleWindowFocus);
     document.removeEventListener('visibilitychange', this.handleVisibility);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
@@ -329,6 +336,9 @@ export class WorldMap {
     if (this.visible === visible) return;
     this.visible = visible;
     if (visible) {
+      // The map regains the surface after a narrow-screen room closes, so
+      // find the self again before the layout settles.
+      this.centerCameraOnSelf();
       this.resize();
       this.draw();
       this.start();
@@ -338,14 +348,7 @@ export class WorldMap {
   }
 
   recenter(): void {
-    const self = this.selfNode();
-    if (self) {
-      this.cameraX = self.x;
-      this.cameraY = self.y;
-    } else {
-      this.cameraX = 0;
-      this.cameraY = 0;
-    }
+    this.centerCameraOnSelf();
     this.draw();
   }
 
@@ -398,14 +401,38 @@ export class WorldMap {
     }
   };
 
+  private readonly handleWindowBlur = (): void => {
+    this.away = true;
+  };
+
+  private readonly handleWindowFocus = (): void => {
+    this.recenterAfterFocus();
+  };
+
   private readonly handleVisibility = (): void => {
     if (document.hidden) {
+      this.away = true;
       this.stop();
-    } else if (this.visible) {
+      return;
+    }
+    this.recenterAfterFocus();
+    if (this.visible) {
       this.draw();
       this.start();
     }
   };
+
+  /**
+   * A phone that comes back from another app, a locked screen, or the tab
+   * switcher should find its own being again. Focus and visibility share one
+   * away flag so whichever event lands first recenters exactly once.
+   */
+  private recenterAfterFocus(): void {
+    if (!this.away) return;
+    this.away = false;
+    if (!this.visible || !this.mobileQuery.matches) return;
+    this.recenter();
+  }
 
   private resize(): void {
     const rect = this.canvas.getBoundingClientRect();
@@ -485,6 +512,17 @@ export class WorldMap {
       if (being.self) return being;
     }
     return null;
+  }
+
+  private centerCameraOnSelf(): void {
+    const self = this.selfNode();
+    if (self) {
+      this.cameraX = self.x;
+      this.cameraY = self.y;
+    } else {
+      this.cameraX = 0;
+      this.cameraY = 0;
+    }
   }
 
   private step(time: number, ambient: boolean): void {

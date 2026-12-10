@@ -855,7 +855,10 @@ that audio is never forced on me.
 
 - The MMMM landing page is a canvas world map. It is endless, pannable, and zooms with the
   wheel or a pinch. The camera starts centered on this client's own being, and a recenter
-  control returns the camera to it.
+  control returns the camera to it. When the map regains focus after being hidden, such as
+  when a narrow-screen room closes, the camera recenters on this client's being. On a
+  coarse-pointer device, returning from another app or tab also recenters the map. Both
+  cases keep the current zoom level.
 - The map is local. Two peers may see different maps if they hold different records, round
   receipts, or presence. A fresh browser sees only itself, live rooms, and currently online
   beings. A completed round held locally contributes to its pair history even when the game
@@ -1216,7 +1219,8 @@ have a quiet ring; active rooms carry a small accent dot and their round; full r
 darker. A room with no beings left is dead and leaves the canvas. The games it hosted stay
 as record-backed beings and the links between them. The selected room gets a stronger
 accent ring. **Drag to pan**, use the wheel or a pinch to zoom, and the recenter control brings the
-camera back to you. Hovering or selecting a being shows its name; selecting one opens its
+camera back to you. A phone that returns from a room or another app finds you at the
+center again. Hovering or selecting a being shows its name; selecting one opens its
 full card. The room list and room player lists expose the same rooms and beings to a
 keyboard and screen reader.
 
