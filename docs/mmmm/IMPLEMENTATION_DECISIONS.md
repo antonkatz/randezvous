@@ -674,3 +674,13 @@ not rewrite history without a reason.
     when the player leaves, or when the viewport widens past the breakpoint mid-room. Wide
     screens keep the persistent-map drawer. This supersedes decision 57's pinned map dock,
     left rail, and keyboard-shortened dock. No wire format, record, or stored row changes.
+
+## 2026-12-09 — A dead room card shows its latest game
+
+98. **A dead room opens with its latest game transcript.** Selecting a dead record from the
+    room list still opens the room card, but the card now shows the newest local game record
+    inline: date, outcome, witness count, room limits, every round's reveals, final scores,
+    and witness names. Earlier games stay as compact record rows that open the existing
+    record card. A dead room with no local game record says so, and a live room keeps its
+    compact record list. The card reuses the record renderer and adds no wire format,
+    record, or stored row.

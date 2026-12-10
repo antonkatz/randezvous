@@ -1267,7 +1267,9 @@ takes the whole viewport until the room is left. The room list inside the panel 
 keyboard path to other rooms. **leave room** closes the panel and leaves me on the open map,
 with no automatic re-entry. An open room offers
 **join**. A full room says **full** and offers no join action. A dead room shows **dead** and
-opens its records. An audio room explains that audio stays off until the player enables it
+opens its records. The newest game's rounds, final scores, and witnesses appear in the same
+record card; earlier games are listed below it. An audio room explains that audio stays off
+until the player enables it
 after joining. A waiting room explains that a game starts automatically at 2+ players; when
 a confirmed room-mate is already in a game it says so and that the joiner enters the next
 round. Current game rounds and witness-signed records are linked from the panel. The player

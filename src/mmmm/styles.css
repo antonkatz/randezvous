@@ -2011,6 +2011,17 @@ button {
   width: min(42rem, 100%);
 }
 
+.mmmm-record-dialog .mmmm-side-head {
+  margin-top: 0.35rem;
+}
+
+.mmmm-record-dialog .mmmm-side-head h3 {
+  margin: 0;
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 1.35rem;
+  font-weight: 400;
+}
+
 .mmmm-record-rounds {
   display: flex;
   flex-direction: column;

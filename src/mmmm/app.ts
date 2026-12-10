@@ -4063,6 +4063,10 @@ export class MmmmApp {
       this.modal === 'connection' && this.selectedPair
         ? this.worldHistory.pairs.get(pairKey(this.selectedPair.a, this.selectedPair.b))
         : undefined;
+    const selectedRoomRecord =
+      this.modal === 'room' && this.selectedRoomId
+        ? this.records.find((record) => record.roomId === this.selectedRoomId)
+        : undefined;
     const key = !this.modal
       ? ''
       : this.modal === 'welcome'
@@ -4078,7 +4082,7 @@ export class MmmmApp {
                 : this.modal === 'bans'
                   ? `bans:${this.bans.size}`
                   : this.modal === 'room'
-                    ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}`
+                    ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}:${selectedRoomRecord?.digest ?? ''}:${selectedRoomRecord?.signatures.length ?? 0}`
                     : 'create';
     if (key === this.dialogKey && (key !== '' || container.innerHTML === '')) return;
     this.dialogKey = key;
@@ -4118,15 +4122,15 @@ export class MmmmApp {
       const full = room ? claims >= room.maxPlayers : false;
       container.innerHTML = `
         <div class="mmmm-dialog-backdrop" data-action="close-dialog">
-          <section class="mmmm-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-room-title">
+          <section class="mmmm-dialog ${dead ? 'mmmm-record-dialog' : ''}" role="dialog" aria-modal="true" aria-labelledby="mmmm-room-title">
             <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
             <p class="mmmm-eyebrow">${dead ? 'dead room' : 'room'}</p>
             <h2 id="mmmm-room-title">${escapeHtml(roomLabel(roomId))}</h2>
-            <p class="mmmm-muted">${dead ? 'Read-only record. This room cannot be joined.' : room ? `${claims}/${room.maxPlayers} players · ${room.pointsTarget} points · ${room.audio ? 'live audio' : 'text only'}` : 'This room is no longer announced.'}</p>
+            <p class="mmmm-muted">${dead ? `Read-only record. This room cannot be joined. ${dead.config.maxPlayers} players max · ${dead.config.pointsTarget} ${dead.config.pointsTarget === 1 ? 'point' : 'points'}${dead.config.audio ? ' · live audio' : ''}.` : room ? `${claims}/${room.maxPlayers} players · ${room.pointsTarget} points · ${room.audio ? 'live audio' : 'text only'}` : 'This room is no longer announced.'}</p>
             ${room?.audio && !dead ? '<p class="mmmm-audio-note">Audio stays off until you enable it. Enabling uses your microphone; mute keeps you listening.</p>' : ''}
             ${room && !dead && !full ? `<button class="mmmm-button" type="button" data-action="join-room" data-id="${escapeAttr(roomId)}">join room</button>` : ''}
             ${full && !dead ? '<p class="mmmm-notice-inline">This room is full. Honest peers will not add another player.</p>' : ''}
-            ${dead || room ? this.renderDialogRecords(roomId) : ''}
+            ${dead ? this.renderDeadRoomDialogRecords(roomId) : room ? this.renderDialogRecords(roomId) : ''}
           </section>
         </div>
       `;
@@ -4196,19 +4200,7 @@ export class MmmmApp {
             <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
             <p class="mmmm-eyebrow">game record</p>
             <h2 id="mmmm-record-title">${escapeHtml(roomLabel(this.recordView.roomId))}</h2>
-            <p class="mmmm-muted">${new Date(this.recordView.endedAt).toLocaleString()} · ${this.recordView.reason === 'abandoned' ? 'abandoned' : this.recordView.winner ? `${escapeHtml(this.beingLabel(this.recordView.winner))} won` : 'draw'} · ${witnessLabel(this.recordView.signatures.length)}</p>
-            <div class="mmmm-record-rounds">
-              ${this.recordView.rounds.map((round) => `
-                <div class="mmmm-record-round">
-                  <strong>round ${round.round}</strong>
-                  <span>${round.reveals.map((reveal) => `<bdi>${escapeHtml(this.beingLabel(reveal.author))}</bdi>: <bdi>${escapeHtml(reveal.word)}</bdi>`).join(' · ') || 'no reveals'}</span>
-                </div>
-              `).join('')}
-            </div>
-            <div class="mmmm-score-list">
-              ${this.recordView.scores.map((entry) => `<div><button class="mmmm-player-link" type="button" data-action="open-being" data-id="${escapeAttr(entry.beingId)}">${escapeHtml(this.beingLabel(entry.beingId))}</button><strong>${entry.total}</strong></div>`).join('')}
-            </div>
-            ${this.recordView.signatures.length === 0 ? '<p class="mmmm-muted">No witness signatures yet.</p>' : `<p class="mmmm-muted">Witnessed by ${this.recordView.signatures.map((sig) => escapeHtml(this.beingLabel(sig.author))).join(', ')}.</p>`}
+            ${this.renderRecordDetail(this.recordView)}
           </section>
         </div>
       `;
@@ -4466,6 +4458,64 @@ export class MmmmApp {
           }
         </section>
       </div>
+    `;
+  }
+
+  private renderRecordDetail(record: GameRecord): string {
+    const outcome =
+      record.reason === 'abandoned'
+        ? 'abandoned'
+        : record.winner
+          ? `${escapeHtml(this.beingLabel(record.winner))} won`
+          : 'draw';
+    return `
+      <p class="mmmm-muted">${new Date(record.endedAt).toLocaleString()} · ${outcome} · ${witnessLabel(record.signatures.length)}</p>
+      <p class="mmmm-muted">${record.config.maxPlayers} players max · ${record.config.pointsTarget} ${record.config.pointsTarget === 1 ? 'point' : 'points'}${record.config.audio ? ' · live audio' : ''} · ${record.rounds.length} ${record.rounds.length === 1 ? 'round' : 'rounds'}</p>
+      <div class="mmmm-record-rounds">
+        ${record.rounds.map((round) => `
+          <div class="mmmm-record-round">
+            <strong>round ${round.round}</strong>
+            <span>${round.reveals.map((reveal) => `<bdi>${escapeHtml(this.beingLabel(reveal.author))}</bdi>: <bdi>${escapeHtml(reveal.word)}</bdi>`).join(' · ') || 'no reveals'}</span>
+          </div>
+        `).join('')}
+      </div>
+      ${record.rounds.length === 0 ? '<p class="mmmm-muted">No completed rounds.</p>' : ''}
+      <div class="mmmm-score-list">
+        ${record.scores.map((entry) => `<div><button class="mmmm-player-link" type="button" data-action="open-being" data-id="${escapeAttr(entry.beingId)}">${escapeHtml(this.beingLabel(entry.beingId))}</button><strong>${entry.total}</strong></div>`).join('')}
+      </div>
+      ${record.signatures.length === 0 ? '<p class="mmmm-muted">No witness signatures yet.</p>' : `<p class="mmmm-muted">Witnessed by ${record.signatures.map((sig) => escapeHtml(this.beingLabel(sig.author))).join(', ')}.</p>`}
+    `;
+  }
+
+  private renderDeadRoomDialogRecords(roomId: string): string {
+    const records = this.records.filter((record) => record.roomId === roomId);
+    if (records.length === 0) {
+      return '<p class="mmmm-muted">No game record is held locally for this room.</p>';
+    }
+    const [latest, ...earlier] = records;
+    return `
+      <div class="mmmm-side-head">
+        <h3>${earlier.length === 0 ? 'game record' : 'latest game'}</h3>
+        <span class="mmmm-side-note">${earlier.length === 0 ? '1 game' : `1 of ${records.length} games`}</span>
+      </div>
+      ${latest ? this.renderRecordDetail(latest) : ''}
+      ${
+        earlier.length === 0
+          ? ''
+          : `<div class="mmmm-side-head">
+               <h3>earlier games</h3>
+               <span class="mmmm-side-note">${earlier.length}</span>
+             </div>
+             <div class="mmmm-record-list">
+               ${earlier.map((record) => `
+                 <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
+                   <span>${new Date(record.endedAt).toLocaleString()}</span>
+                   <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(this.beingLabel(record.winner))} won` : 'draw'}</span>
+                   <span>${witnessLabel(record.signatures.length)}</span>
+                 </button>
+               `).join('')}
+             </div>`
+      }
     `;
   }
 
