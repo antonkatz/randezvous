@@ -130,8 +130,8 @@ can understand the network at a glance and join a room.
 - While a room is open, its panel is a drawer that slides in over the world map from the
   right and covers two thirds of the map width. A vertical **minimize** tab on the drawer's
   left edge collapses the room to a 300px rail, giving the rest of the map back; the tab
-  reads **expand** while the room is minimized. Narrow screens keep the map pinned above the
-  room instead of overlaying it.
+  reads **expand** while the room is minimized. Narrow screens show only the room while it
+  is open; leaving the room restores the map.
 - A semantic room list and the room player lists expose rooms and beings to assistive
   technology.
 - The `/internet/` landing page keeps its existing board and is not replaced by this map.
@@ -199,9 +199,10 @@ play without juggling membership.
   round.
 - I am an active player in at most one room at a time. Joining another room leaves my
   current one.
-- The world map remains visible and interactive while I am in a room; the room is a panel
-  beside it. I can create another room or pick an open room from the map without leaving
-  the map first.
+- On a wide screen the world map remains visible and interactive while I am in a room; the
+  room is a panel beside it, and I can create another room or pick an open room from the map
+  without leaving the map first. On a narrow screen the room takes the whole viewport; leaving
+  the room restores the map.
 - An explicit leave returns me to the open world and does not immediately auto-join another
   room. Creating or joining another room is itself an exit from the current room.
 - A reload rejoins the room my active being was in before the reload while that room is still
@@ -428,6 +429,8 @@ reader, so that the game is not limited to a desktop pointer.
 **Acceptance criteria**
 
 - The world map fits a narrow viewport without horizontal page scrolling.
+- A narrow screen shows one surface at a time: the world map on the landing and only the
+  open room while a room is active. Leaving the room restores the map, recentered on you.
 - A semantic room list exposes every room, its state, and its join or record action.
 - Room player lists open the same being cards as the canvas.
 - A selected room panel, a being card, the create-room dialog, and the event side panel are
@@ -908,10 +911,10 @@ that audio is never forced on me.
   only way to reach a room, a being, or a connection.
 - The map is absent from `/internet/`; the base landing page is unchanged.
 - The map survives room, presence, and record updates without reloading the page.
-- The map remains visible while a room is open: a side pane beside the scrolling room on
-  wide screens and a pinned top dock above it on narrow screens. Entering or leaving a room
-  never hides the canvas or resets its camera. In a short landscape viewport the map becomes
-  a left rail so the round keeps usable height.
+- On wide screens the map remains visible while a room is open: a side pane beside the
+  scrolling room. On narrow screens the room takes the whole viewport and the map returns
+  when the room is left. A phone recenters the returning map on the player's being; a wide
+  screen keeps its camera through entering and leaving a room.
 - Ambient drift is extremely slow. Reduced-motion preferences stop drift and blinking,
   settle the layout, and draw a static map.
 
@@ -1153,9 +1156,10 @@ that audio is never forced on me.
   immediately re-enter a room.
 - A round-timeout exit counts as an explicit leave for automatic entry: the client returns
   to the world map and does not re-enter a room.
-- The world map stays on screen beside the active room panel. Creating a room or selecting
-  another room from the map leaves the current room through the same teardown as an
-  explicit leave, then enters the chosen room.
+- On a wide screen the world map stays on screen beside the active room panel; on a narrow
+  screen the room takes the whole viewport. Creating a room or selecting another room from
+  the map leaves the current room through the same teardown as an explicit leave, then
+  enters the chosen room.
 - Manual **join** and **create a room** actions remain available.
 - Dead rooms are never selected automatically and are always refused by an explicit join.
 
@@ -1227,9 +1231,10 @@ keyboard and screen reader.
 ## VS-2 — Automatic entry and the create-room dialog
 
 After discovery the client joins the open room with the fewest participants. If none is
-available, it creates a five-player room automatically and opens it. The world map stays in
-view while the room is open and becomes the full destination again after an explicit leave;
-the event panel is a manual destination. If the room stays lone for 8 seconds, the client
+available, it creates a five-player room automatically and opens it. On a wide screen the
+world map stays in view while the room is open and becomes the full destination again after
+an explicit leave; on a narrow screen the room replaces the map until it is left. The event
+panel is a manual destination. If the room stays lone for 8 seconds, the client
 moves to a room with other players, or to the lowest-ID lone room, and a quiet notice says
 that it moved because it was alone.
 
@@ -1256,10 +1261,11 @@ and offers no stale events. On a phone the panel becomes a bottom sheet.
 ## VS-4 — The room panel
 
 Selecting a room opens a quiet paper panel. It shows the room's emoji and words, state,
-capacity, points target, audio availability, and current players. The panel sits beside the
-world map, which stays visible and pannable; the room list inside the panel is the keyboard
-path to other rooms. **leave room** closes the panel and leaves me on the open map, with no
-automatic re-entry. An open room offers
+capacity, points target, audio availability, and current players. On a wide screen the panel
+sits beside the world map, which stays visible and pannable; on a narrow screen the panel
+takes the whole viewport until the room is left. The room list inside the panel is the
+keyboard path to other rooms. **leave room** closes the panel and leaves me on the open map,
+with no automatic re-entry. An open room offers
 **join**. A full room says **full** and offers no join action. A dead room shows **dead** and
 opens its records. An audio room explains that audio stays off until the player enables it
 after joining. A waiting room explains that a game starts automatically at 2+ players; when
@@ -1336,14 +1342,14 @@ one was placed in another room.
 
 ## VS-9 — Phone and reduced motion
 
-On a phone the world map fills the upper screen on the landing and becomes a pinned dock of
-roughly one third of the viewport above an open room. The room panel scrolls beneath it, so
-the map never leaves the screen while the word field, waiting room, and player list scroll
-past. The dock shortens while the on-screen keyboard is open but never disappears. A short
-landscape viewport turns the dock into a left rail. The room list and event panel become
-bottom sheets, and the round view stacks vertically. The word field stays reachable above
-the keyboard. Dead rooms and full rooms remain distinguishable by shape, label, and opacity.
-Reduced-motion preferences place the map at rest and remove drift and blinking.
+On a phone the world map fills the upper screen on the landing. When a room opens, the room
+takes the whole screen and the map is hidden; the room panel scrolls on its own, with the
+word field, waiting room, and player list stacked vertically. Leaving the room restores the
+map, recentered on you, with its layout intact. A short landscape viewport also shows only
+the room, keeping its height. The room list and event panel become bottom sheets, and the
+round view stacks vertically. The word field stays reachable above the keyboard. Dead rooms
+and full rooms remain distinguishable by shape, label, and opacity. Reduced-motion
+preferences place the map at rest and remove drift and blinking.
 
 ## VS-10 — Room audio
 
@@ -1367,16 +1373,13 @@ never shown in this client's roster, and the room may split rather than include 
 
 ## VS-12 — The world map while in a room
 
-The world map never disappears when a room opens. On a wide screen it is the left pane, and
+On a wide screen the world map never disappears when a room opens. It is the left pane, and
 the room is a warm paper panel that scrolls on its own to the right; the map keeps drifting
-and stays one click from every other room. On a phone held upright the map becomes a pinned
-dock above the room, about a third of the screen tall, with a quiet paper edge and a soft
-shadow. The room header, word field, timer, scores, and records scroll beneath it while the
-map remains still and visible. The map's zoom, recenter, and drag controls remain available
-in the dock. A short landscape screen turns the dock into a left rail rather than squeezing
-the round. When the on-screen keyboard opens, the dock shortens but does not vanish. Leaving
-the room restores the full-map landing. The same map instance carries its camera and layout
-through the whole visit, so entering a room never resets the world view.
+and stays one click from every other room. On a phone the map gives the screen to the room
+while it is open: the room header, word field, timer, scores, and records own the scroll, and
+no map dock takes space above them. Leaving the room restores the full-map landing, centered
+on you. The same map instance carries its layout through the whole visit; a wide screen keeps
+its camera, so only the phone returns to the self.
 
 ---
 

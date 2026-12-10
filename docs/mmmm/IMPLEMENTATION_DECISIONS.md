@@ -329,7 +329,8 @@ not rewrite history without a reason.
     left rail instead. The dock shortens while an on-screen keyboard is open but never
     drops below a usable strip. Compact dock canvases omit room detail text to keep labels
     readable. This refines decision 55 and supersedes decision 53's pause on entering a room;
-    the map still pauses for reduced motion and a hidden tab.
+    the map still pauses for reduced motion and a hidden tab. Decision 97 replaces the in-room
+    map dock with a room-only narrow layout.
 
 ## 2026-12-06 — Word display and record evidence hardening
 
@@ -663,3 +664,13 @@ not rewrite history without a reason.
     visibility after being away; focus and visibility share one flag, so returning recenters
     once. A fine-pointer device only recenters when the map itself returns from a room. The
     zoom level is unchanged. No wire format, record, or stored data changes.
+
+## 2026-12-09 — A phone shows the room alone
+
+97. **A narrow screen gives an open room the whole viewport.** At 980px and below the room
+    replaces the world map instead of splitting the screen with it. The playing layout uses
+    one grid row, hides the landing section, and lets the room view fill the main region; the
+    map is paused while hidden and resumes with its layout, centered on the player's being,
+    when the player leaves, or when the viewport widens past the breakpoint mid-room. Wide
+    screens keep the persistent-map drawer. This supersedes decision 57's pinned map dock,
+    left rail, and keyboard-shortened dock. No wire format, record, or stored row changes.

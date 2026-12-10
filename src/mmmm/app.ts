@@ -306,6 +306,8 @@ export class MmmmApp {
   private active: ActiveRoomState | null = null;
   /** The room drawer collapses to a 300px rail so the map can be used. */
   private roomMinimized = false;
+  /** Matches the narrow-screen breakpoint that hides the map inside a room. */
+  private readonly narrowQuery = window.matchMedia('(max-width: 980px)');
   private selectedRoomId: string | null = null;
   private selectedBeingId: string | null = null;
   private selectedPair: { a: string; b: string } | null = null;
@@ -529,7 +531,7 @@ export class MmmmApp {
 
   /** The map is hidden while a narrow screen shows only the open room. */
   private mapVisible(): boolean {
-    return !this.active || !window.matchMedia('(max-width: 980px)').matches;
+    return !this.active || !this.narrowQuery.matches;
   }
 
   private startMesh(): void {

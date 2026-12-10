@@ -133,7 +133,7 @@ test('the landing page stays within a phone viewport and scrolls to the footer',
   await context.close();
 });
 
-test('the world map stays pinned above an open room on a phone', async ({ browser }) => {
+test('a phone shows only the room while a room is open', async ({ browser }) => {
   const context = await browser.newContext({
     viewport: { width: 320, height: 568 },
     hasTouch: true,
@@ -162,7 +162,7 @@ test('the world map stays pinned above an open room on a phone', async ({ browse
       };
       const room = document.querySelector<HTMLElement>('[data-region="room"]');
       return {
-        canvas: rect('#mmmm-graph'),
+        main: rect('.mmmm-main'),
         room: rect('[data-region="room"]'),
         roomScrollTop: room?.scrollTop ?? 0,
         roomScrollHeight: room?.scrollHeight ?? 0,
@@ -171,38 +171,52 @@ test('the world map stays pinned above an open room on a phone', async ({ browse
         viewportHeight: window.innerHeight,
         clientWidth: document.documentElement.clientWidth,
         scrollWidth: document.documentElement.scrollWidth,
+        pageScrollY: window.scrollY,
         playing: document.querySelector('.mmmm-app')?.classList.contains('is-playing') ?? false,
       };
     });
 
+  // The map does not share the screen with an open room on a phone.
+  await expect(page.locator('[data-region="landing"]')).toBeHidden();
+  await expect(page.locator('#mmmm-graph')).toBeHidden();
+  await expect(page.locator('[data-region="room"]')).toBeVisible();
+
   const portrait = await measure();
   expect(portrait.playing).toBe(true);
-  expect(portrait.canvas).not.toBeNull();
-  expect(portrait.canvas!.height).toBeGreaterThanOrEqual(96);
-  expect(portrait.canvas!.width).toBeLessThanOrEqual(portrait.clientWidth);
-  expect(portrait.room!.top).toBeGreaterThan(portrait.canvas!.bottom);
+  expect(portrait.main).not.toBeNull();
+  expect(portrait.room).not.toBeNull();
+  expect(portrait.room!.top).toBeCloseTo(portrait.main!.top, 0);
+  expect(portrait.room!.height).toBeCloseTo(portrait.main!.height, 0);
   expect(portrait.roomScrollHeight).toBeGreaterThan(portrait.roomClientHeight);
   expect(portrait.pageHeight).toBeLessThanOrEqual(portrait.viewportHeight + 1);
   expect(portrait.scrollWidth).toBeLessThanOrEqual(portrait.clientWidth);
 
-  // The room owns the scroll. The page must not carry the map away.
+  // The room owns the scroll. The page must not move behind it.
   await page.locator('[data-region="room"]').evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });
   await page.waitForTimeout(100);
   const scrolled = await measure();
   expect(scrolled.roomScrollTop).toBeGreaterThan(0);
-  expect(scrolled.canvas!.top).toBeCloseTo(portrait.canvas!.top, 0);
-  expect(scrolled.canvas!.bottom).toBeLessThanOrEqual(scrolled.viewportHeight);
+  expect(scrolled.pageScrollY).toBe(0);
+  expect(scrolled.pageHeight).toBeLessThanOrEqual(scrolled.viewportHeight + 1);
 
-  // A short landscape viewport turns the dock into a rail beside the room.
+  // A short landscape screen also gives the room the whole viewport.
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForTimeout(100);
+  await expect(page.locator('[data-region="landing"]')).toBeHidden();
+  await expect(page.locator('[data-region="room"]')).toBeVisible();
   const landscape = await measure();
-  expect(landscape.canvas).not.toBeNull();
-  expect(landscape.room!.left).toBeGreaterThan(landscape.canvas!.right);
-  expect(landscape.canvas!.bottom).toBeLessThanOrEqual(landscape.viewportHeight);
+  expect(landscape.main).not.toBeNull();
+  expect(landscape.room!.left).toBeCloseTo(landscape.main!.left, 0);
+  expect(landscape.room!.width).toBeCloseTo(landscape.main!.width, 0);
   expect(landscape.pageHeight).toBeLessThanOrEqual(landscape.viewportHeight + 1);
+
+  // Leaving the room restores the world map.
+  await page.locator('[data-action="leave-room"]').click();
+  await expect(page.locator('[data-region="room"]')).toBeHidden();
+  await expect(page.locator('[data-region="landing"]')).toBeVisible();
+  await expect(page.locator('#mmmm-graph')).toBeVisible();
   await context.close();
 });
 
