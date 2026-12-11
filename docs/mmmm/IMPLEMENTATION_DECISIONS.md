@@ -753,3 +753,12 @@ not rewrite history without a reason.
      another room after 8 seconds; the hold ends when another player is confirmed in the
      room or the inviter leaves. The being ID in the link is already public on the mesh.
      This implements "a room may also be opened by exact identifier" through the player.
+107. **The room view is patched in place, and one Send makes one seal.** The room panel
+     re-renders on every roster beat, and replacing its markup wholesale wiped a word typed
+     into an unfocused field and swallowed a Send tap that landed mid-render. The room now
+     patches its existing DOM to the new markup (attributes and text only; input values are
+     never touched), so the field, its text, focus, and a pressed button survive. Sealing is
+     serialised: a second Send or Enter while the first seal is being hashed is ignored,
+     because two seals with different nonces left peers holding one commitment while this
+     browser revealed the other, so the word could not score. A Send after the think phase
+     ends, or after the round changed during hashing, shows "Time's up for this round".

@@ -341,6 +341,8 @@ export class MmmmApp {
   private pending = new Map<string, Envelope>();
   private pendingRecords = new Map<string, PendingRecord>();
   private updates: UpdateWatch | null = null;
+  /** A seal is being hashed and signed; a second Send must not make another. */
+  private sealing = false;
   /** `${requester}:${digest}` → when this client last served that record. */
   private recordServes = new Map<string, number>();
   private playerCountCache = new Map<
@@ -3411,9 +3413,27 @@ export class MmmmApp {
   }
 
   private async sealWord(input: string): Promise<void> {
+    // Enter and a Send tap can both fire while the first seal is still being
+    // hashed. Two seals with different nonces would leave peers holding the
+    // first commitment and this browser revealing the second, so the word
+    // could never score.
+    if (this.sealing) return;
+    this.sealing = true;
+    try {
+      await this.sealWordOnce(input);
+    } finally {
+      this.sealing = false;
+    }
+  }
+
+  private async sealWordOnce(input: string): Promise<void> {
     const room = this.active;
     const game = room?.game;
-    if (!room || !game || room.dead || game.phase !== 'think') return;
+    if (!room || !game || room.dead) return;
+    if (game.phase !== 'think') {
+      this.showNotice("Time's up for this round. Your word wasn't sent.");
+      return;
+    }
     if (!game.roundPlayers.includes(this.mask!.humanId)) {
       this.showNotice('You join the next round.');
       return;
@@ -3432,13 +3452,20 @@ export class MmmmApp {
       return;
     }
     const nonce = randomNonceLocal();
+    const round = game.round;
     const commitment = await commitmentFor(
       room.config.roomId,
       game.gameId,
-      game.round,
+      round,
       word,
       nonce,
     );
+    // Hashing is async: the round may have ended or been rebuilt meanwhile.
+    if (this.active !== room || room.game !== game || game.round !== round || game.phase !== 'think') {
+      this.showNotice("Time's up for this round. Your word wasn't sent.");
+      return;
+    }
+    if (game.localSeal) return;
     game.localSeal = { word, nonce, commitment };
     if (this.mask) {
       writeSavedSeal({
@@ -3759,7 +3786,10 @@ export class MmmmApp {
     const game = room.game;
     // Voice has its own pill in the header, so the subtitle stays on one line.
     const rules = `${room.config.pointsTarget} to win`;
-    container.innerHTML = `
+    // Patch in place: the room re-renders on every roster beat, and replacing
+    // it wholesale wiped a half-typed word and swallowed a Send tap that
+    // landed mid-render.
+    morphHtml(container, `
       <div class="mmmm-room-head" data-room-id="${escapeAttr(room.config.roomId)}">
         <button class="mmmm-back" type="button" data-action="leave-room" aria-label="leave room">${icon('chevron-left')}</button>
         ${renderRoomBadge(room.config.roomId, 'is-head')}
@@ -3778,7 +3808,7 @@ export class MmmmApp {
              <button class="mmmm-more-link" type="button" data-action="open-room-history"><span>Round history &amp; past games</span>${icon('chevron-right')}</button>`
             : this.renderLiveRoom(room)
       }
-    `;
+    `);
   }
 
   private renderScoreBox(room: ActiveRoomState): string {
@@ -5491,6 +5521,69 @@ function displayBeing(id: string): string {
 }
 
 const renderedHtml = new WeakMap<Element, string>();
+
+/**
+ * Bring `target`'s children in line with `html` by patching the existing DOM
+ * instead of replacing it. Nodes keep their identity where the markup keeps
+ * their shape, so inputs keep what the player typed, focus and the on-screen
+ * keyboard stay, and a click that started on a button still lands on it.
+ * Input `value` properties are never touched; only attributes are synced.
+ */
+function morphHtml(target: Element, html: string): void {
+  if (renderedHtml.get(target) === html) return;
+  renderedHtml.set(target, html);
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  morphChildren(target, template.content);
+}
+
+function morphChildren(target: Node, source: Node): void {
+  const incoming = [...source.childNodes];
+  let current = target.firstChild;
+  for (const next of incoming) {
+    if (!current) {
+      target.appendChild(next);
+      continue;
+    }
+    const following = current.nextSibling;
+    if (sameNodeShape(current, next)) morphNode(current, next);
+    else target.replaceChild(next, current);
+    current = following;
+  }
+  while (current) {
+    const following = current.nextSibling;
+    target.removeChild(current);
+    current = following;
+  }
+}
+
+/** Reuse a node only for the same tag and the same identity markers. */
+function sameNodeShape(current: Node, next: Node): boolean {
+  if (current.nodeType !== next.nodeType) return false;
+  if (!(current instanceof Element) || !(next instanceof Element)) return true;
+  return (
+    current.tagName === next.tagName &&
+    current.id === next.id &&
+    current.getAttribute('name') === next.getAttribute('name') &&
+    current.getAttribute('data-form') === next.getAttribute('data-form')
+  );
+}
+
+function morphNode(current: Node, next: Node): void {
+  if (!(current instanceof Element) || !(next instanceof Element)) {
+    if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
+    return;
+  }
+  for (const attribute of [...current.attributes]) {
+    if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
+  }
+  for (const attribute of [...next.attributes]) {
+    if (current.getAttribute(attribute.name) !== attribute.value) {
+      current.setAttribute(attribute.name, attribute.value);
+    }
+  }
+  morphChildren(current, next);
+}
 
 /** Replaces an element's markup only when it changed, so idle pages stay idle. */
 function setHtml(element: Element, html: string): void {
