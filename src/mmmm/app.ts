@@ -168,9 +168,12 @@ const HISTORY_RECENT_ROUNDS = 2;
  */
 const SHOW_REVEAL_GROUPED_RESULT = false;
 const RECORD_CHUNK_BYTES = 32 * 1024;
-/** Query parameter of an invite link that names the inviter's room. */
-const INVITE_ROOM_PARAM = 'room';
-/** How long an invited player waits for the room's announcement and players. */
+/**
+ * Query parameter of an invite link. It names the inviting player, not a room,
+ * so the link still leads to them after they move, or their room ends or splits.
+ */
+const INVITE_PARAM = 'with';
+/** How long an invited player waits to find the inviter's room. */
 const INVITE_WAIT_MS = 10_000;
 /** Record transfers in flight. Each can hold a whole record, so keep few. */
 const MAX_PENDING_RECORDS = 8;
@@ -367,8 +370,8 @@ export class MmmmApp {
   private autoMoveBlockedUntil = 0;
   private discoveryAt = 0;
   private savedRoomId: string | null = null;
-  /** Room named by the invite link this page was opened with, until resolved. */
-  private invitedRoomId: string | null = null;
+  /** Player named by the invite link this page was opened with, until resolved. */
+  private invitedBy: string | null = null;
   private inviteDeadline = 0;
   /** After "Invite a friend" this room keeps its lone player for the friend. */
   private inviteHoldRoomId: string | null = null;
@@ -2643,68 +2646,88 @@ export class MmmmApp {
   }
 
   /**
-   * An invite link is `/mmmm/?room=<roomId>`. The parameter is removed from
+   * An invite link is `/mmmm/?with=<beingId>`. The parameter is removed from
    * the address right away, so a later reload follows the normal resume path
    * instead of replaying the invite.
    */
   private readInviteLink(): void {
     const url = new URL(window.location.href);
-    const roomId = url.searchParams.get(INVITE_ROOM_PARAM);
-    if (roomId === null) return;
-    url.searchParams.delete(INVITE_ROOM_PARAM);
+    const beingId = url.searchParams.get(INVITE_PARAM);
+    if (beingId === null) return;
+    url.searchParams.delete(INVITE_PARAM);
     window.history.replaceState(window.history.state, '', url.toString());
-    if (!isCanonicalId(roomId)) {
+    if (!isCanonicalId(beingId)) {
       this.showNotice("That invite link doesn't look right. Pick a game below.");
       return;
     }
-    this.invitedRoomId = roomId;
+    // Opening your own link, or one from a player you banned, is a plain visit.
+    if (beingId === this.mask?.humanId || this.localMaskIds.has(beingId)) return;
+    if (this.isBanned(beingId)) return;
+    this.invitedBy = beingId;
     this.inviteDeadline = this.discoveryAt + INVITE_WAIT_MS;
   }
 
   /**
-   * Join the room from the invite link once its announcement and its players
-   * are known. It waits while a dialog (such as the first-visit welcome) is
-   * open, so a new player does not take a seat they cannot use yet. A room that
-   * is full, ended, or never shows up falls back to normal automatic entry.
+   * The room a player is in right now: the newest of their live seat claims.
+   * Liveness is the same rule that counts a room's players, so a seed replay
+   * of an old roster does not send the friend to a room the inviter has left.
+   */
+  private currentRoomOf(beingId: string): string | null {
+    let best: { roomId: string; observedAt: number } | null = null;
+    for (const [roomId, roomClaims] of this.claims) {
+      const state = roomClaims.get(beingId);
+      if (!state) continue;
+      const live = relayLivePeers(roomClaims, this.now, 0, ROSTER_LIVE_MS, ROSTER_INTERVAL_MS);
+      if (!live.includes(beingId)) continue;
+      if (!best || state.claim.observedAt > best.observedAt) {
+        best = { roomId, observedAt: state.claim.observedAt };
+      }
+    }
+    return best?.roomId ?? null;
+  }
+
+  /**
+   * Join the inviter's current room once it is known. It waits while a dialog
+   * (such as the first-visit welcome) is open, so a new player does not take a
+   * seat they cannot use yet. An inviter who is not in a game, or whose room is
+   * full or ended, falls back to normal automatic entry with a notice.
    */
   private maybeJoinInvitedRoom(): void {
-    const roomId = this.invitedRoomId;
-    if (!roomId) return;
-    if (this.active?.config.roomId === roomId) {
-      this.invitedRoomId = null;
-      return;
-    }
+    const inviter = this.invitedBy;
+    if (!inviter) return;
     if (this.modal) {
       this.inviteDeadline = Math.max(this.inviteDeadline, this.now + INVITE_WAIT_MS);
       return;
     }
     const expired = this.now >= this.inviteDeadline;
-    const room = this.rooms.get(roomId);
-    if (!room) {
-      if (expired) this.endInvite("Your friend's room isn't open anymore. Pick another game.");
+    const roomId = this.currentRoomOf(inviter);
+    if (roomId && this.active?.config.roomId === roomId) {
+      this.invitedBy = null;
+      return;
+    }
+    const room = roomId ? this.rooms.get(roomId) : undefined;
+    if (!roomId || !room) {
+      if (expired) this.endInvite("Your friend isn't in a game right now. Pick a game below.");
       return;
     }
     if (this.deadRooms.has(roomId) || this.now - room.createdAt > ROOM_ANNOUNCEMENT_TTL_MS) {
-      this.endInvite("Your friend's room has ended. Pick another game.");
+      if (expired) this.endInvite("Your friend's game has ended. Pick a game below.");
       return;
     }
-    const players = this.roomPlayerCount(roomId);
-    if (players >= room.maxPlayers) {
-      this.endInvite("Your friend's room is full. Pick another game.");
+    if (this.roomPlayerCount(roomId) >= room.maxPlayers) {
+      this.endInvite("Your friend's room is full. Pick a game below.");
       return;
     }
-    // The announcement can arrive before the inviter's roster does.
-    if (players === 0 && !expired) return;
-    this.invitedRoomId = null;
+    this.invitedBy = null;
     if (this.joinRoom(roomId, true, true)) {
       this.showNotice("You're in your friend's room.");
     } else {
-      this.showNotice("Couldn't join your friend's room. Pick another game.");
+      this.showNotice("Couldn't join your friend's room. Pick a game below.");
     }
   }
 
   private endInvite(text: string): void {
-    this.invitedRoomId = null;
+    this.invitedBy = null;
     this.showNotice(text);
   }
 
@@ -2742,7 +2765,7 @@ export class MmmmApp {
 
   private maybeRejoinRoom(): void {
     const roomId = this.savedRoomId;
-    if (!roomId || this.active || this.modal || this.invitedRoomId) return;
+    if (!roomId || this.active || this.modal || this.invitedBy) return;
     const room = this.rooms.get(roomId);
     if (!room) {
       if (this.now < this.rejoinDeadline) return;
@@ -2775,7 +2798,7 @@ export class MmmmApp {
 
   private maybeAutoEnterRoom(): void {
     if (this.active || this.modal || this.autoEntered || this.createDismissed) return;
-    if (this.autoEntryDisabled || this.savedRoomId || this.invitedRoomId) return;
+    if (this.autoEntryDisabled || this.savedRoomId || this.invitedBy) return;
     if (this.now - this.discoveryAt < CREATE_DISCOVERY_MS) return;
     this.autoEntered = true;
     const roomId = chooseAutoJoinRoom(
@@ -3858,32 +3881,31 @@ export class MmmmApp {
   }
 
   /**
-   * Share a link to the current room, or to the game when not in one. Inviting
-   * keeps a lone player in this room instead of moving them after a few
-   * seconds, so the friend finds them there.
+   * Share a link that leads to this player, wherever they are playing when
+   * the friend opens it. Inviting from a room also keeps a lone player there
+   * instead of moving them after a few seconds.
    */
   private async inviteFriend(): Promise<void> {
+    if (!this.mask) return;
     const room = this.active && !this.active.dead ? this.active.config.roomId : null;
-    const link = new URL('/mmmm/', window.location.origin);
     if (room) {
-      link.searchParams.set(INVITE_ROOM_PARAM, room);
       this.inviteHoldRoomId = room;
       this.dirty = true;
     }
+    const link = new URL('/mmmm/', window.location.origin);
+    link.searchParams.set(INVITE_PARAM, this.mask.humanId);
     const url = link.toString();
-    const message = room
-      ? 'Come play a quick word game with me. Tap to join my room:'
-      : 'Come play a quick word game with me.';
+    // The link rides inside the text, on its own line. Passing it as a
+    // separate `url` lets some share targets glue the two together into one
+    // broken address.
+    const invite = `Come play a quick word game with me! Tap the link to join my room:\n${url}`;
     try {
       if (navigator.share) {
-        // The link rides inside the text, on its own line. Passing it as a
-        // separate `url` lets some share targets glue the two together into
-        // one broken address.
-        await navigator.share({ title: 'MMMM', text: `${message}\n${url}` });
+        await navigator.share({ title: 'Join my room', text: invite });
         return;
       }
-      await navigator.clipboard.writeText(url);
-      this.showNotice(room ? 'Room link copied. Send it to a friend!' : 'Link copied. Send it to a friend!');
+      await navigator.clipboard.writeText(invite);
+      this.showNotice('Invite copied. Paste it to a friend!');
     } catch (error) {
       // Closing the share sheet is not a failure worth a notice.
       if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -3943,7 +3965,7 @@ export class MmmmApp {
     if (room.confirmed.length < 2 && this.inviteHoldRoomId === room.config.roomId) {
       return {
         headline: 'Waiting for your friend',
-        detail: 'Your link opens this room. You stay here until they arrive.',
+        detail: 'Your link brings them to you. You stay here until they arrive.',
       };
     }
     if (room.confirmed.length < 2) {

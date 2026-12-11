@@ -737,14 +737,19 @@ not rewrite history without a reason.
      and record every 30 seconds (and at most 256 such windows at a time), because every
      served chunk is published to the whole mesh. A chunk outside its declared count is
      ignored.
-106. **Invite links open the inviter's room.** "Invite a friend" in a room shares
-     `/mmmm/?room=<roomId>`; outside a room it shares `/mmmm/`. The link travels inside the
-     share text on its own line, because some share targets glued a separate `url` onto the
-     text and produced a broken address. Opening the link removes the parameter from the
-     address, then waits up to 10 seconds (counted only while no dialog, such as the
-     first-visit welcome, is open) for the room's announcement and players, and joins it
-     ahead of the remembered room and automatic entry. A full, ended, or missing room shows
-     a notice and falls back to normal entry. After inviting, a lone player is not moved to
+106. **Invite links lead to the inviting player, not to a room.** "Invite a friend" shares
+     `/mmmm/?with=<beingId>` with the text "Come play a quick word game with me! Tap the
+     link to join my room:" and the link on its own line. The link travels inside the share
+     text because some share targets glued a separate `url` onto the text and produced a
+     broken address; without a share sheet the whole invite is copied. Naming the player
+     instead of the room keeps the link working after the inviter is moved, or their room
+     ends or splits. Opening the link removes the parameter from the address, then looks for
+     the inviter's newest live seat claim (the same liveness rule that counts a room's
+     players, so a replayed old roster does not count) for up to 10 seconds, counted only
+     while no dialog such as the first-visit welcome is open. It joins that room ahead of the
+     remembered room and automatic entry. An inviter who is not in a game, or whose room is
+     full or ended, gives a notice and normal entry. Your own link and links from banned
+     players are plain visits. After inviting from a room, a lone player is not moved to
      another room after 8 seconds; the hold ends when another player is confirmed in the
-     room or the inviter leaves. This implements "a room may also be opened by exact
-     identifier".
+     room or the inviter leaves. The being ID in the link is already public on the mesh.
+     This implements "a room may also be opened by exact identifier" through the player.
