@@ -576,10 +576,10 @@ test('muting a room-mate keeps you in the room, and your card can unmute them', 
     const self = aPage.locator('.mmmm-player').filter({ hasText: '(you)' }).first();
     await self.locator('.mmmm-player-id').click();
     const card = aPage.locator('.mmmm-dialog');
-    await expect(card).toContainText('muted players');
+    await card.locator('.mmmm-card-muted summary').click();
     await card.getByRole('button', { name: 'Unmute', exact: true }).click();
     await expect(aPage.locator('[data-region="notices"]')).toContainText('Unmuted');
-    await expect(card).not.toContainText('muted players');
+    await expect(card.locator('.mmmm-card-muted')).toHaveCount(0);
 
     expect(errors).toEqual([]);
   } finally {

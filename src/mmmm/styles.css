@@ -6392,20 +6392,29 @@ body {
 }
 
 /* Muting: the confirmation, a muted player's card, and your muted list. */
+.mmmm-mute-dialog .mmmm-card-hero h2 {
+  font-size: 1.3rem;
+  overflow-wrap: anywhere;
+}
+
 .mmmm-mute-facts {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
+  gap: 0.6rem;
   margin: 0;
-  padding: 0;
+  padding: 0.9rem 1rem;
+  border-radius: 1rem;
+  background: var(--paper-high);
   list-style: none;
   color: var(--ink-quiet);
+  font-size: 0.95rem;
+  font-weight: 500;
   line-height: 1.45;
 }
 
 .mmmm-mute-facts li {
-  padding-left: 1.1rem;
   position: relative;
+  padding-left: 1.1rem;
 }
 
 .mmmm-mute-facts li::before {
@@ -6413,13 +6422,24 @@ body {
   position: absolute;
   left: 0;
   top: 0.6em;
-  width: 0.4rem;
-  height: 0.4rem;
+  width: 0.35rem;
+  height: 0.35rem;
   border-radius: 50%;
   background: var(--ink-faint);
 }
 
-.mmmm-card-hero.is-muted .mmmm-avatar {
+.mmmm-mute-actions {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.mmmm-mute-actions .mmmm-button {
+  justify-content: center;
+  width: 100%;
+}
+
+.mmmm-card-hero.is-muted .mmmm-avatar,
+.mmmm-muted-row .mmmm-avatar {
   filter: grayscale(1);
   opacity: 0.6;
 }
@@ -6437,12 +6457,19 @@ body {
 
 .mmmm-muted-note {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: 0.95rem;
+  text-align: center;
+}
+
+.mmmm-card-muted-count {
+  margin-left: 0.35rem;
+  color: var(--ink-faint);
 }
 
 .mmmm-muted-list {
   display: flex;
   flex-direction: column;
+  padding: 0 1rem;
 }
 
 .mmmm-muted-row {
@@ -6454,24 +6481,27 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
-.mmmm-muted-row .mmmm-avatar {
-  filter: grayscale(1);
-  opacity: 0.6;
+.mmmm-muted-row:last-child {
+  border-bottom: 0;
 }
 
 .mmmm-muted-name {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  color: var(--ink);
   font-weight: 700;
   overflow-wrap: anywhere;
 }
 
 .mmmm-muted-name small {
   color: var(--ink-faint);
+  font-size: 0.8rem;
   font-weight: 500;
 }
 
 .mmmm-muted-row .mmmm-chip {
-  min-height: 2.4rem;
+  min-height: 2.2rem;
+  padding: 0.3rem 0.9rem;
+  font-size: 0.85rem;
 }

@@ -382,6 +382,7 @@ export class MmmmApp {
   private initialRender = false;
   private focusDialog = false;
   private historyExpanded = false;
+  private mutedExpanded = false;
   private welcomeStep = 0;
   /** How many rows each long list shows; "Show more" raises it. Reset when a dialog closes. */
   private listLimits = new Map<string, number>();
@@ -3300,6 +3301,10 @@ export class MmmmApp {
   private readonly handleHistoryToggle = (event: Event): void => {
     const target = event.target;
     if (!(target instanceof HTMLDetailsElement)) return;
+    if (target.classList.contains('mmmm-card-muted')) {
+      this.mutedExpanded = target.open;
+      return;
+    }
     if (!target.classList.contains('mmmm-history-more')) return;
     this.historyExpanded = target.open;
   };
@@ -4783,18 +4788,21 @@ export class MmmmApp {
       const beingId = this.selectedBeingId;
       container.innerHTML = `
         <div class="mmmm-dialog-backdrop" data-action="close-dialog">
-          <section class="mmmm-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-ban-title">
-            <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
-            <h2 id="mmmm-ban-title">Mute ${escapeHtml(this.shortName(beingId))}?</h2>
+          <section class="mmmm-dialog mmmm-card-dialog mmmm-mute-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-ban-title">
+            <button class="mmmm-card-close" type="button" data-action="close-dialog" aria-label="close">${icon('plus')}</button>
+            <header class="mmmm-card-hero">
+              ${this.renderAvatar(beingId, 'is-large')}
+              <h2 id="mmmm-ban-title">Mute ${escapeHtml(this.shortName(beingId))}?</h2>
+            </header>
             <ul class="mmmm-mute-facts">
               <li>You won't see or hear them, and you won't play with them.</li>
-              <li>If they're in your room now, they drop out of your game; you stay.</li>
-              <li>They are not told. Muting only changes what you see, so they can still see your card.</li>
-              <li>Undo it any time from your own card.</li>
+              <li>If they're in your room now, they drop out of your game. You stay.</li>
+              <li>They aren't told, and they can still see your card.</li>
+              <li>You can unmute them any time from your own card.</li>
             </ul>
-            <div class="mmmm-dialog-actions">
-              <button class="mmmm-button" type="button" data-action="confirm-ban">Mute player</button>
-              <button class="mmmm-chip" type="button" data-action="close-dialog">Cancel</button>
+            <div class="mmmm-mute-actions">
+              <button class="mmmm-button" type="button" data-action="confirm-ban">${icon('ban')}Mute player</button>
+              <button class="mmmm-button is-ghost" type="button" data-action="close-dialog">Cancel</button>
             </div>
           </section>
         </div>
@@ -5010,12 +5018,12 @@ export class MmmmApp {
             }
           </section>
           ${beingId === this.mesh?.seedBeingId ? '' : this.renderTechDetails(beingId, isSelf, room?.id)}
+          ${isSelf ? this.renderMutedList() : ''}
           ${
             canBan
               ? `<button class="mmmm-chip mmmm-player-ban" type="button" data-action="ban-being" data-id="${escapeAttr(beingId)}">${icon('ban')}Mute this player</button>`
               : ''
           }
-          ${isSelf ? this.renderMutedList() : ''}
         </section>
       </div>
     `;
@@ -5041,14 +5049,17 @@ export class MmmmApp {
     `;
   }
 
-  /** Muted players live in your own card, newest first, each with Unmute. */
+  /**
+   * Muted players live in your own card, folded like Technical details,
+   * newest first, each with Unmute. The fold remembers being open, so an
+   * Unmute (which re-renders the card) does not snap it shut.
+   */
   private renderMutedList(): string {
     if (this.bans.size === 0) return '';
     const bans = [...this.bans.values()].sort((left, right) => right.bannedAt - left.bannedAt);
     return `
-      <section class="mmmm-card-section">
-        <h3 class="mmmm-card-label">muted players <span>${bans.length}</span></h3>
-        <p class="mmmm-muted mmmm-muted-note">Only you see this list. Muted players aren't told.</p>
+      <details class="mmmm-card-tech mmmm-card-muted"${this.mutedExpanded ? ' open' : ''}>
+        <summary><span>Muted players <span class="mmmm-card-muted-count">${bans.length}</span></span>${icon('chevron-right')}</summary>
         <div class="mmmm-muted-list">
           ${bans
             .map(
@@ -5061,7 +5072,8 @@ export class MmmmApp {
             )
             .join('')}
         </div>
-      </section>
+        <p>Only you see this list. Muted players aren't told.</p>
+      </details>
     `;
   }
 

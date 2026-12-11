@@ -766,7 +766,8 @@ not rewrite history without a reason.
      FR-18 is unchanged, but the game calls it muting, because it only changes what this
      browser shows and plays with: the other player is not told and can still see your
      card. The top-bar "banned N" chip and the separate bans dialog are gone. Your own card
-     lists muted players, newest first, each with Unmute. Opening a muted player (from a
+     lists muted players under a folded "Muted players" block beside Technical details,
+     newest first, each with Unmute; the fold stays open across an Unmute. Opening a muted player (from a
      list or a link) shows a small card with "Muted since…" and Unmute instead of a notice.
      The mute confirmation states what muting does in four plain lines. Notices now sit
      above dialogs, so a message about the open card is visible.
