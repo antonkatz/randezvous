@@ -18,8 +18,8 @@ test('MMMM creates and joins a five-player room when no room is open', async ({ 
   await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every being');
   await waitForAutoRoom(page);
   await expect(page.locator('.mmmm-room-sub')).toContainText('5 players');
-  await expect(page.locator('.mmmm-room-sub')).toContainText('15 points');
-  await expect(page.locator('.mmmm-room-sub')).toContainText('1/5 confirmed');
+  await expect(page.locator('.mmmm-room-sub')).toContainText('15 to win');
+  await expect(page.locator('.mmmm-room-sub')).toContainText('1/5 players');
   await expect(page.locator('form[data-form="create-room"]')).toHaveCount(0);
   await leaveRoom(page);
   await expect(page.locator('[data-action="create-room"]').first()).toBeVisible();
@@ -39,7 +39,7 @@ test('a solo room survives a page reload', async ({ page }) => {
     roomId!,
     { timeout: 15_000 },
   );
-  await expect(page.locator('.mmmm-room-sub')).toContainText('1/5 confirmed', {
+  await expect(page.locator('.mmmm-room-sub')).toContainText('1/5 players', {
     timeout: 15_000,
   });
 });
@@ -72,7 +72,7 @@ test('online being count sits above the seed events panel', async ({ page }) => 
   await waitForAutoRoom(page);
   await leaveRoom(page);
   const side = page.locator('[data-region="side"]');
-  await expect(side.locator('.mmmm-online')).toHaveText(/^\d+ beings? online$/, {
+  await expect(side.locator('.mmmm-online')).toHaveText(/^\d+ (person|people) online now$/, {
     timeout: 15_000,
   });
   const count = await side.locator('.mmmm-online strong').textContent();
@@ -98,7 +98,7 @@ test('the landing page stays within a phone viewport and scrolls to the footer',
   await page.goto('/mmmm/?seed=off');
   await expect(page.locator('.mmmm-graph-head h1')).toContainText('Every being');
   await waitForAutoRoom(page);
-  await page.getByRole('button', { name: '← leave room' }).click();
+  await page.getByRole('button', { name: 'leave room' }).click();
   await expect(page.locator('[data-region="landing"]')).toBeVisible();
 
   const measure = () =>
@@ -227,7 +227,7 @@ test('seed events are visible and registration survives a reload', async ({ page
   await leaveRoom(page);
   const event = page.locator('.mmmm-event').filter({ hasText: 'Fixture flash mob' }).first();
   await expect(event).toBeVisible({ timeout: 15_000 });
-  const register = event.getByRole('button', { name: 'register' });
+  const register = event.getByRole('button', { name: 'remind me' });
   await register.click();
   await expect(event.getByRole('button', { name: 'registered' })).toHaveAttribute(
     'aria-pressed',
@@ -249,27 +249,30 @@ test('the welcome splash explains the game and embeds both examples', async ({ p
   const welcome = page.locator('.mmmm-welcome');
   await expect(welcome).toBeVisible();
   await expect(welcome.locator('#mmmm-welcome-title')).toHaveText(
-    'Massively Multiplayer Mind Meld',
+    'Great minds think alike?',
   );
   await expect(welcome).not.toContainText('No prompt');
   await expect(welcome).not.toContainText('Everyone at once');
-  await expect(welcome.locator('.mmmm-welcome-lead')).toContainText('secretly seals one word');
+  await expect(welcome.locator('.mmmm-welcome-lead')).toContainText('one word at the same time');
   await expect(welcome).not.toContainText('pins a dictionary');
   const stepLefts = await welcome
     .locator('.mmmm-welcome-steps > li')
     .evaluateAll((steps) => steps.map((step) => Math.round(step.getBoundingClientRect().left)));
   expect(new Set(stepLefts).size).toBe(1);
-  await expect(welcome).toContainText('Two examples of the game in motion');
+  await expect(welcome).toContainText('See it in action');
   await expect(welcome.locator('.mmmm-video-button[style*="i.ytimg.com"]')).toHaveCount(
     2,
   );
   await expect(welcome.locator('.mmmm-video-frame iframe')).toHaveCount(0);
 
   // The short loads only after a click, so the first paint stays light.
+  await welcome.getByRole('button', { name: 'Get started' }).click();
+  await welcome.getByRole('button', { name: 'Got it' }).click();
   await welcome.locator('[data-action="play-short"]').first().click();
   await expect(welcome.locator('iframe[src*="WsLqI-i7wmU"]')).toHaveCount(1);
 
-  await welcome.getByRole('button', { name: /enter the world map/i }).click();
+  await welcome.getByRole('button', { name: 'Next' }).click();
+  await welcome.getByRole('button', { name: /let's play/i }).click();
   await expect(welcome).toHaveCount(0);
   await waitForAutoRoom(page);
 

@@ -48,7 +48,7 @@ async function createRoom(page: Page, pointsTarget: number): Promise<string> {
 async function readSelfId(page: Page): Promise<string> {
   const id = await page
     .locator('.mmmm-player')
-    .filter({ hasText: '· me' })
+    .filter({ hasText: '(you)' })
     .locator('.mmmm-player-id')
     .getAttribute('data-id');
   expect(id).toBeTruthy();
@@ -132,7 +132,7 @@ async function waitForGame(
   roomId: string,
   events: Envelope[],
 ): Promise<GameStartPayload> {
-  await expect(page.locator('.mmmm-room-sub')).toContainText('2/5 confirmed', {
+  await expect(page.locator('.mmmm-room-sub')).toContainText('2/5 players', {
     timeout: 20_000,
   });
   await expect
@@ -156,7 +156,7 @@ async function waitForGame(
 
 async function seal(page: Page, word: string): Promise<void> {
   await page.locator('#mmmm-word').fill(word);
-  await page.getByRole('button', { name: 'seal', exact: true }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
 }
 
 test('an outsider cannot forge a seal or open it with a reveal', async ({ browser }) => {
@@ -185,9 +185,9 @@ test('an outsider cannot forge a seal or open it with a reveal', async ({ browse
       ),
     );
 
-    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('0 of 2 beings sealed');
+    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('0 of 2 answers in');
     await victim.page.waitForTimeout(500);
-    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('0 of 2 beings sealed');
+    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('0 of 2 answers in');
 
     const reveal = await signGameAt(
       attacker.identity,
@@ -203,7 +203,7 @@ test('an outsider cannot forge a seal or open it with a reveal', async ({ browse
     );
     attacker.send(reveal);
     await victim.page.waitForTimeout(500);
-    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('0 of 2 beings sealed');
+    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('0 of 2 answers in');
     await expect(victim.page.locator('.mmmm-reveal-grid')).toHaveCount(0);
     await expect(victim.page.locator('#mmmm-word')).toBeVisible();
     expect(victim.errors).toEqual([]);
@@ -253,7 +253,7 @@ test('a replayed or equivocating seal cannot replace the first commitment', asyn
     hostile.send(first);
     hostile.send(second);
     hostile.send(first);
-    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('1 of 2 beings sealed');
+    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('1 of 2 answers in');
 
     await seal(victim.page, 'meld');
     await expect(victim.page.locator('.mmmm-reveal-grid')).toBeVisible({ timeout: 15_000 });
@@ -345,7 +345,7 @@ test('a late reveal cannot reopen a finished round', async ({ browser }) => {
 
     await expect(history).toContainText('lost in thought');
     await expect(history).not.toContainText('lateword');
-    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('0 of 2 beings sealed');
+    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('0 of 2 answers in');
     expect(victim.errors).toEqual([]);
   } finally {
     stopRoster?.();
@@ -463,7 +463,7 @@ test('churning roster claims cannot inject an outsider or a fake being', async (
     const hostile = await connectHostilePeer();
     peers.push(hostile);
     stopRoster = startRosterHeartbeat(hostile, roomId, [victimId, hostile.identity.humanId]);
-    await expect(victim.page.locator('.mmmm-room-sub')).toContainText('2/5 confirmed', {
+    await expect(victim.page.locator('.mmmm-room-sub')).toContainText('2/5 players', {
       timeout: 20_000,
     });
 
@@ -493,7 +493,7 @@ test('churning roster claims cannot inject an outsider or a fake being', async (
       await victim.page.waitForTimeout(600);
     }
 
-    await expect(victim.page.locator('.mmmm-room-sub')).toContainText('2/5 confirmed');
+    await expect(victim.page.locator('.mmmm-room-sub')).toContainText('2/5 players');
     await expect(victim.page.locator('.mmmm-player')).toHaveCount(2);
     const playerIds = await victim.page
       .locator('.mmmm-player-id')
@@ -537,7 +537,7 @@ test('a reveal that arrives before its seal is dropped, not buffered', async ({ 
         Date.now(),
       ),
     );
-    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('1 of 2 beings sealed');
+    await expect(victim.page.locator('.mmmm-sealed-count')).toHaveText('1 of 2 answers in');
 
     await seal(victim.page, 'meld');
     await expect(victim.page.locator('.mmmm-reveal-grid')).toBeVisible({ timeout: 15_000 });

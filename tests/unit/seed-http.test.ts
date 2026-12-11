@@ -128,6 +128,12 @@ afterAll(async () => {
 });
 
 describe('seed HTTP request parsing', () => {
+  it('never lets a missing file be cached across deploys', async () => {
+    const response = await fetch(`http://127.0.0.1:${seedPort}/assets/missing-0000.js`);
+    expect(response.status).toBe(404);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  });
+
   it('answers a malformed Host header with 400 and keeps serving', async () => {
     const response = await sendRaw(
       seedPort,

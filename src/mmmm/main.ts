@@ -2,6 +2,14 @@ import '../analytics';
 import './styles.css';
 import { MmmmApp } from './app';
 
+/**
+ * Every tab of one browser shares the same player identity, and the seed keeps
+ * one connection per player. Two live tabs would keep replacing each other's
+ * connection, so only one tab plays at a time; the others offer to take over.
+ */
+const TAB_LOCK = 'mmmm-active-tab';
+const TAB_CHANNEL = 'mmmm-active-tab';
+
 const root = document.querySelector<HTMLDivElement>('#mmmm');
 
 if (!window.isSecureContext || !globalThis.crypto?.subtle) {
@@ -16,12 +24,71 @@ if (!window.isSecureContext || !globalThis.crypto?.subtle) {
     `;
   }
 } else if (root) {
-  const app = new MmmmApp(root);
-  // Close WebRTC peers, audio, and timers before the page goes away so a
-  // closed tab releases its seats and does not leave connections to time out.
-  window.addEventListener('pagehide', (event) => {
-    if (!event.persisted) app.stop();
+  runInOneTab(root);
+}
+
+function runInOneTab(root: HTMLElement): void {
+  if (!('locks' in navigator) || typeof BroadcastChannel === 'undefined') {
+    startApp(root);
+    return;
+  }
+  const channel = new BroadcastChannel(TAB_CHANNEL);
+  let release: (() => void) | null = null;
+  let app: MmmmApp | null = null;
+
+  const play = (): Promise<void> => {
+    app = startApp(root);
+    return new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  };
+
+  const takeOver = (): void => {
+    renderTabNotice(root, 'Switching to this tab…', '', false);
+    channel.postMessage('take-over');
+    void navigator.locks.request(TAB_LOCK, () => play());
+  };
+
+  channel.onmessage = (event) => {
+    if (event.data !== 'take-over' || !release) return;
+    app?.stop();
+    app = null;
+    const done = release;
+    release = null;
+    renderTabNotice(
+      root,
+      'MMMM moved to another tab',
+      'You can only play in one tab at a time.',
+      true,
+    );
+    done();
+  };
+
+  root.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('[data-action="take-over-tab"]')) takeOver();
   });
+
+  window.addEventListener('pagehide', (event) => {
+    if (!event.persisted) app?.stop();
+  });
+
+  void navigator.locks.request(TAB_LOCK, { ifAvailable: true }, (lock) => {
+    if (!lock) {
+      renderTabNotice(
+        root,
+        'MMMM is open in another tab',
+        'You can only play in one tab at a time. Keep playing there, or switch to this tab.',
+        true,
+      );
+      return undefined;
+    }
+    return play();
+  });
+}
+
+function startApp(root: HTMLElement): MmmmApp {
+  const app = new MmmmApp(root);
   void app.start().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : 'Could not start MMMM.';
     root.innerHTML = `
@@ -32,6 +99,18 @@ if (!window.isSecureContext || !globalThis.crypto?.subtle) {
       </main>
     `;
   });
+  return app;
+}
+
+function renderTabNotice(root: HTMLElement, title: string, body: string, action: boolean): void {
+  root.innerHTML = `
+    <main class="mmmm-fatal mmmm-tab-notice">
+      <p class="mmmm-eyebrow">MMMM</p>
+      <h1>${escapeHtml(title)}</h1>
+      ${body ? `<p>${escapeHtml(body)}</p>` : ''}
+      ${action ? '<button class="mmmm-button" type="button" data-action="take-over-tab">Play here instead</button>' : ''}
+    </main>
+  `;
 }
 
 function escapeHtml(value: string): string {

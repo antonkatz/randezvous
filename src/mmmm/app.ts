@@ -1,4 +1,6 @@
+import { icon, type IconName } from './icons';
 import { version } from '../../package.json';
+import { watchForUpdates, type UpdateWatch } from '../update-check';
 import { canonicalJson } from '../internet/bytes';
 import {
   createEnvelope,
@@ -14,6 +16,7 @@ import {
   formatWords,
   idToEmoji,
   idToWords,
+  isCanonicalId,
   shortEmoji,
   shortWords,
 } from '../internet/ids';
@@ -165,7 +168,27 @@ const HISTORY_RECENT_ROUNDS = 2;
  */
 const SHOW_REVEAL_GROUPED_RESULT = false;
 const RECORD_CHUNK_BYTES = 32 * 1024;
+/**
+ * Query parameter of an invite link. It names the inviting player, not a room,
+ * so the link still leads to them after they move, or their room ends or splits.
+ */
+const INVITE_PARAM = 'with';
+/** How long an invited player waits to find the inviter's room. */
+const INVITE_WAIT_MS = 10_000;
+/** Record transfers in flight. Each can hold a whole record, so keep few. */
+const MAX_PENDING_RECORDS = 8;
+/** A transfer that has not finished by then is abandoned. */
+const PENDING_RECORD_TTL_MS = 60_000;
+/**
+ * Serving a record publishes every chunk to the whole mesh, so one requester
+ * gets one copy of one record per window.
+ */
+const RECORD_SERVE_COOLDOWN_MS = 30_000;
+const MAX_RECORD_SERVES = 256;
 const WELCOME_SEEN_KEY = 'mmmm-welcome-seen-v1';
+const WELCOME_STEPS = 4;
+/** Rooms the client opens by itself offer voice, so players can turn it on mid-game. */
+const AUTO_ROOM_AUDIO = true;
 const WELCOME_SHORTS = [
   { id: 'WsLqI-i7wmU', label: 'example one' },
   { id: 'sMQcO00ecmw', label: 'example two' },
@@ -267,6 +290,7 @@ interface PendingRecord {
   chunks: Map<number, string>;
   requested: boolean;
   count: number;
+  createdAt: number;
 }
 
 type ModalKind =
@@ -277,7 +301,6 @@ type ModalKind =
   | 'being'
   | 'connection'
   | 'ban'
-  | 'bans'
   | null;
 
 export class MmmmApp {
@@ -316,6 +339,11 @@ export class MmmmApp {
   private notices: Notice[] = [];
   private pending = new Map<string, Envelope>();
   private pendingRecords = new Map<string, PendingRecord>();
+  private updates: UpdateWatch | null = null;
+  /** A seal is being hashed and signed; a second Send must not make another. */
+  private sealing = false;
+  /** `${requester}:${digest}` → when this client last served that record. */
+  private recordServes = new Map<string, number>();
   private playerCountCache = new Map<
     string,
     { key: string; count: number; players: string[] }
@@ -343,12 +371,22 @@ export class MmmmApp {
   private autoMoveBlockedUntil = 0;
   private discoveryAt = 0;
   private savedRoomId: string | null = null;
+  /** Player named by the invite link this page was opened with, until resolved. */
+  private invitedBy: string | null = null;
+  private inviteDeadline = 0;
+  /** After "Invite a friend" this room keeps its lone player for the friend. */
+  private inviteHoldRoomId: string | null = null;
   private rejoinDeadline = 0;
   /** Test and development control: keep automatic entry from racing manual joins. */
   private autoEntryDisabled = false;
   private initialRender = false;
   private focusDialog = false;
   private historyExpanded = false;
+  private mutedExpanded = false;
+  private welcomeStep = 0;
+  /** How many rows each long list shows; "Show more" raises it. Reset when a dialog closes. */
+  private listLimits = new Map<string, number>();
+  private roomPage: 'play' | 'history' = 'play';
   private historyGameId = '';
   private dialogKey = '';
   private tickTimer = 0;
@@ -407,6 +445,7 @@ export class MmmmApp {
     this.rejoinDeadline = this.discoveryAt + ROOM_RESUME_WAIT_MS;
     this.autoEntryDisabled = new URLSearchParams(window.location.search).has('noauto');
     this.loadSavedRoom();
+    this.readInviteLink();
     if (!this.welcomeSeen) {
       this.modal = 'welcome';
       this.focusDialog = true;
@@ -416,13 +455,28 @@ export class MmmmApp {
     this.startTimers();
     this.sendPing();
     this.render();
+    // A new deploy loads between games: never inside a room, and never over
+    // an open dialog unless the tab is in the background.
+    this.updates = watchForUpdates({
+      canReload: () => !this.active && (document.hidden || this.modal === null),
+      onAvailable: () => {
+        if (this.active) this.showNotice('A new version is ready. It loads when you leave the room.');
+      },
+    });
   }
 
   stop(): void {
+    this.updates?.stop();
+    this.updates = null;
     window.clearInterval(this.tickTimer);
     window.clearInterval(this.noticeTimer);
     window.clearInterval(this.pingTimer);
+    this.root.removeEventListener('click', this.handleClick);
+    this.root.removeEventListener('submit', this.handleSubmit);
     this.root.removeEventListener('input', this.handleInput);
+    this.root.removeEventListener('toggle', this.handleHistoryToggle, true);
+    window.removeEventListener('keydown', this.handleKeydown);
+    window.removeEventListener('hashchange', this.handleHashChange);
     window.removeEventListener('resize', this.handleViewportChange);
     window.visualViewport?.removeEventListener('resize', this.handleViewportChange);
     this.banChannel?.close();
@@ -440,27 +494,24 @@ export class MmmmApp {
         <header class="mmmm-topbar">
           <a class="mmmm-brand" href="/" aria-label="Back to the doors">
             <span class="mmmm-wordmark">MMMM</span>
-            <span class="mmmm-meta">massively multiplayer mind meld</span>
           </a>
           <span class="mmmm-live" data-action="noop" role="status" aria-live="polite"></span>
-          <span class="mmmm-mask" title="${escapeAttr(formatWords(words))}">
-            <span class="mmmm-mask-emoji">${escapeHtml(formatEmoji(shortEmoji(emoji, 6)))}</span>
-            <span class="mmmm-mask-words">${escapeHtml(shortWords(words, 3).join(' '))}</span>
-          </span>
-          <button class="mmmm-chip mmmm-welcome-open" type="button" data-action="open-welcome" aria-haspopup="dialog">how it works</button>
-          <button class="mmmm-chip" type="button" data-action="open-bans" data-region="bans"${this.bans.size > 0 ? '' : ' hidden'}>banned ${this.bans.size}</button>
           <span class="mmmm-version">v${escapeHtml(version)}</span>
+          <button class="mmmm-help mmmm-welcome-open" type="button" data-action="open-welcome" aria-haspopup="dialog" aria-label="how it works">?</button>
+          <span class="mmmm-mask" title="${escapeAttr(`${formatEmoji(shortEmoji(emoji, 6))} ${formatWords(words)}`)}">${this.renderAvatar(this.mask!.humanId)}</span>
         </header>
 
         <main class="mmmm-main">
           <section class="mmmm-landing" data-region="landing">
-            <div class="mmmm-graph-panel">
+            <aside class="mmmm-side" data-region="side"></aside>
+            <div class="mmmm-graph-panel" id="mmmm-map">
               <div class="mmmm-graph-head">
+                <a class="mmmm-back" href="#" data-action="show-home" aria-label="back to the lobby">${icon('chevron-left')}</a>
                 <div>
-                  <p class="mmmm-eyebrow">the world map</p>
-                  <h1>Every being,<br /><em>connected by words.</em></h1>
+                  <p class="mmmm-eyebrow">player map</p>
+                  <h1>Every being, <em>connected by words.</em></h1>
+                  <p class="mmmm-graph-sub">Dots are players, circles are rooms. A line means two players matched a word.</p>
                 </div>
-                <button class="mmmm-button" type="button" data-action="create-room">create a room</button>
               </div>
               <div class="mmmm-graph-wrap">
                 <canvas id="mmmm-graph" aria-label="World map of beings connected by shared recorded words" aria-describedby="mmmm-map-hint"></canvas>
@@ -482,7 +533,6 @@ export class MmmmApp {
                 <div class="mmmm-graph-overlay" data-region="graph-overlay"></div>
               </div>
             </div>
-            <aside class="mmmm-side" data-region="side"></aside>
           </section>
 
           <section class="mmmm-room-view" id="mmmm-room" data-region="room" hidden></section>
@@ -494,11 +544,11 @@ export class MmmmApp {
             aria-controls="mmmm-room"
             aria-expanded="false"
             hidden
-          ><span data-region="drawer-tab-label">minimize</span></button>
+          ><span data-region="drawer-tab-label">lobby</span></button>
         </main>
 
         <footer class="mmmm-footer">
-          <span>No accounts. No server game state.</span>
+          <span>No accounts. No passwords. Just play.</span>
           <span><a href="/internet/">the internet base</a></span>
         </footer>
 
@@ -520,6 +570,7 @@ export class MmmmApp {
     this.root.addEventListener('input', this.handleInput);
     this.root.addEventListener('toggle', this.handleHistoryToggle, true);
     window.addEventListener('keydown', this.handleKeydown);
+    window.addEventListener('hashchange', this.handleHashChange);
     window.addEventListener('resize', this.handleViewportChange);
     window.visualViewport?.addEventListener('resize', this.handleViewportChange);
   }
@@ -531,8 +582,20 @@ export class MmmmApp {
 
   /** The map is hidden while a narrow screen shows only the open room. */
   private mapVisible(): boolean {
-    return !this.active || !this.narrowQuery.matches;
+    return this.lobbyView() === 'map' && (!this.active || this.roomMinimized);
   }
+
+  /** The lobby shows either the home column or the player map page (#map). */
+  private lobbyView(): 'home' | 'map' {
+    return window.location.hash === '#map' ? 'map' : 'home';
+  }
+
+  private handleHashChange = (): void => {
+    this.graphDirty = true;
+    this.dirty = true;
+    this.render();
+    window.scrollTo(0, 0);
+  };
 
   private startMesh(): void {
     if (!this.mask) return;
@@ -596,6 +659,7 @@ export class MmmmApp {
       this.lastSeedCheck = this.now;
       if (this.mesh?.seedConnected) this.mesh.requestSeedEvents();
     }
+    this.maybeJoinInvitedRoom();
     this.maybeRejoinRoom();
     this.maybeAutoEnterRoom();
     this.maybeAutoMoveRoom();
@@ -618,7 +682,8 @@ export class MmmmApp {
     const game = this.active?.game;
     if (timer && game) {
       const seconds = this.phaseTimer(game);
-      timer.textContent = `${seconds}s`;
+      timer.innerHTML = `${seconds}<small>s</small>`;
+      timer.dataset.digits = String(String(seconds).length);
       timer.classList.toggle('is-urgent', seconds <= 5);
     }
     for (const node of this.root.querySelectorAll<HTMLElement>('[data-room-countdown]')) {
@@ -697,11 +762,24 @@ export class MmmmApp {
     this.dirty = true;
   }
 
+  /**
+   * Beings that are not people: the seed (and anything else that announces
+   * itself untrustable) and players this browser has banned. The online
+   * counter and the world map both leave them out.
+   */
+  private isHiddenBeing(beingId: string): boolean {
+    return (
+      beingId === this.mesh?.seedBeingId ||
+      this.untrustable.has(beingId) ||
+      this.isBanned(beingId)
+    );
+  }
+
   private onlineBeingCount(): number {
     if (!this.mask) return 0;
     let count = 1;
     for (const [beingId, lastSeen] of this.presence) {
-      if (beingId === this.mask.humanId) continue;
+      if (beingId === this.mask.humanId || this.isHiddenBeing(beingId)) continue;
       if (lastSeen + PRESENCE_MS > this.now) count += 1;
     }
     return count;
@@ -761,12 +839,12 @@ export class MmmmApp {
       this.localMaskIds.has(beingId) ||
       beingId === this.mesh?.seedBeingId
     ) {
-      this.showNotice('That being cannot be banned from here.');
+      this.showNotice("That player can't be muted from here.");
       return;
     }
     if (this.isBanned(beingId)) return;
     if (this.bans.size >= MAX_BANS) {
-      this.showNotice('The ban list is full. Unban someone before adding another.');
+      this.showNotice('Your muted list is full. Unmute someone first.');
       return;
     }
     const publicKey =
@@ -778,14 +856,14 @@ export class MmmmApp {
         .flatMap((record) => record.envelopes)
         .find((envelope) => envelope.author === beingId)?.publicKey;
     if (!publicKey) {
-      this.showNotice('That being is no longer available to ban.');
+      this.showNotice('That player is no longer available to mute.');
       return;
     }
     const bannedAt = Date.now();
     try {
       await saveBan({ humanId: beingId, publicKey, bannedAt });
     } catch {
-      this.showNotice('Could not save the ban.');
+      this.showNotice('Could not mute this player.');
       return;
     }
     this.bans.set(beingId, { humanId: beingId, publicKey, bannedAt });
@@ -797,12 +875,12 @@ export class MmmmApp {
     try {
       await deleteBan(beingId);
     } catch {
-      this.showNotice('Could not remove the ban.');
+      this.showNotice('Could not unmute this player.');
       return;
     }
     this.bans.delete(beingId);
     this.broadcastBanChange();
-    this.showNotice('Unbanned. The being can appear again on its next announcement.');
+    this.showNotice("Unmuted. You'll see them again next time they're online.");
     this.dirty = true;
     this.graphDirty = true;
     this.render();
@@ -835,7 +913,7 @@ export class MmmmApp {
     this.mesh?.refreshSignallingPolicy();
     this.dirty = true;
     this.graphDirty = true;
-    this.showNotice('Banned. This being is hidden on this browser.');
+    this.showNotice("Muted. You won't see or play with them.");
     this.render();
   }
 
@@ -1915,11 +1993,29 @@ export class MmmmApp {
     offer: RecordOfferPayload,
   ): Promise<void> {
     if (offer.target !== this.mask!.humanId) return;
+    // Only a player of the game asks another player of it to witness the
+    // record. Anyone else would just make this client download and verify.
+    if (
+      !offer.summary.players.includes(envelope.author) ||
+      !offer.summary.players.includes(this.mask!.humanId)
+    ) {
+      return;
+    }
     const local = this.records.find((record) => record.digest === offer.digest);
     this.debugLog('offer-in', offer.digest.slice(0, 6), 'from', envelope.author.slice(0, 6), 'local', Boolean(local), 'sigs', offer.signatures.length);
     if (local) {
       await this.signAndForward(local, offer);
       return;
+    }
+    const now = Date.now();
+    for (const [digest, entry] of this.pendingRecords) {
+      if (now - entry.createdAt >= PENDING_RECORD_TTL_MS) this.pendingRecords.delete(digest);
+    }
+    this.pendingRecords.delete(offer.digest);
+    while (this.pendingRecords.size >= MAX_PENDING_RECORDS) {
+      const oldest = this.pendingRecords.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.pendingRecords.delete(oldest);
     }
     const pending: PendingRecord = {
       offer,
@@ -1927,6 +2023,7 @@ export class MmmmApp {
       chunks: new Map(),
       requested: false,
       count: offer.chunkCount,
+      createdAt: now,
     };
     this.pendingRecords.set(offer.digest, pending);
     pending.requested = true;
@@ -1946,6 +2043,19 @@ export class MmmmApp {
     if (request.target !== this.mask!.humanId) return;
     const record = this.records.find((entry) => entry.digest === request.digest);
     if (!record) return;
+    // Records go to the game's own players, and each copy is published to
+    // the whole mesh, so a requester cannot turn a tiny request into
+    // repeated half-megabyte broadcasts.
+    if (!record.players.includes(envelope.author)) return;
+    const now = Date.now();
+    const serveKey = `${envelope.author}:${record.digest}`;
+    const lastServed = this.recordServes.get(serveKey);
+    if (lastServed !== undefined && now - lastServed < RECORD_SERVE_COOLDOWN_MS) return;
+    for (const [key, at] of this.recordServes) {
+      if (now - at >= RECORD_SERVE_COOLDOWN_MS) this.recordServes.delete(key);
+    }
+    if (this.recordServes.size >= MAX_RECORD_SERVES) return;
+    this.recordServes.set(serveKey, now);
     const body = canonicalJson(recordBody(record));
     const bytes = new TextEncoder().encode(body);
     const chunks = Math.max(1, Math.ceil(bytes.length / RECORD_CHUNK_BYTES));
@@ -1973,8 +2083,14 @@ export class MmmmApp {
     if (chunk.target !== this.mask!.humanId) return;
     const pending = this.pendingRecords.get(chunk.digest);
     if (!pending || pending.from !== envelope.author) return;
+    if (chunk.index >= chunk.count) return;
+    if (chunk.count !== pending.count) {
+      // The sender's own chunking wins over the offer's estimate.
+      pending.count = chunk.count;
+      pending.chunks.clear();
+    }
     pending.chunks.set(chunk.index, chunk.data);
-    if (pending.chunks.size < chunk.count) return;
+    if (pending.chunks.size < pending.count) return;
     void this.finishPendingRecord(pending);
   }
 
@@ -2530,6 +2646,92 @@ export class MmmmApp {
     this.dirty = true;
   }
 
+  /**
+   * An invite link is `/mmmm/?with=<beingId>`. The parameter is removed from
+   * the address right away, so a later reload follows the normal resume path
+   * instead of replaying the invite.
+   */
+  private readInviteLink(): void {
+    const url = new URL(window.location.href);
+    const beingId = url.searchParams.get(INVITE_PARAM);
+    if (beingId === null) return;
+    url.searchParams.delete(INVITE_PARAM);
+    window.history.replaceState(window.history.state, '', url.toString());
+    if (!isCanonicalId(beingId)) {
+      this.showNotice("That invite link doesn't look right. Pick a game below.");
+      return;
+    }
+    // Opening your own link, or one from a player you banned, is a plain visit.
+    if (beingId === this.mask?.humanId || this.localMaskIds.has(beingId)) return;
+    if (this.isBanned(beingId)) return;
+    this.invitedBy = beingId;
+    this.inviteDeadline = this.discoveryAt + INVITE_WAIT_MS;
+  }
+
+  /**
+   * The room a player is in right now: the newest of their live seat claims.
+   * Liveness is the same rule that counts a room's players, so a seed replay
+   * of an old roster does not send the friend to a room the inviter has left.
+   */
+  private currentRoomOf(beingId: string): string | null {
+    let best: { roomId: string; observedAt: number } | null = null;
+    for (const [roomId, roomClaims] of this.claims) {
+      const state = roomClaims.get(beingId);
+      if (!state) continue;
+      const live = relayLivePeers(roomClaims, this.now, 0, ROSTER_LIVE_MS, ROSTER_INTERVAL_MS);
+      if (!live.includes(beingId)) continue;
+      if (!best || state.claim.observedAt > best.observedAt) {
+        best = { roomId, observedAt: state.claim.observedAt };
+      }
+    }
+    return best?.roomId ?? null;
+  }
+
+  /**
+   * Join the inviter's current room once it is known. It waits while a dialog
+   * (such as the first-visit welcome) is open, so a new player does not take a
+   * seat they cannot use yet. An inviter who is not in a game, or whose room is
+   * full or ended, falls back to normal automatic entry with a notice.
+   */
+  private maybeJoinInvitedRoom(): void {
+    const inviter = this.invitedBy;
+    if (!inviter) return;
+    if (this.modal) {
+      this.inviteDeadline = Math.max(this.inviteDeadline, this.now + INVITE_WAIT_MS);
+      return;
+    }
+    const expired = this.now >= this.inviteDeadline;
+    const roomId = this.currentRoomOf(inviter);
+    if (roomId && this.active?.config.roomId === roomId) {
+      this.invitedBy = null;
+      return;
+    }
+    const room = roomId ? this.rooms.get(roomId) : undefined;
+    if (!roomId || !room) {
+      if (expired) this.endInvite("Your friend isn't in a game right now. Pick a game below.");
+      return;
+    }
+    if (this.deadRooms.has(roomId) || this.now - room.createdAt > ROOM_ANNOUNCEMENT_TTL_MS) {
+      if (expired) this.endInvite("Your friend's game has ended. Pick a game below.");
+      return;
+    }
+    if (this.roomPlayerCount(roomId) >= room.maxPlayers) {
+      this.endInvite("Your friend's room is full. Pick a game below.");
+      return;
+    }
+    this.invitedBy = null;
+    if (this.joinRoom(roomId, true, true)) {
+      this.showNotice("You're in your friend's room.");
+    } else {
+      this.showNotice("Couldn't join your friend's room. Pick a game below.");
+    }
+  }
+
+  private endInvite(text: string): void {
+    this.invitedBy = null;
+    this.showNotice(text);
+  }
+
   private loadSavedRoom(): void {
     const saved = readSavedRoom();
     if (!saved) return;
@@ -2564,7 +2766,7 @@ export class MmmmApp {
 
   private maybeRejoinRoom(): void {
     const roomId = this.savedRoomId;
-    if (!roomId || this.active || this.modal) return;
+    if (!roomId || this.active || this.modal || this.invitedBy) return;
     const room = this.rooms.get(roomId);
     if (!room) {
       if (this.now < this.rejoinDeadline) return;
@@ -2597,7 +2799,7 @@ export class MmmmApp {
 
   private maybeAutoEnterRoom(): void {
     if (this.active || this.modal || this.autoEntered || this.createDismissed) return;
-    if (this.autoEntryDisabled || this.savedRoomId) return;
+    if (this.autoEntryDisabled || this.savedRoomId || this.invitedBy) return;
     if (this.now - this.discoveryAt < CREATE_DISCOVERY_MS) return;
     this.autoEntered = true;
     const roomId = chooseAutoJoinRoom(
@@ -2610,7 +2812,7 @@ export class MmmmApp {
       this.joinRoom(roomId);
       return;
     }
-    void this.createRoom(DEFAULT_MAX_PLAYERS, DEFAULT_POINTS_TARGET, false);
+    void this.createRoom(DEFAULT_MAX_PLAYERS, DEFAULT_POINTS_TARGET, AUTO_ROOM_AUDIO);
   }
 
   /**
@@ -2623,6 +2825,12 @@ export class MmmmApp {
   private maybeAutoMoveRoom(): void {
     const room = this.active;
     if (!room || room.dead || room.game || this.modal) return;
+    if (this.inviteHoldRoomId === room.config.roomId) {
+      // Someone arrived: the invite did its job, normal moves apply again.
+      if (room.confirmed.length >= 2) this.inviteHoldRoomId = null;
+      // The player invited a friend into this room; moving would strand them.
+      else return;
+    }
     if (room.confirmed.length !== 1) return;
     if (this.now - room.confirmedSince < AUTO_MOVE_SETTLE_MS) return;
     if (this.now < this.autoMoveBlockedUntil) return;
@@ -2797,6 +3005,8 @@ export class MmmmApp {
     // An explicit leave returns to the open world. It must not immediately
     // auto-join another room, even if this is the first room of the load.
     this.autoEntered = true;
+    this.roomPage = 'play';
+    this.inviteHoldRoomId = null;
     this.audio?.disable();
     this.clearRoomMemory();
     this.active = null;
@@ -2828,10 +3038,6 @@ export class MmmmApp {
   }
 
   private openBeing(beingId: string): void {
-    if (this.isBanned(beingId)) {
-      this.showNotice('That being is banned on this browser.');
-      return;
-    }
     this.selectedBeingId = beingId;
     this.selectedRoomId = null;
     this.selectedPair = null;
@@ -2844,7 +3050,7 @@ export class MmmmApp {
   private openConnection(left: string, right: string): void {
     if (left === right) return;
     if (this.isBanned(left) || this.isBanned(right)) {
-      this.showNotice('That being is banned on this browser.');
+      this.showNotice('You muted this player.');
       return;
     }
     this.selectedPair = left < right ? { a: left, b: right } : { a: right, b: left };
@@ -2912,6 +3118,7 @@ export class MmmmApp {
       return;
     }
     if (action === 'close-dialog') {
+      for (const key of ['connections', 'pair-records', 'being-records']) this.listLimits.delete(key);
       this.modal = null;
       this.selectedRoomId = null;
       this.selectedBeingId = null;
@@ -2950,12 +3157,6 @@ export class MmmmApp {
       this.render();
       return;
     }
-    if (action === 'open-bans') {
-      this.modal = 'bans';
-      this.focusDialog = true;
-      this.render();
-      return;
-    }
     if (action === 'unban-being') {
       await this.unbanBeing(id);
       return;
@@ -2974,6 +3175,63 @@ export class MmmmApp {
     }
     if (action === 'join-room') {
       this.joinRoom(id);
+      return;
+    }
+    if (action === 'play-now') {
+      if (this.active) return;
+      const roomId = chooseAutoJoinRoom(
+        this.openRooms().map((room) => ({
+          roomId: room.roomId,
+          players: this.roomPlayerCount(room.roomId),
+        })),
+      );
+      if (roomId) this.joinRoom(roomId);
+      else void this.createRoom(DEFAULT_MAX_PLAYERS, DEFAULT_POINTS_TARGET, AUTO_ROOM_AUDIO);
+      return;
+    }
+    if (action === 'invite') {
+      void this.inviteFriend();
+      return;
+    }
+    if (action === 'show-map') {
+      event.preventDefault();
+      if (this.active) this.roomMinimized = true;
+      window.location.hash = 'map';
+      return;
+    }
+    if (action === 'show-home') {
+      event.preventDefault();
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+      this.handleHashChange();
+      return;
+    }
+    if (action === 'open-room-history' || action === 'close-room-history') {
+      this.roomPage = action === 'open-room-history' ? 'history' : 'play';
+      this.dirty = true;
+      this.render();
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (action === 'leave-room-final') {
+      this.leaveRoom();
+      return;
+    }
+    if (action === 'step-field') {
+      const form = actionElement.closest('form');
+      const field = form?.querySelector<HTMLInputElement>(`input[name="${actionElement.dataset.field ?? ''}"]`);
+      if (field) {
+        const min = Number(field.min);
+        const max = Number(field.max);
+        const next = (Number(field.value) || min) + Number(actionElement.dataset.delta ?? 0);
+        field.value = String(Math.min(max, Math.max(min, next)));
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      return;
+    }
+    if (action === 'welcome-next' || action === 'welcome-back') {
+      this.welcomeStep = Math.max(0, Math.min(WELCOME_STEPS - 1, this.welcomeStep + (action === 'welcome-next' ? 1 : -1)));
+      this.dialogKey = '';
+      this.render();
       return;
     }
     if (action === 'leave-room') {
@@ -3001,6 +3259,11 @@ export class MmmmApp {
     }
     if (action === 'toggle-mute') {
       this.audio?.toggleMute();
+      return;
+    }
+    if (action === 'show-more' && id) {
+      this.listLimits.set(id, this.listLimit(id) + LIST_PAGE);
+      this.render();
       return;
     }
     if (action === 'open-record') {
@@ -3038,6 +3301,10 @@ export class MmmmApp {
   private readonly handleHistoryToggle = (event: Event): void => {
     const target = event.target;
     if (!(target instanceof HTMLDetailsElement)) return;
+    if (target.classList.contains('mmmm-card-muted')) {
+      this.mutedExpanded = target.open;
+      return;
+    }
     if (!target.classList.contains('mmmm-history-more')) return;
     this.historyExpanded = target.open;
   };
@@ -3075,6 +3342,7 @@ export class MmmmApp {
   };
 
   private openWelcome(): void {
+    this.welcomeStep = 0;
     this.modal = 'welcome';
     this.focusDialog = true;
     this.render();
@@ -3138,15 +3406,33 @@ export class MmmmApp {
   }
 
   private async sealWord(input: string): Promise<void> {
+    // Enter and a Send tap can both fire while the first seal is still being
+    // hashed. Two seals with different nonces would leave peers holding the
+    // first commitment and this browser revealing the second, so the word
+    // could never score.
+    if (this.sealing) return;
+    this.sealing = true;
+    try {
+      await this.sealWordOnce(input);
+    } finally {
+      this.sealing = false;
+    }
+  }
+
+  private async sealWordOnce(input: string): Promise<void> {
     const room = this.active;
     const game = room?.game;
-    if (!room || !game || room.dead || game.phase !== 'think') return;
+    if (!room || !game || room.dead) return;
+    if (game.phase !== 'think') {
+      this.showNotice("Time's up for this round. Your word wasn't sent.");
+      return;
+    }
     if (!game.roundPlayers.includes(this.mask!.humanId)) {
       this.showNotice('You join the next round.');
       return;
     }
     if (game.localSeal) {
-      this.showNotice('Your word is already sealed.');
+      this.showNotice("You've already sent a word this round.");
       return;
     }
     if (game.seals.has(this.mask!.humanId)) {
@@ -3159,13 +3445,20 @@ export class MmmmApp {
       return;
     }
     const nonce = randomNonceLocal();
+    const round = game.round;
     const commitment = await commitmentFor(
       room.config.roomId,
       game.gameId,
-      game.round,
+      round,
       word,
       nonce,
     );
+    // Hashing is async: the round may have ended or been rebuilt meanwhile.
+    if (this.active !== room || room.game !== game || game.round !== round || game.phase !== 'think') {
+      this.showNotice("Time's up for this round. Your word wasn't sent.");
+      return;
+    }
+    if (game.localSeal) return;
     game.localSeal = { word, nonce, commitment };
     if (this.mask) {
       writeSavedSeal({
@@ -3290,7 +3583,11 @@ export class MmmmApp {
     // On wide screens the world map is the persistent surface. The room opens
     // as a drawer over it and can collapse to a rail. Narrow screens show only
     // the room while it is open; leaving restores the map.
-    if (landing) landing.hidden = false;
+    if (landing) {
+      landing.hidden = playing && !this.roomMinimized;
+      landing.dataset.view = this.lobbyView();
+    }
+    app?.classList.toggle('is-room-history', playing && this.roomPage === 'history');
     if (room) room.hidden = !playing;
     if (drawerTab) {
       drawerTab.hidden = !playing;
@@ -3300,13 +3597,14 @@ export class MmmmApp {
         this.roomMinimized ? 'expand room drawer' : 'minimize room drawer',
       );
       const label = drawerTab.querySelector<HTMLElement>('[data-region="drawer-tab-label"]');
-      if (label) label.textContent = this.roomMinimized ? 'expand' : 'minimize';
+      if (label) label.textContent = this.roomMinimized ? 'back to my room' : 'lobby';
     }
     this.graph?.setVisible(this.mapVisible());
     const focus = captureFocus();
     const roomScroll = room?.scrollTop ?? 0;
     if (playing) this.renderRoom(room);
     this.renderLanding();
+    if (room) room.hidden = !playing || this.roomMinimized;
     if (playing && room) {
       room.scrollTop = roomScroll;
     }
@@ -3330,11 +3628,6 @@ export class MmmmApp {
       live.textContent = `${status} · ${this.openRooms().length} open`;
       live.classList.toggle('is-live', this.status === 'online');
     }
-    const bans = header.querySelector<HTMLElement>('[data-region="bans"]');
-    if (bans) {
-      bans.hidden = this.bans.size === 0;
-      bans.textContent = `banned ${this.bans.size}`;
-    }
   }
 
   private renderLanding(): void {
@@ -3343,7 +3636,7 @@ export class MmmmApp {
     const side = landing.querySelector<HTMLElement>('[data-region="side"]');
     // While a room is open the landing is compact and the room panel owns the
     // room list. Leaving the room repopulates the side panel for the open map.
-    if (side) side.innerHTML = this.active ? '' : this.renderSide();
+    if (side) setHtml(side, this.active ? '' : this.renderSide());
   }
 
   private renderSide(): string {
@@ -3359,49 +3652,51 @@ export class MmmmApp {
     const dead = this.knownDeadRooms().sort((left, right) => right.deadAt - left.deadAt);
     const online = this.onlineBeingCount();
     const seedRoute = this.mesh?.routeFor('seed') ?? null;
+    const hour = new Date(this.now).getHours();
+    const greeting = hour < 5 ? 'Good evening!' : hour < 12 ? 'Good morning!' : hour < 18 ? 'Good afternoon!' : 'Good evening!';
+    void seedRoute;
     return `
-      <p class="mmmm-online" role="status" aria-live="polite"><strong>${online}</strong> ${online === 1 ? 'being' : 'beings'} online</p>
-      <section class="mmmm-side-section" aria-labelledby="mmmm-events-title">
-        <div class="mmmm-side-head">
-          <div>
-            <p class="mmmm-eyebrow">seed events</p>
-            <h2 id="mmmm-events-title">flash mobs</h2>
-          </div>
-          <span class="mmmm-side-note">${
-            this.mesh?.seedConnected
-              ? `seed connected${
-                  seedRoute
-                    ? ` · <span class="mmmm-route" title="${escapeAttr(this.routeTitle(seedRoute))}">${this.routeLabel(seedRoute)}</span>`
-                    : ''
-                }`
-              : 'seed unavailable'
-          }</span>
+      <div class="mmmm-home-head">
+        <div>
+          <h2 class="mmmm-home-title">${greeting}</h2>
+          <p class="mmmm-online" role="status" aria-live="polite"><strong>${online}</strong> ${online === 1 ? 'person' : 'people'} online now</p>
         </div>
+        <button class="mmmm-home-avatar" type="button" data-action="open-being" data-id="${escapeAttr(this.mask!.humanId)}" aria-label="your card" title="Your card">${this.renderAvatar(this.mask!.humanId, 'is-medium')}</button>
+      </div>
+      <section class="mmmm-play-card" aria-labelledby="mmmm-play-title">
+        <h2 id="mmmm-play-title">Play now</h2>
+        <p>We'll drop you into a room with other players. You'll be in a game in seconds.</p>
+        <button class="mmmm-play-button" type="button" data-action="play-now">${icon('play')}Find a game</button>
+      </section>
+      <section class="mmmm-home-section is-events" aria-labelledby="mmmm-events-title">
+        <h2 id="mmmm-events-title">Scheduled games</h2>
         ${this.renderEvents()}
       </section>
-      <section class="mmmm-side-section" aria-labelledby="mmmm-rooms-title">
-        <div class="mmmm-side-head">
-          <div>
-            <p class="mmmm-eyebrow">rooms</p>
-            <h2 id="mmmm-rooms-title">open rooms</h2>
-          </div>
+      <section class="mmmm-home-section is-rooms" aria-labelledby="mmmm-rooms-title">
+        <div class="mmmm-home-section-head">
+          <h2 id="mmmm-rooms-title">Open rooms</h2>
           <span class="mmmm-side-note">${open.length}</span>
         </div>
         <div class="mmmm-room-list">
-          ${rooms.length === 0 ? '<p class="mmmm-muted">No rooms announced.</p>' : ''}
+          ${rooms.length === 0 ? '<p class="mmmm-empty-card">No open rooms right now. Start one and others will find you.</p>' : ''}
           ${rooms.map((room) => this.renderRoomRow(room)).join('')}
-          ${dead.map((room) => this.renderDeadRoomRow(room)).join('')}
+          ${dead.slice(0, this.listLimit('home-dead')).map((room) => this.renderDeadRoomRow(room)).join('')}
         </div>
+        ${this.renderShowMore('home-dead', dead.length)}
       </section>
+      <div class="mmmm-home-actions">
+        <button class="mmmm-home-action" type="button" data-action="create-room">${icon('plus')}New room</button>
+        <button class="mmmm-home-action" type="button" data-action="show-map">${icon('map')}Player map</button>
+      </div>
     `;
   }
 
   private renderEvents(): string {
     if (!this.mesh?.seedConnected) {
-      return '<p class="mmmm-muted">The seed event list is unavailable. Connect to a seed to see flash mobs.</p>';
+      return '<p class="mmmm-muted">The event list is unavailable right now. Check back in a minute.</p>';
     }
     const events = (this.events?.events ?? []).filter((event) => event.endsAt > this.now);
-    if (events.length === 0) return '<p class="mmmm-muted">No upcoming events.</p>';
+    if (events.length === 0) return '<p class="mmmm-empty-card">Nothing scheduled yet. Check back later.</p>';
     return `<div class="mmmm-event-list">${events
       .map((event) => this.renderEvent(event))
       .join('')}</div>`;
@@ -3413,19 +3708,24 @@ export class MmmmApp {
       ? `ends in ${formatEventCountdown(event.endsAt, this.now)}`
       : `starts in ${formatEventCountdown(event.startsAt, this.now)}`;
     const registered = this.registrations.has(event.id);
+    const start = new Date(event.startsAt);
+    const time = start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const dayDiff = Math.round(
+      (new Date(start).setHours(0, 0, 0, 0) - new Date(this.now).setHours(0, 0, 0, 0)) / 86_400_000,
+    );
+    const day = live ? 'live' : dayDiff === 0 ? 'today' : dayDiff === 1 ? 'tomorrow' : start.toLocaleDateString([], { month: 'short', day: 'numeric' });
     return `
       <article class="mmmm-event ${live ? 'is-live' : ''}">
-        <div class="mmmm-event-head">
+        <div class="mmmm-event-date" aria-hidden="true"><b>${escapeHtml(time)}</b><span>${escapeHtml(day)}</span></div>
+        <div class="mmmm-event-copy">
           <h3>${escapeHtml(event.title)}</h3>
-          <span class="mmmm-event-state">${live ? 'live now' : 'upcoming'}</span>
+          ${event.description ? `<p>${escapeHtml(event.description)}</p>` : ''}
+          <span class="mmmm-event-countdown" data-event-countdown="${escapeAttr(event.id)}">${escapeHtml(when)}</span>
+          <span class="mmmm-event-state">${live ? 'live now' : 'coming up'}</span>
         </div>
-        ${event.description ? `<p>${escapeHtml(event.description)}</p>` : ''}
-        <div class="mmmm-event-foot">
-          <span class="mmmm-mono mmmm-event-countdown" data-event-countdown="${escapeAttr(event.id)}">${escapeHtml(when)}</span>
-          <button class="mmmm-chip ${registered ? 'is-on' : ''}" type="button" data-action="toggle-event" data-id="${escapeAttr(event.id)}" aria-pressed="${registered ? 'true' : 'false'}">
-            ${registered ? 'registered' : 'register'}
-          </button>
-        </div>
+        <button class="mmmm-event-remind ${registered ? 'is-on' : ''}" type="button" data-action="toggle-event" data-id="${escapeAttr(event.id)}" aria-pressed="${registered ? 'true' : 'false'}" aria-label="${registered ? 'registered' : 'remind me'}" title="${registered ? "We'll remind you" : 'Remind me'}">
+          ${icon('bell')}
+        </button>
       </article>
     `;
   }
@@ -3447,11 +3747,13 @@ export class MmmmApp {
             ? 'in game'
             : 'active'
           : 'waiting';
+    const people = [...(roomClaims?.keys() ?? [])].slice(0, 5);
     return `
       <button class="mmmm-room-row" type="button" data-action="select-room" data-id="${escapeAttr(room.roomId)}">
-        <span class="mmmm-room-label">${escapeHtml(roomLabel(room.roomId))}</span>
-        <span class="mmmm-room-meta"><span>${escapeHtml(state)}</span><span>${claims}/${room.maxPlayers}</span></span>
-        <span class="mmmm-room-points">${room.pointsTarget} ${room.pointsTarget === 1 ? 'pt' : 'pts'}${room.audio ? ' · audio' : ''}</span>
+        <span class="mmmm-room-label">${renderRoomBadge(room.roomId)}<span>${escapeHtml(roomName(room.roomId))}</span></span>
+        <span class="mmmm-room-meta"><span class="mmmm-room-state is-${escapeAttr(state.replace(/\s+/g, '-'))}">${escapeHtml(roomStateLabel(state))}</span></span>
+        <span class="mmmm-room-people"><span class="mmmm-room-avatars" aria-hidden="true">${people.map((id) => this.renderAvatar(id, 'is-small')).join('')}</span><span class="mmmm-room-count">${claims} of ${room.maxPlayers}</span></span>
+        <span class="mmmm-room-points">first to ${room.pointsTarget}${room.audio ? ' · voice chat' : ''}</span>
       </button>
     `;
   }
@@ -3459,8 +3761,9 @@ export class MmmmApp {
   private renderDeadRoomRow(room: DeadRoomRecord): string {
     return `
       <button class="mmmm-room-row is-dead" type="button" data-action="select-room" data-id="${escapeAttr(room.roomId)}">
-        <span class="mmmm-room-label">${escapeHtml(roomLabel(room.roomId))}</span>
-        <span class="mmmm-room-meta"><span>dead</span><span>record</span></span>
+        <span class="mmmm-room-label">${renderRoomBadge(room.roomId)}<span>${escapeHtml(roomName(room.roomId))}</span></span>
+        <span class="mmmm-room-meta"><span class="mmmm-room-state is-dead">finished</span></span>
+        <span class="mmmm-room-people"><span class="mmmm-room-count">see the results</span></span>
       </button>
     `;
   }
@@ -3469,24 +3772,31 @@ export class MmmmApp {
     if (!container || !this.active) return;
     const room = this.active;
     const game = room.game;
-    const rules = `${room.config.maxPlayers} players max · ${room.config.pointsTarget} ${
-      room.config.pointsTarget === 1 ? 'point' : 'points'
-    }${room.config.audio ? ' · live audio' : ''}`;
-    container.innerHTML = `
+    // Voice has its own pill in the header, so the subtitle stays on one line.
+    const rules = `${room.config.pointsTarget} to win`;
+    // Patch in place: the room re-renders on every roster beat, and replacing
+    // it wholesale wiped a half-typed word and swallowed a Send tap that
+    // landed mid-render.
+    morphHtml(container, `
       <div class="mmmm-room-head" data-room-id="${escapeAttr(room.config.roomId)}">
-        <button class="mmmm-back" type="button" data-action="leave-room">← leave room</button>
-        <div class="mmmm-room-head-main">
-          <div class="mmmm-room-head-copy">
-            <p class="mmmm-eyebrow">${room.dead ? 'dead room' : game ? 'game in progress' : 'waiting room'}</p>
-            <h1>${escapeHtml(roomLabel(room.config.roomId))}</h1>
-            <p class="mmmm-room-sub">${escapeHtml(rules)} · ${room.confirmed.length}/${room.config.maxPlayers} confirmed</p>
-          </div>
-          ${room.dead ? '' : this.renderScoreBox(room)}
+        <button class="mmmm-back" type="button" data-action="leave-room" aria-label="leave room">${icon('chevron-left')}</button>
+        ${renderRoomBadge(room.config.roomId, 'is-head')}
+        <div class="mmmm-room-head-copy">
+          <p class="mmmm-eyebrow mmmm-sr-only">${room.dead ? 'dead room' : game ? 'game in progress' : 'waiting room'}</p>
+          <h1>${escapeHtml(roomName(room.config.roomId))}</h1>
+          <p class="mmmm-room-sub"><span>${icon('trophy')}${escapeHtml(rules)}</span><span>${icon('users')}${room.confirmed.length}/${room.config.maxPlayers} players</span></p>
         </div>
+        ${this.renderAudioPill(room)}
       </div>
-      ${room.dead ? this.renderDeadRoom(room) : this.renderLiveRoom(room)}
-      ${this.renderRoomRecords(room.config.roomId)}
-    `;
+      ${
+        this.roomPage === 'history'
+          ? this.renderRoomHistoryPage(room)
+          : room.dead
+            ? `${this.renderDeadRoom(room)}
+             <button class="mmmm-more-link" type="button" data-action="open-room-history"><span>Round history &amp; past games</span>${icon('chevron-right')}</button>`
+            : this.renderLiveRoom(room)
+      }
+    `);
   }
 
   private renderScoreBox(room: ActiveRoomState): string {
@@ -3505,89 +3815,223 @@ export class MmmmApp {
     const audio = this.renderAudio(room);
     if (!room.game) {
       const copy = this.waitingRoomCopy(room);
+      const self = this.mask!.humanId;
+      const seats = room.confirmed.filter((player) => !this.isBanned(player)).slice(0, 6);
+      const empty = room.confirmed.length < 2 ? 1 : 0;
       return `
-        ${audio}
+        <div class="mmmm-room-layout is-waiting">
+        <div class="mmmm-room-stage">
         <div class="mmmm-waiting">
-          <p>${copy.headline}</p>
+          <div class="mmmm-seats">
+            ${seats.map((player) => `<div class="mmmm-seat">${this.renderAvatar(player, 'is-seat')}<span>${player === self ? 'You' : escapeHtml(this.shortName(player))}</span></div>`).join('')}
+            ${empty ? '<div class="mmmm-seat is-empty"><span class="mmmm-avatar is-seat is-empty" aria-hidden="true">+</span><span>waiting</span></div>' : ''}
+          </div>
+          <h2>${copy.headline}</h2>
           <p class="mmmm-muted">${copy.detail}</p>
+          <div class="mmmm-waiting-actions">
+            <button class="mmmm-button" type="button" data-action="invite">${icon('share-2')}Invite a friend</button>
+            <button class="mmmm-button is-ghost" type="button" data-action="toggle-room-drawer">${icon('search')}See other rooms</button>
+          </div>
         </div>
-        ${this.renderPlayers(room.confirmed, new Map(), room.config.pointsTarget)}
+        ${audio}
+        </div>
+        <aside class="mmmm-room-aside">
+          ${this.renderPlayers(room.confirmed, new Map(), room.config.pointsTarget)}
+          ${MORE_LINK()}
+        </aside>
+        </div>
       `;
     }
     const game = room.game;
     const timer = this.phaseTimer(game);
     const phase = this.phaseStack(game);
+    const heading = this.roundHeading(game);
+    const sealedBy = game.phase === 'think' ? game.seals : null;
     return `
-      ${audio}
-      <div class="mmmm-round-head">
-        <div>
-          <p class="mmmm-eyebrow">round ${game.round || 1} · game ${shortId(game.gameId)}</p>
-          <div class="mmmm-phase-stack">
+      <div class="mmmm-room-layout is-${game.phase}">
+      <div class="mmmm-room-stage">
+      <div class="mmmm-round-head is-${game.phase}">
+        ${game.phase === 'final' ? '' : `<span class="mmmm-timer ${timer <= 5 ? 'is-urgent' : ''}" data-room-timer data-digits="${String(timer).length}">${timer}<small>s</small></span>`}
+        <div class="mmmm-round-copy">
+          <p class="mmmm-eyebrow">round ${game.round || 1} · first to ${room.config.pointsTarget}</p>
+          <h2>${escapeHtml(heading.title)}</h2>
+          <p class="mmmm-round-sub">${escapeHtml(heading.sub)}</p>
+          <div class="mmmm-phase-stack mmmm-sr-only">
             ${phase.previous ? `<p class="mmmm-phase is-prev">${escapeHtml(phase.previous)}</p>` : ''}
             <p class="mmmm-phase is-current">${escapeHtml(phase.current)}</p>
             ${phase.next ? `<p class="mmmm-phase is-next">next: ${escapeHtml(phase.next)}</p>` : ''}
           </div>
         </div>
-        <span class="mmmm-timer ${timer <= 5 ? 'is-urgent' : ''}" data-room-timer>${timer}s</span>
       </div>
       ${this.renderRoundBody(room, game)}
-      <div class="mmmm-game-meta">
-        ${this.renderRoundHistory(game)}
-        ${this.renderPlayers(game.players, game.totals, room.config.pointsTarget)}
+      ${audio}
+      </div>
+      <aside class="mmmm-room-aside">
+        <div class="mmmm-game-meta is-${game.phase}">
+          ${this.renderPlayers(game.players, game.totals, room.config.pointsTarget, sealedBy)}
+        </div>
+        ${MORE_LINK()}
+      </aside>
       </div>
     `;
   }
 
+  private renderRoomHistoryPage(room: ActiveRoomState): string {
+    const game = room.game;
+    const records = this.renderRoomRecords(room.config.roomId);
+    return `
+      <div class="mmmm-subpage-head">
+        <button class="mmmm-back" type="button" data-action="close-room-history" aria-label="back to the game">${icon('chevron-left')}</button>
+        <h2>Round history &amp; past games</h2>
+      </div>
+      ${game ? this.renderRoundHistory(game) : ''}
+      ${records}
+      ${!game && !records ? '<p class="mmmm-muted">Nothing here yet. Finished rounds and games will show up here.</p>' : ''}
+    `;
+  }
+
+  private roundHeading(game: LiveGame): { title: string; sub: string } {
+    if (game.phase === 'think') return { title: 'Write one word', sub: 'Match someone to score' };
+    if (game.phase === 'reveal') return { title: 'The words are in', sub: "Here's what everyone wrote" };
+    if (game.phase === 'result') return { title: `Round ${game.round || 1} results`, sub: 'Points are added up' };
+    if (game.phase === 'final') return { title: 'Game over', sub: 'Final scores' };
+    return { title: 'Get ready', sub: 'The first round starts in a moment' };
+  }
+
+  /**
+   * Share a link that leads to this player, wherever they are playing when
+   * the friend opens it. Inviting from a room also keeps a lone player there
+   * instead of moving them after a few seconds.
+   */
+  private async inviteFriend(): Promise<void> {
+    if (!this.mask) return;
+    const room = this.active && !this.active.dead ? this.active.config.roomId : null;
+    if (room) {
+      this.inviteHoldRoomId = room;
+      this.dirty = true;
+    }
+    const link = new URL('/mmmm/', window.location.origin);
+    link.searchParams.set(INVITE_PARAM, this.mask.humanId);
+    const url = link.toString();
+    // The link rides inside the text, on its own line. Passing it as a
+    // separate `url` lets some share targets glue the two together into one
+    // broken address.
+    const invite = `Come play a quick word game with me! Tap the link to join my room:\n${url}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Join my room', text: invite });
+        return;
+      }
+      await navigator.clipboard.writeText(invite);
+      this.showNotice('Invite copied. Paste it to a friend!');
+    } catch (error) {
+      // Closing the share sheet is not a failure worth a notice.
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      this.showNotice(`Send your friend this link: ${url}`);
+    }
+  }
+
+  /** Two title-cased words, without the emoji, for tight places such as seats. */
+  private shortName(id: string): string {
+    const verification = this.verifications.get(id);
+    if (verification?.verifiedAt && verification.nickname) return verification.nickname;
+    try {
+      return avatarName(id);
+    } catch {
+      return id.slice(0, 6);
+    }
+  }
+
+  /** The previous round's words, so players can see where the room's mind is. */
+  private renderLastRound(game: LiveGame): string {
+    const last = game.rounds[game.rounds.length - 1];
+    if (!last || last.reveals.length === 0) return '';
+    const self = this.mask!.humanId;
+    return `
+      <section class="mmmm-last-round" aria-label="last round">
+        <p class="mmmm-section-label">Last round</p>
+        <ul class="mmmm-last-list">
+          ${last.reveals
+            .filter((reveal) => !this.isBanned(reveal.author))
+            .map((reveal) => ({
+              reveal,
+              points: last.scores.find((score) => score.beingId === reveal.author)?.points ?? 0,
+            }))
+            .sort(
+              (left, right) =>
+                Number(right.reveal.author === self) - Number(left.reveal.author === self) ||
+                right.points - left.points ||
+                left.reveal.word.localeCompare(right.reveal.word),
+            )
+            .map(({ reveal, points }) => `
+              <li class="${points > 0 ? 'is-match' : ''}">
+                ${this.renderAvatar(reveal.author, 'is-small')}
+                <span class="mmmm-last-copy">
+                  <span class="mmmm-last-name">${reveal.author === self ? 'You' : escapeHtml(this.shortName(reveal.author))}</span>
+                  <bdi class="mmmm-last-word">${escapeHtml(reveal.word)}</bdi>
+                </span>
+                ${points > 0 ? `<b class="mmmm-last-points">+${points}</b>` : ''}
+              </li>`)
+            .join('')}
+        </ul>
+        <p class="mmmm-last-hint">${icon('lightbulb')}<span>Everyone can see these words. Use them to guess what the others will write.</span></p>
+      </section>
+    `;
+  }
+
   private waitingRoomCopy(room: ActiveRoomState): { headline: string; detail: string } {
+    if (room.confirmed.length < 2 && this.inviteHoldRoomId === room.config.roomId) {
+      return {
+        headline: 'Waiting for your friend',
+        detail: 'Your link brings them to you. You stay here until they arrive.',
+      };
+    }
     if (room.confirmed.length < 2) {
       return {
-        headline: 'Waiting for at least one more being.',
-        detail: 'Stay connected. The first two confirmed players start the game.',
+        headline: 'Waiting for one more player',
+        detail:
+          "The game starts as soon as someone joins. If nobody shows up soon, we'll move you to a room with people in it.",
       };
     }
     if (this.liveRemoteGames(room.config.roomId, room.confirmed).size > 0) {
       return {
-        headline: 'A game is already in progress.',
-        detail: 'You join the next round at 0 points. Stay connected.',
+        headline: 'A game is already under way',
+        detail: "You'll join from the next round, starting at 0 points.",
       };
     }
     return {
-      headline: 'A game starts automatically when the room settles.',
-      detail:
-        'Stay connected. The first two confirmed players start the game. Late players enter the next round.',
+      headline: 'Getting the game ready…',
+      detail: 'It starts by itself in a moment. Anyone who joins later plays from the next round.',
     };
   }
 
-  private renderAudio(room: ActiveRoomState): string {
+  /** Voice lives in the room header as one pill, like the mockup. */
+  private renderAudio(_room: ActiveRoomState): string {
+    return '';
+  }
+
+  private renderAudioPill(room: ActiveRoomState): string {
     if (!room.config.audio || room.dead || !this.audio) return '';
     const state = this.audio.getState();
     if (!state.enabled) {
       return `
-        <section class="mmmm-audio ${state.starting ? 'is-connecting' : ''}" aria-label="room audio">
-          <div class="mmmm-audio-copy">
-            <strong>${state.starting ? 'starting audio…' : 'audio off'}</strong>
-            <span>Hear and speak with the room. Nothing starts until you enable audio.</span>
-          </div>
-          <button class="mmmm-button" type="button" data-action="enable-audio" ${state.starting ? 'disabled' : ''}>
-            enable audio
+        <div class="mmmm-audio mmmm-mic" aria-label="room audio">
+          <span class="mmmm-sr-only">${state.starting ? 'starting audio…' : 'audio off'}</span>
+          <button class="mmmm-mic-pill" type="button" data-action="enable-audio" aria-label="enable audio" title="Turn on voice chat" ${state.starting ? 'disabled' : ''}>
+            ${icon('mic-off')}<span>${state.starting ? 'Connecting…' : 'Voice'}</span>
           </button>
-        </section>
+        </div>
       `;
     }
-    const listening = this.audioStateLabel(state);
+    const status = this.audioStateLabel(state);
     return `
-      <section class="mmmm-audio is-on" aria-label="room audio">
-        <div class="mmmm-audio-copy">
-          <strong>${state.muted ? 'audio on · muted' : 'audio on'}</strong>
-          <span>${escapeHtml(listening)}</span>
-        </div>
-        <div class="mmmm-audio-actions">
-          <button class="mmmm-chip ${state.muted ? 'is-on' : ''}" type="button" data-action="toggle-mute" aria-pressed="${state.muted ? 'true' : 'false'}">
-            ${state.muted ? 'unmute' : 'mute'}
-          </button>
-          <button class="mmmm-chip" type="button" data-action="disable-audio">turn off</button>
-        </div>
-      </section>
+      <div class="mmmm-audio mmmm-mic is-on" aria-label="room audio">
+        <span class="mmmm-sr-only">${state.muted ? 'audio on · muted' : 'audio on'} · ${escapeHtml(status)}</span>
+        <button class="mmmm-mic-pill ${state.muted ? 'is-muted' : 'is-live'}" type="button" data-action="toggle-mute" aria-label="${state.muted ? 'unmute' : 'mute'}" aria-pressed="${state.muted ? 'true' : 'false'}" title="${escapeAttr(status)}">
+          ${icon(state.muted ? 'mic-off' : 'mic')}<span>${state.muted ? 'Mic off' : 'Mic on'}</span>
+        </button>
+        <button class="mmmm-mic-close" type="button" data-action="disable-audio" aria-label="turn off" title="Leave voice chat">${icon('plus')}</button>
+      </div>
     `;
   }
 
@@ -3610,36 +4054,50 @@ export class MmmmApp {
       const canSeal = game.roundPlayers.includes(self) && !game.localSeal && !selfSealed;
       const waiting = this.waitingForSecondSeal(game);
       const waitNote = waiting
-        ? `<p class="mmmm-timeout-note">The round needs 2 words. The room closes in <span data-room-countdown="timeout">${Math.max(0, Math.ceil((roundTimeoutAt(game.roundStartedAt) - this.now) / 1000))}s</span>.</p>`
+        ? `<p class="mmmm-timeout-note">${icon('timer')}<span>${selfSealed ? 'Waiting for one more word. A round needs at least two to count.' : 'A round needs at least two words. Send yours to keep the game going.'} If nobody answers within <span data-room-countdown="timeout">${Math.max(0, Math.ceil((roundTimeoutAt(game.roundStartedAt) - this.now) / 1000))}s</span>, the room closes.</span></p>`
         : '';
-      if (!game.roundPlayers.includes(this.mask!.humanId)) {
-        return `<p class="mmmm-muted">You are watching this round. You join the next one at 0 points.</p>${this.renderSealedCount(sealed, game.roundPlayers.length)}${waitNote}`;
+      const status = `
+        <div class="mmmm-round-status">
+          ${this.renderSealedCount(sealed, game.roundPlayers.length)}
+          <span>Hidden until the reveal</span>
+        </div>`;
+      if (!game.roundPlayers.includes(self)) {
+        return `
+          <div class="mmmm-answer-slot is-watching"><p class="mmmm-muted">You are watching this round. You'll play from the next one, starting at 0 points.</p></div>
+          ${status}
+          ${waitNote}
+          ${this.renderLastRound(game)}
+        `;
       }
+      let slot: string;
       if (game.localSeal) {
-        return `
-          ${this.renderSealedCount(sealed, game.roundPlayers.length)}
-          <div class="mmmm-sealed"><strong>sealed · waiting for the room</strong><span>Your word stays hidden until the reveal.</span></div>
-          ${waitNote}
-        `;
-      }
-      if (selfSealed) {
-        return `
-          ${this.renderSealedCount(sealed, game.roundPlayers.length)}
-          <div class="mmmm-sealed"><strong>sealed · waiting for the room</strong><span>This browser lost your reveal on reload, so this round cannot score.</span></div>
-          ${waitNote}
-        `;
+        slot = `
+          <div class="mmmm-answer-slot mmmm-sealed">
+            <span class="mmmm-sealed-label">Your word</span>
+            <bdi class="mmmm-sealed-word ${game.localSeal.word.length > 10 ? 'is-long' : ''}">${escapeHtml(game.localSeal.word)}</bdi>
+            <strong>${icon('check')}Word sent</strong>
+          </div>`;
+      } else if (selfSealed) {
+        slot = `
+          <div class="mmmm-answer-slot mmmm-sealed">
+            <strong>${icon('check')}Word sent</strong>
+            <span>The page reloaded and lost your word, so this round won't score for you.</span>
+          </div>`;
+      } else {
+        slot = `
+          <form class="mmmm-answer-slot mmmm-seal-form" data-form="seal-word">
+            <label class="mmmm-sr-only" for="mmmm-word">Write one word</label>
+            <div class="mmmm-seal-row">
+              <input id="mmmm-word" name="word" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="your word" ${canSeal ? '' : 'disabled'} />
+              <button class="mmmm-button" type="submit" ${canSeal ? '' : 'disabled'}>${icon('send')}Send</button>
+            </div>
+          </form>`;
       }
       return `
-        <form class="mmmm-seal-form" data-form="seal-word">
-          <label for="mmmm-word">your word</label>
-          <div class="mmmm-seal-row">
-            <input id="mmmm-word" name="word" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="one word" ${canSeal ? '' : 'disabled'} />
-            <button class="mmmm-button" type="submit" ${canSeal ? '' : 'disabled'}>seal</button>
-          </div>
-          <p class="mmmm-muted">Only the <a class="mmmm-wiki-link" href="https://en.wikipedia.org/wiki/Cryptographic_hash_function" target="_blank" rel="noopener noreferrer" aria-label="Cryptographic hash function on Wikipedia">hash</a> leaves your browser until the reveal.</p>
-        </form>
-        ${this.renderSealedCount(sealed, game.roundPlayers.length)}
+        ${slot}
+        ${status}
         ${waitNote}
+        ${this.renderLastRound(game)}
       `;
     }
     if (game.phase === 'reveal') {
@@ -3649,67 +4107,151 @@ export class MmmmApp {
           ? this.renderRoundResult(this.previewRoundResult(game), game.totals)
           : '<p class="mmmm-muted">Waiting for the first word to verify.</p>'
         : '';
+      const preview = this.previewRoundResult(game);
       return `
-        <div class="mmmm-reveal-grid">
-          ${game.roundPlayers.map((player) => {
-            const reveal = game.reveals.get(player);
-            return `
-              <article class="mmmm-reveal ${reveal ? '' : 'is-missing'}">
-                <span class="mmmm-reveal-who">${escapeHtml(this.beingLabel(player))}</span>
-                <strong>${reveal ? `<bdi>${escapeHtml(reveal.word)}</bdi>` : 'lost in thought'}</strong>
-              </article>
-            `;
-          }).join('')}
-        </div>
+        ${this.renderMatchBanner(preview)}
+        ${this.renderWordBoard(game, preview, false)}
         ${groupedResult}
-        <p class="mmmm-muted">Every peer is checking every hash. ${game.reveals.size}/${game.roundPlayers.length} revealed. Next round in <span data-room-countdown="reveal">${nextRound}s</span>.</p>
+        <p class="mmmm-next-note">${icon('timer')}${game.reveals.size} of ${game.roundPlayers.length} words revealed · next round in <span data-room-countdown="reveal">${nextRound}s</span></p>
       `;
     }
     if (game.phase === 'result' && game.roundResult) {
+      const left = Math.max(0, Math.ceil((game.resultUntil - this.now) / 1000));
       return `
-        ${this.renderRoundResult(game.roundResult, game.totals)}
-        <p class="mmmm-muted">${game.resultUntil <= this.now ? 'Next round is starting.' : `Next round in <span data-room-countdown="result">${Math.max(0, Math.ceil((game.resultUntil - this.now) / 1000))}s</span>.`}</p>
+        ${this.renderMatchBanner(game.roundResult)}
+        ${this.renderWordBoard(game, game.roundResult, true)}
+        <p class="mmmm-next-note">${icon('timer')}${left === 0 ? 'The next round is starting…' : `Next round in <span data-room-countdown="result">${left}s</span>`}</p>
       `;
     }
     if (game.phase === 'final' && game.final) {
       const splits = game.splitPending && canSplitRoom(room.config.maxPlayers, room.confirmed.length);
+      const final = game.final;
+      const target = room.config.pointsTarget;
+      const board = final.totals.filter((entry) => !this.isBanned(entry.beingId));
+      const winnerTotal = final.winner ? board.find((entry) => entry.beingId === final.winner)?.total ?? 0 : 0;
+      const title = final.winner
+        ? `${final.winner === this.mask!.humanId ? 'You win!' : `${this.shortName(final.winner)} wins!`}`
+        : final.reason === 'abandoned'
+          ? 'Game over'
+          : "It's a draw!";
+      const note = room.dead
+        ? 'This room is closed. Its results stay on the player map.'
+        : final.reason === 'abandoned'
+          ? 'Too few players were left, so the room has closed.'
+          : splits
+            ? 'This room was full, so it splits into two new rooms in'
+            : 'A new game starts by itself in';
       return `
         <div class="mmmm-final">
-          <p class="mmmm-eyebrow">game over</p>
-          <h2>${game.final.winner ? `${escapeHtml(this.beingLabel(game.final.winner))} wins` : game.final.reason === 'abandoned' ? 'game abandoned' : 'draw'}</h2>
-          <p class="mmmm-muted">${game.final.reason === 'abandoned' ? 'The room fell below two players. It is now dead.' : splits ? 'This full room splits into two rooms when the board closes.' : 'A new game starts automatically if two or more beings remain.'}</p>
-          ${this.renderTarget(room.config.pointsTarget)}
-          <div class="mmmm-score-list">
-            ${game.final.totals
-              .filter((entry) => !this.isBanned(entry.beingId))
-              .map((entry) => `<div><span>${escapeHtml(this.beingLabel(entry.beingId))}</span><strong>${entry.total}${this.renderTargetDenominator(room.config.pointsTarget)}</strong></div>`)
-              .join('')}
+          <div class="mmmm-winner">
+            <span class="mmmm-trophy">${icon('trophy')}</span>
+            ${final.winner ? this.renderAvatar(final.winner, 'is-hero') : ''}
+            <h2>${escapeHtml(title)}</h2>
+            ${final.winner ? `<p>${winnerTotal} points · target was ${target}</p>` : ''}
+            <p class="mmmm-sr-only">${final.winner ? `${escapeHtml(this.beingLabel(final.winner))} won` : final.reason === 'abandoned' ? 'game abandoned' : 'draw'}</p>
           </div>
-          <p class="mmmm-mono">${room.dead ? 'read-only record' : `${splits ? 'split' : 'next game'} in <span data-room-countdown="final">${Math.max(0, Math.ceil((game.finalUntil - this.now) / 1000))}s</span>`}</p>
-          ${game.record ? `<button class="mmmm-chip" type="button" data-action="open-record" data-id="${escapeAttr(game.record.digest)}">open record</button>` : ''}
+          <p class="mmmm-section-label">Final scores</p>
+          <ol class="mmmm-score-list">
+            ${board
+              .map((entry, index) => `<li class="${entry.beingId === final.winner ? 'is-winner' : ''}"><span class="mmmm-rank">${index + 1}</span>${this.renderAvatar(entry.beingId)}<span class="mmmm-score-name">${entry.beingId === this.mask!.humanId ? 'You' : escapeHtml(this.shortName(entry.beingId))}</span><strong>${entry.total}</strong></li>`)
+              .join('')}
+          </ol>
+          <p class="mmmm-final-note">${icon('refresh-cw')}<span>${note}${room.dead || final.reason === 'abandoned' ? '' : ` <span data-room-countdown="final">${Math.max(0, Math.ceil((game.finalUntil - this.now) / 1000))}s</span>. Scores go back to zero.`}</span></p>
+          ${room.dead ? '' : `<button class="mmmm-button is-ghost" type="button" data-action="leave-room-final">${icon('log-out')}Leave room</button>`}
+          ${game.record ? `<button class="mmmm-text-link" type="button" data-action="open-record" data-id="${escapeAttr(game.record.digest)}">See how the game went ›</button>` : ''}
         </div>
       `;
     }
     return '<p class="mmmm-muted">Waiting for the next round.</p>';
   }
 
+  /** The round's headline: the local player's match if there is one, else the biggest match. */
+  private renderMatchBanner(result: RoundResult): string {
+    const self = this.mask!.humanId;
+    const groups = [...result.groups].filter((group) => group.players.length > 1);
+    if (groups.length === 0) {
+      return result.groups.length > 0
+        ? '<div class="mmmm-match-banner is-empty"><strong>No matches this round</strong><span>Everyone went their own way. Try again!</span></div>'
+        : '';
+    }
+    groups.sort((left, right) => right.pointsEach - left.pointsEach);
+    const mine = groups.find((group) => group.players.includes(self));
+    const group = mine ?? groups[0];
+    if (!group) return '';
+    const others = group.players.filter((player) => player !== self).map((player) => this.shortName(player));
+    const who = mine
+      ? `You and ${listNames(others)} both wrote`
+      : `${listNames(group.players.map((player) => this.shortName(player)))} matched on`;
+    const perLetter = group.players.length - 1;
+    return `
+      <div class="mmmm-match-banner ${mine ? 'is-mine' : ''}">
+        <p class="mmmm-match-kicker">${mine ? "It's a match!" : 'A match!'}</p>
+        <p class="mmmm-match-who">${escapeHtml(who)}</p>
+        ${this.renderLetterTiles(group.word, perLetter)}
+        <p class="mmmm-match-score"><b>+${group.pointsEach}</b><span>points each<small>${perLetter === 1 ? 'one point' : `${perLetter} points`} per letter</small></span></p>
+      </div>
+    `;
+  }
+
+  private renderLetterTiles(word: string, perLetter: number): string {
+    const letters = [...word];
+    return `<div class="mmmm-letter-tiles" aria-label="${escapeAttr(word)}">${letters
+      .map((letter) => `<span aria-hidden="true">${escapeHtml(letter.toUpperCase())}<small>+${perLetter}</small></span>`)
+      .join('')}</div>`;
+  }
+
   private renderSealedCount(sealed: number, total: number): string {
-    return `<p class="mmmm-sealed-count">${sealed} of ${total} beings sealed</p>`;
+    return `<p class="mmmm-sealed-count">${sealed} of ${total} answers in</p>`;
+  }
+
+  /** Everyone's word with the points it earned; the same board for the reveal and the result. */
+  private renderWordBoard(game: LiveGame, result: RoundResult, scored: boolean): string {
+    const pointsFor = new Map<string, number>();
+    const wordFor = new Map<string, string>();
+    for (const group of result.groups) {
+      for (const player of group.players) {
+        pointsFor.set(player, group.pointsEach);
+        wordFor.set(player, group.word);
+      }
+    }
+    return `
+      <h3 class="mmmm-section-label">Everyone's words</h3>
+      <div class="mmmm-reveal-grid">
+        ${game.roundPlayers.map((player) => {
+          const word = game.reveals.get(player)?.word ?? wordFor.get(player);
+          const points = pointsFor.get(player) ?? 0;
+          const total = (game.totals.get(player) ?? 0) + (scored ? 0 : points);
+          return `
+            <article class="mmmm-reveal ${word ? '' : 'is-missing'} ${points > 0 ? 'is-match' : ''}">
+              ${this.renderAvatar(player)}
+              <div class="mmmm-reveal-copy">
+                <span class="mmmm-reveal-who">${player === this.mask!.humanId ? 'You' : escapeHtml(this.shortName(player))}</span>
+                <strong>${word ? `<bdi>${escapeHtml(word)}</bdi>` : 'lost in thought'}</strong>
+              </div>
+              <span class="mmmm-reveal-points">
+                ${points > 0 ? `<b>+${points}</b>` : `<i>${word ? 'no match' : 'no word'}</i>`}
+                <small>total ${total}</small>
+              </span>
+            </article>
+          `;
+        }).join('')}
+      </div>
+    `;
   }
 
   private renderRoundResult(result: RoundResult, totals: Map<string, number>): string {
     return `
       <div class="mmmm-result">
         ${result.groups.map((group) => `
-          <div class="mmmm-group">
+          <div class="mmmm-group ${group.players.length > 1 ? 'is-match' : ''}">
             <div class="mmmm-group-word"><bdi>${escapeHtml(group.word)}</bdi></div>
-            <div class="mmmm-group-meta">${group.players.length} beings · ${group.characters} characters · ${group.pointsEach} each</div>
+            <div class="mmmm-group-meta">${group.players.length} ${group.players.length === 1 ? 'player' : 'players'} · ${group.characters} letters · ${group.pointsEach > 0 ? `+${group.pointsEach} each` : 'no points'}</div>
             <div class="mmmm-group-players">${group.players.map((player) => escapeHtml(this.beingLabel(player))).join(' · ')}</div>
           </div>
         `).join('')}
-        ${result.groups.length === 0 ? '<p class="mmmm-muted">No words revealed. The round scored zero for everyone.</p>' : ''}
+        ${result.groups.length === 0 ? '<p class="mmmm-muted">Nobody revealed a word, so nobody scored this round.</p>' : ''}
       </div>
-      <p class="mmmm-muted">${totals.size} ${totals.size === 1 ? 'being' : 'beings'} · target ${this.active?.config.pointsTarget ?? DEFAULT_POINTS_TARGET} points</p>
+      <p class="mmmm-muted">${totals.size} ${totals.size === 1 ? 'player' : 'players'} · first to ${this.active?.config.pointsTarget ?? DEFAULT_POINTS_TARGET} points</p>
     `;
   }
 
@@ -3807,7 +4349,7 @@ export class MmmmApp {
                 ${calculations.map((score) => `
                   <span class="mmmm-history-calc-line">
                     <bdi>${escapeHtml(score.word)}</bdi>
-                    <span>${score.matches} ${score.matches === 1 ? 'match' : 'matches'} × ${score.characters} ${score.characters === 1 ? 'character' : 'characters'} = <strong>${score.points}</strong> each</span>
+                    <span>${score.matches} ${score.matches === 1 ? 'match' : 'matches'} × ${score.characters} ${score.characters === 1 ? 'letter' : 'letters'} = <strong>${score.points}</strong> each</span>
                   </span>
                 `).join('')}
               </div>
@@ -3829,9 +4371,7 @@ export class MmmmApp {
   private historyRoundNote(game: LiveGame): string {
     if (game.phase === 'waiting') return 'The first round is starting.';
     if (game.phase === 'think') {
-      return `${game.seals.size} of ${game.roundPlayers.length} ${
-        game.roundPlayers.length === 1 ? 'being' : 'beings'
-      } sealed.`;
+      return `${game.seals.size} of ${game.roundPlayers.length} answers in.`;
     }
     if (game.phase === 'reveal') {
       return `${game.reveals.size} of ${game.roundPlayers.length} ${
@@ -3860,6 +4400,7 @@ export class MmmmApp {
     players: string[],
     totals: Map<string, number>,
     target: number,
+    sealedBy: ReadonlyMap<string, unknown> | null = null,
   ): string {
     const sorted = [...players]
       .filter((player) => !this.isBanned(player))
@@ -3874,27 +4415,23 @@ export class MmmmApp {
       <section class="mmmm-players" aria-labelledby="mmmm-players-title">
         <div class="mmmm-side-head">
           <div class="mmmm-side-title">
-            <h2 id="mmmm-players-title">beings</h2>
-            <p class="mmmm-side-sub">one being is one browser identity</p>
+            <h2 id="mmmm-players-title">Players</h2>
           </div>
           <span class="mmmm-side-note">${sorted.length}</span>
         </div>
-        ${this.renderTarget(target)}
         <div class="mmmm-player-list">
           ${sorted.map((player) => {
             const direct = player !== self && directPeers.has(player);
             const route = direct ? this.mesh?.routeFor(player) ?? null : null;
-            const canBan =
-              player !== self &&
-              !this.localMaskIds.has(player) &&
-              player !== this.mesh?.seedBeingId &&
-              !this.isBanned(player);
             return `
             <div class="mmmm-player">
-              <button class="mmmm-player-id mmmm-player-link" type="button" data-action="open-being" data-id="${escapeAttr(player)}">${escapeHtml(this.beingLabel(player))}${player === self ? ' · me' : ''}</button>
+              ${this.renderAvatar(player)}
+              <span class="mmmm-player-main">
+              <button class="mmmm-player-id mmmm-player-link" type="button" data-action="open-being" data-id="${escapeAttr(player)}">${escapeHtml(this.shortName(player))}${player === self ? ' (you)' : ''}</button>
+              ${sealedBy ? `<span class="mmmm-player-status ${sealedBy.has(player) ? 'is-sent' : ''}">${sealedBy.has(player) ? `${icon('check')}sent` : `${icon('loader')}thinking…`}</span>` : ''}
+              </span>
               ${player === self ? '' : this.renderPlayerConnection(player, direct, route)}
               <strong class="mmmm-player-score">${totals.get(player) ?? 0}${this.renderTargetDenominator(target)}</strong>
-              ${canBan ? `<button class="mmmm-chip mmmm-player-ban" type="button" data-action="ban-being" data-id="${escapeAttr(player)}" aria-label="ban being" title="ban being">ban</button>` : ''}
             </div>
           `;
           }).join('')}
@@ -3999,14 +4536,25 @@ export class MmmmApp {
     `;
   }
 
+  private listLimit(key: string): number {
+    return this.listLimits.get(key) ?? LIST_PAGE;
+  }
+
+  private renderShowMore(key: string, total: number): string {
+    const shown = this.listLimit(key);
+    if (total <= shown) return '';
+    const left = total - shown;
+    return `<button class="mmmm-show-more" type="button" data-action="show-more" data-id="${escapeAttr(key)}">Show ${Math.min(left, LIST_PAGE)} more <span>${left} left</span></button>`;
+  }
+
   private renderRoomRecords(roomId: string): string {
     const records = this.records.filter((record) => record.roomId === roomId);
     if (records.length === 0) return '';
     return `
       <section class="mmmm-room-records">
-        <div class="mmmm-side-head"><h2>game records</h2><span class="mmmm-side-note">${records.length}</span></div>
+        <div class="mmmm-side-head"><h2>Past games</h2><span class="mmmm-side-note">${records.length}</span></div>
         <div class="mmmm-record-list">
-          ${records.slice(0, 6).map((record) => `
+          ${records.slice(0, this.listLimit(`room:${roomId}`)).map((record) => `
             <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
               <span>${new Date(record.endedAt).toLocaleString()}</span>
               <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(this.beingLabel(record.winner))} won` : 'draw'}</span>
@@ -4014,6 +4562,7 @@ export class MmmmApp {
             </button>
           `).join('')}
         </div>
+        ${this.renderShowMore(`room:${roomId}`, records.length)}
       </section>
     `;
   }
@@ -4027,52 +4576,97 @@ export class MmmmApp {
   }
 
   private renderWelcomeDialog(): string {
+    const self = this.mask!.humanId;
+    const words = idToWords(self);
+    const step = this.welcomeStep;
+    const progress = Array.from({ length: WELCOME_STEPS }, (_, index) =>
+      `<span class="${index <= step ? 'is-done' : ''}"></span>`,
+    ).join('');
+    const page = (index: number, body: string, cta: string, small: string): string => `
+      <div class="mmmm-welcome-step" ${step === index ? '' : 'hidden'}>
+        <div class="mmmm-welcome-body">${body}</div>
+        <div class="mmmm-welcome-bottom">
+          ${cta}
+          <p class="mmmm-welcome-small">${small}</p>
+        </div>
+      </div>
+    `;
+    const next = (label: string, name: IconName = 'arrow-right'): string =>
+      `<button class="mmmm-button mmmm-welcome-cta" type="button" data-action="welcome-next">${icon(name)}${label}</button>`;
     return `
       <div class="mmmm-dialog-backdrop mmmm-welcome-backdrop" data-action="dismiss-welcome">
-        <section class="mmmm-dialog mmmm-welcome" role="dialog" aria-modal="true" aria-labelledby="mmmm-welcome-title" aria-describedby="mmmm-welcome-lead">
-          <button class="mmmm-dialog-close" type="button" data-action="dismiss-welcome" aria-label="close welcome">×</button>
-          <header class="mmmm-welcome-head">
-            <p class="mmmm-eyebrow">welcome to MMMM</p>
-            <h2 class="mmmm-welcome-name" id="mmmm-welcome-title">Massively Multiplayer Mind Meld</h2>
-            <p class="mmmm-welcome-lead" id="mmmm-welcome-lead">
-              MMMM is a live word-matching game played in public rooms on an open world map.
-              Every round, everyone in the room secretly seals one word, then the words reveal
-              together. Match another being's word to score; longer shared words are worth more.
-              The game ends when a being reaches the room's points target; the highest total
-              wins.
-            </p>
-          </header>
-          <section class="mmmm-welcome-watch" aria-labelledby="mmmm-watch-title">
-            <div class="mmmm-side-head">
-              <div>
-                <p class="mmmm-eyebrow">see it live</p>
-                <h3 id="mmmm-watch-title">Two examples of the game in motion.</h3>
-              </div>
-              <span class="mmmm-side-note">shorts</span>
-            </div>
-            <div class="mmmm-video-grid">
-              ${WELCOME_SHORTS.map((short, index) => this.renderWelcomeShort(short, index)).join('')}
-            </div>
-          </section>
-          <section class="mmmm-welcome-how" aria-labelledby="mmmm-how-title">
-            <p class="mmmm-eyebrow">how a live game works</p>
-            <h3 id="mmmm-how-title">Arrive, seal, reveal, score.</h3>
-            <ol class="mmmm-welcome-steps">
-              <li><strong>Arrive on the world map.</strong> Dots are beings and rings are public rooms. You are placed into an open room automatically, or you can create one.</li>
-              <li><strong>Seal one word.</strong> Choose one word for the round; your browser sends a cryptographic commitment, never the word itself.</li>
-              <li><strong>Reveal together.</strong> When the round closes, every sealed word and proof appears at once. Every peer verifies every hash.</li>
-              <li><strong>Match to score.</strong> If a word is shared by <em>n</em> players, each of them scores <em>(n − 1) × letters</em>. A 3-way match on <em>planet</em> gives each player 12 points.</li>
-              <li><strong>Reach the target.</strong> Highest total wins and a tie is a draw. A full room splits into two rooms, while a finished room leaves its games on the world map as records.</li>
-            </ol>
-          </section>
-          <div class="mmmm-welcome-actions">
-            <button class="mmmm-button" type="button" data-action="dismiss-welcome">enter the world map</button>
-            <p class="mmmm-muted">You will be placed in an open room automatically. No account, no host, no central game server.</p>
+        <section class="mmmm-dialog mmmm-welcome" data-step="${step}" role="dialog" aria-modal="true" aria-labelledby="mmmm-welcome-title" aria-describedby="mmmm-welcome-lead">
+          <div class="mmmm-welcome-top">
+            <button class="mmmm-welcome-back" type="button" data-action="welcome-back" aria-label="back" ${step > 0 ? '' : 'hidden'}>${icon('chevron-left')}</button>
+            <div class="mmmm-welcome-progress" aria-label="step ${step + 1} of ${WELCOME_STEPS}">${progress}</div>
+            <button class="mmmm-welcome-skip" type="button" data-action="dismiss-welcome" aria-label="close welcome">Skip</button>
           </div>
-          <p class="mmmm-welcome-foot">Reopen this from <strong>how it works</strong> in the top bar.</p>
+
+          ${page(0, `
+            <div class="mmmm-welcome-hero" aria-hidden="true">
+              <div class="mmmm-hero-line is-left">
+                <span class="mmmm-avatar is-medium" style="--hue: 14">🦊</span>
+                <span class="mmmm-hero-bubble">TEA</span>
+              </div>
+              <div class="mmmm-hero-line is-right">
+                <span class="mmmm-hero-bubble">TEA</span>
+                <span class="mmmm-avatar is-medium" style="--hue: 205">🐼</span>
+              </div>
+              <span class="mmmm-hero-match">${icon('sparkles')}Match! +3 points each</span>
+            </div>
+            <header class="mmmm-welcome-head">
+              <p class="mmmm-welcome-badge">${icon('users')}Play with friends</p>
+              <h2 class="mmmm-welcome-name" id="mmmm-welcome-title">Great minds think alike?</h2>
+              <p class="mmmm-welcome-lead" id="mmmm-welcome-lead">
+                Everyone writes one word at the same time. Match someone and you both score.
+                That's it.
+              </p>
+            </header>
+          `, `<button class="mmmm-button mmmm-welcome-cta" type="button" data-action="welcome-next">${icon('play')}Get started</button>`, 'No sign-up. No passwords.')}
+
+          ${page(1, `
+            <section class="mmmm-welcome-how" aria-labelledby="mmmm-how-title">
+              <h3 id="mmmm-how-title">How to play</h3>
+              <ol class="mmmm-welcome-steps">
+                <li><span class="mmmm-step-badge is-sky">${icon('pencil')}</span><div><strong>Write one word</strong><span>Whatever comes to mind. You get at least 20 seconds.</span></div></li>
+                <li><span class="mmmm-step-badge is-gold">${icon('eye')}</span><div><strong>Reveal together</strong><span>Everyone's word appears at the same moment.</span></div></li>
+                <li><span class="mmmm-step-badge is-accent">${icon('sparkles')}</span><div><strong>Match to score</strong><span>Same word as someone? One point per letter for each match.</span></div></li>
+              </ol>
+            </section>
+          `, next('Got it'), 'Tap ? anytime to see this again.')}
+
+          ${page(2, `
+            <section class="mmmm-welcome-watch" aria-labelledby="mmmm-watch-title">
+              <h3 id="mmmm-watch-title">See it in action</h3>
+              <p class="mmmm-welcome-lead">Two short clips of people playing. Watch one, or skip ahead.</p>
+              <div class="mmmm-video-grid">
+                ${WELCOME_SHORTS.map((short, index) => this.renderWelcomeShort(short, index)).join('')}
+              </div>
+            </section>
+          `, next('Next'), 'Watching is optional.')}
+
+          ${page(3, `
+            <h3 class="mmmm-welcome-you-title" id="mmmm-you-title">This is you</h3>
+            <p class="mmmm-welcome-lead">No account needed. Your browser picked a name for you. It's how other players will know you.</p>
+            <section class="mmmm-welcome-you" aria-labelledby="mmmm-you-title">
+              ${this.renderAvatar(self, 'is-large')}
+              <strong class="mmmm-welcome-you-name">${escapeHtml(this.shortName(self))}</strong>
+            </section>
+          `, `<button class="mmmm-button mmmm-welcome-cta" type="button" data-action="dismiss-welcome">${icon('play')}Let's play</button>`, 'Your name stays on this device.')}
         </section>
       </div>
     `;
+  }
+
+  /** A round, colored badge for a being: its first emoji on a hue derived from its ID. */
+  private renderAvatar(id: string, size = ''): string {
+    let symbol = '?';
+    try {
+      symbol = avatarEmoji(id);
+    } catch {
+      // Keep the placeholder.
+    }
+    return `<span class="mmmm-avatar ${size}" style="--hue: ${beingHue(id)}; --avatar-bg: ${avatarColor(id)}" aria-hidden="true"><span class="mmmm-avatar-glyph">${escapeHtml(symbol)}</span></span>`;
   }
 
   private renderWelcomeShort(short: { id: string; label: string }, index: number): string {
@@ -4112,16 +4706,14 @@ export class MmmmApp {
         : this.modal === 'record'
           ? `record:${this.recordView?.digest ?? ''}`
           : this.modal === 'being'
-            ? `being:${this.selectedBeingId ?? ''}:${this.worldOnline.has(this.selectedBeingId ?? '') ? 1 : 0}:${this.worldHistory.beings.get(this.selectedBeingId ?? '')?.games ?? 0}`
+            ? `being:${this.selectedBeingId ?? ''}:${this.worldOnline.has(this.selectedBeingId ?? '') ? 1 : 0}:${this.worldHistory.beings.get(this.selectedBeingId ?? '')?.games ?? 0}:${this.isBanned(this.selectedBeingId ?? '') ? 1 : 0}:${[...this.bans.keys()].join(',')}`
             : this.modal === 'connection' && this.selectedPair
               ? `connection:${this.selectedPair.a}|${this.selectedPair.b}:${pairStats?.games ?? 0}:${pairStats?.points ?? 0}:${pairStats?.rounds ?? 0}:${pairStats?.words.size ?? 0}`
               : this.modal === 'ban'
                 ? `ban:${this.selectedBeingId ?? ''}`
-                : this.modal === 'bans'
-                  ? `bans:${this.bans.size}`
-                  : this.modal === 'room'
-                    ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}:${selectedRoomRecord?.digest ?? ''}:${selectedRoomRecord?.signatures.length ?? 0}`
-                    : 'create';
+                : this.modal === 'room'
+                  ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}:${selectedRoomRecord?.digest ?? ''}:${selectedRoomRecord?.signatures.length ?? 0}`
+                  : 'create';
     if (key === this.dialogKey && (key !== '' || container.innerHTML === '')) return;
     this.dialogKey = key;
     if (!this.modal) {
@@ -4133,20 +4725,36 @@ export class MmmmApp {
     } else if (this.modal === 'create') {
       container.innerHTML = `
         <div class="mmmm-dialog-backdrop" data-action="dismiss-create">
-          <form class="mmmm-dialog" data-form="create-room" data-auto-points-target="${DEFAULT_POINTS_TARGET}" role="dialog" aria-modal="true" aria-labelledby="mmmm-create-title">
-            <p class="mmmm-eyebrow">start a room</p>
-            <h2 id="mmmm-create-title">A room is a channel with a limit.</h2>
-            <p class="mmmm-muted">A game starts automatically with 2+ players. A full room splits after a game, adding two seats and doubling the points target. You are not a host, and these rules cannot change after creation.</p>
-            <label>players <input name="maxPlayers" type="number" min="5" max="15" step="2" value="${DEFAULT_MAX_PLAYERS}" required /></label>
-            <label>points to win <input name="pointsTarget" type="number" min="1" max="1000" value="${DEFAULT_POINTS_TARGET}" required /></label>
-            <label class="mmmm-check">
-              <input name="audio" type="checkbox" />
-              <span>offer a live audio channel</span>
+          <form class="mmmm-dialog mmmm-create" data-form="create-room" data-auto-points-target="${DEFAULT_POINTS_TARGET}" role="dialog" aria-modal="true" aria-labelledby="mmmm-create-title">
+            <div class="mmmm-create-head">
+              <h2 id="mmmm-create-title">New room</h2>
+              <button class="mmmm-create-close" type="button" data-action="dismiss-create" aria-label="close">${icon('plus')}</button>
+            </div>
+            <p class="mmmm-create-lead">The game starts as soon as two people are in. You can't change these settings later.</p>
+            <div class="mmmm-create-field">
+              <label for="mmmm-create-players"><strong>Players</strong><span>Room size</span></label>
+              <div class="mmmm-stepper">
+                <button type="button" data-action="step-field" data-field="maxPlayers" data-delta="-2" aria-label="fewer players">−</button>
+                <input id="mmmm-create-players" name="maxPlayers" type="number" inputmode="numeric" min="5" max="15" step="2" value="${DEFAULT_MAX_PLAYERS}" required />
+                <button type="button" data-action="step-field" data-field="maxPlayers" data-delta="2" aria-label="more players">+</button>
+              </div>
+            </div>
+            <div class="mmmm-create-field">
+              <label for="mmmm-create-points"><strong>Points to win</strong><span>First to reach it wins</span></label>
+              <div class="mmmm-stepper">
+                <button type="button" data-action="step-field" data-field="pointsTarget" data-delta="-5" aria-label="fewer points">−</button>
+                <input id="mmmm-create-points" name="pointsTarget" type="number" inputmode="numeric" min="1" max="1000" value="${DEFAULT_POINTS_TARGET}" required />
+                <button type="button" data-action="step-field" data-field="pointsTarget" data-delta="5" aria-label="more points">+</button>
+              </div>
+            </div>
+            <label class="mmmm-create-field mmmm-create-toggle">
+              <span class="mmmm-create-toggle-icon">${icon('mic')}</span>
+              <span class="mmmm-create-toggle-copy"><strong>Voice chat</strong><span>Talk while you play. Nothing is recorded.</span></span>
+              <input name="audio" type="checkbox" role="switch" checked />
             </label>
-            <p class="mmmm-muted mmmm-audio-note">Audio is off by default. Players opt in after joining, and nothing is recorded.</p>
-            <div class="mmmm-dialog-actions">
-              <button class="mmmm-button" type="submit">create room</button>
-              <button class="mmmm-chip" type="button" data-action="dismiss-create">not now</button>
+            <div class="mmmm-create-actions">
+              <button class="mmmm-button" type="submit">${icon('plus')}Create room</button>
+              <button class="mmmm-button is-ghost" type="button" data-action="dismiss-create">Cancel</button>
             </div>
           </form>
         </div>
@@ -4180,53 +4788,21 @@ export class MmmmApp {
       const beingId = this.selectedBeingId;
       container.innerHTML = `
         <div class="mmmm-dialog-backdrop" data-action="close-dialog">
-          <section class="mmmm-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-ban-title">
-            <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
-            <p class="mmmm-eyebrow">local safety</p>
-            <h2 id="mmmm-ban-title">Ban ${escapeHtml(this.beingLabel(beingId))}?</h2>
-            <div class="identity-words full">${escapeHtml(formatEmoji(idToEmoji(beingId)))}</div>
-            <div class="identity-words full mono">${escapeHtml(formatWords(idToWords(beingId)))}</div>
-            <ul class="mmmm-muted">
-              <li>This stays on this browser.</li>
-              <li>The being is not notified.</li>
-              <li>The ban is one-way and does not hide you from them.</li>
-              <li>Their traffic is dropped and never relayed.</li>
-              <li>If they are in your active room, you leave the room immediately.</li>
-              <li>You can undo this from the internet base mask surface.</li>
-              <li>A new mask is a new being ID and is not covered.</li>
+          <section class="mmmm-dialog mmmm-card-dialog mmmm-mute-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-ban-title">
+            <button class="mmmm-card-close" type="button" data-action="close-dialog" aria-label="close">${icon('plus')}</button>
+            <header class="mmmm-card-hero">
+              ${this.renderAvatar(beingId, 'is-large')}
+              <h2 id="mmmm-ban-title">Mute ${escapeHtml(this.shortName(beingId))}?</h2>
+            </header>
+            <ul class="mmmm-mute-facts">
+              <li>You won't see or hear them, and you won't play with them.</li>
+              <li>If they're in your room now, they drop out of your game. You stay.</li>
+              <li>They aren't told, and they can still see your card.</li>
+              <li>You can unmute them any time from your own card.</li>
             </ul>
-            <div class="mmmm-dialog-actions">
-              <button class="mmmm-button" type="button" data-action="confirm-ban">ban being</button>
-              <button class="mmmm-chip" type="button" data-action="close-dialog">cancel</button>
-            </div>
-          </section>
-        </div>
-      `;
-    } else if (this.modal === 'bans') {
-      container.innerHTML = `
-        <div class="mmmm-dialog-backdrop" data-action="close-dialog">
-          <section class="mmmm-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-bans-title">
-            <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
-            <p class="mmmm-eyebrow">local safety</p>
-            <h2 id="mmmm-bans-title">Banned beings</h2>
-            <p class="mmmm-muted">This list is local to this browser. Bans are silent, one-way, and not reports. They can be bypassed by a new mask.</p>
-            ${
-              this.bans.size === 0
-                ? '<p class="mmmm-muted">No beings are banned.</p>'
-                : `<div class="mmmm-record-list">${[...this.bans.values()]
-                    .sort((left, right) => right.bannedAt - left.bannedAt)
-                    .map(
-                      (ban) => `
-                        <div class="mmmm-record-row">
-                          <span>${escapeHtml(formatEmoji(idToEmoji(ban.humanId)))} ${escapeHtml(formatWords(idToWords(ban.humanId)))}</span>
-                          <span>banned ${escapeHtml(new Date(ban.bannedAt).toLocaleDateString())}</span>
-                          <button class="mmmm-chip" type="button" data-action="unban-being" data-id="${escapeAttr(ban.humanId)}">unban</button>
-                        </div>`,
-                    )
-                    .join('')}</div>`
-            }
-            <div class="mmmm-dialog-actions">
-              <button class="mmmm-chip" type="button" data-action="close-dialog">close</button>
+            <div class="mmmm-mute-actions">
+              <button class="mmmm-button" type="button" data-action="confirm-ban">${icon('ban')}Mute player</button>
+              <button class="mmmm-button is-ghost" type="button" data-action="close-dialog">Cancel</button>
             </div>
           </section>
         </div>
@@ -4234,10 +4810,13 @@ export class MmmmApp {
     } else if (this.modal === 'record' && this.recordView) {
       container.innerHTML = `
         <div class="mmmm-dialog-backdrop" data-action="close-dialog">
-          <section class="mmmm-dialog mmmm-record-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-record-title">
-            <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
-            <p class="mmmm-eyebrow">game record</p>
-            <h2 id="mmmm-record-title">${escapeHtml(roomLabel(this.recordView.roomId))}</h2>
+          <section class="mmmm-dialog mmmm-record-dialog mmmm-card-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-record-title">
+            <button class="mmmm-card-close" type="button" data-action="close-dialog" aria-label="close">${icon('plus')}</button>
+            <header class="mmmm-card-hero">
+              ${renderRoomBadge(this.recordView.roomId, 'is-head')}
+              <h2 id="mmmm-record-title">${escapeHtml(roomName(this.recordView.roomId))}</h2>
+              <p class="mmmm-card-status">${escapeHtml(new Date(this.recordView.endedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</p>
+            </header>
             ${this.renderRecordDetail(this.recordView)}
           </section>
         </div>
@@ -4256,110 +4835,83 @@ export class MmmmApp {
       const participants = recordParticipants(record);
       return participants.includes(pair.a) && participants.includes(pair.b);
     });
-    const renderEnd = (beingId: string): string => {
-      let words = beingId;
-      let emoji = '';
-      try {
-        words = formatWords(idToWords(beingId));
-        emoji = formatEmoji(idToEmoji(beingId));
-      } catch {
-        // Keep the raw ID if the identity is not decodable.
-      }
-      return `
+    const self = this.mask?.humanId;
+    const nameOf = (beingId: string): string => (beingId === self ? 'You' : this.shortName(beingId));
+    const renderEnd = (beingId: string): string => `
         <button class="mmmm-connection-end" type="button" data-action="open-being" data-id="${escapeAttr(beingId)}">
-          <span class="mmmm-connection-emoji" aria-hidden="true">${escapeHtml(emoji)}</span>
-          <span class="mmmm-connection-name">${escapeHtml(this.worldLabel(beingId))}</span>
-          <span class="mmmm-connection-words">${escapeHtml(words)}</span>
+          ${this.renderAvatar(beingId, 'is-large')}
+          <span class="mmmm-sr-only">${escapeHtml(nameOf(beingId))}</span>
         </button>`;
-    };
     const lastPlayed = stats?.lastPlayed
-      ? `last together ${new Date(stats.lastPlayed).toLocaleDateString()}`
-      : 'no completed game held locally yet';
+      ? `Last played together ${new Date(stats.lastPlayed).toLocaleDateString()}`
+      : 'No finished game together yet';
     const sharedWords = [...(stats?.words ?? [])].sort(
       ([leftWord, left], [rightWord, right]) =>
         right.rounds - left.rounds ||
         right.lastPlayed - left.lastPlayed ||
         leftWord.localeCompare(rightWord),
     );
+    const tile = (value: number, label: string): string =>
+      `<div class="mmmm-stat-tile"><strong>${value}</strong><span>${label}</span></div>`;
     return `
       <div class="mmmm-dialog-backdrop" data-action="close-dialog">
-        <section class="mmmm-dialog mmmm-being-dialog mmmm-connection-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-connection-title">
-          <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
-          <p class="mmmm-eyebrow">connection</p>
-          <h2 class="mmmm-connection-title" id="mmmm-connection-title">${escapeHtml(this.worldLabel(pair.a))} <em>↔</em> ${escapeHtml(this.worldLabel(pair.b))}</h2>
-          <p class="mmmm-muted">${escapeHtml(lastPlayed)} · local history only</p>
-          <div class="mmmm-connection-ends">
-            ${renderEnd(pair.a)}
-            ${renderEnd(pair.b)}
-          </div>
-          <div class="mmmm-being-stats mmmm-connection-stats">
-            <div>
-              <strong>${stats?.games ?? 0}</strong>
-              <span>games together</span>
+        <section class="mmmm-dialog mmmm-being-dialog mmmm-connection-dialog mmmm-card-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-connection-title">
+          <button class="mmmm-card-close" type="button" data-action="close-dialog" aria-label="close">${icon('plus')}</button>
+          <header class="mmmm-card-hero">
+            <div class="mmmm-connection-ends">
+              ${renderEnd(pair.a)}
+              <span class="mmmm-connection-link" aria-hidden="true">${icon('sparkles')}</span>
+              ${renderEnd(pair.b)}
             </div>
-            <div>
-              <strong>${stats?.rounds ?? 0}</strong>
-              <span>matched rounds</span>
-            </div>
-            <div>
-              <strong>${stats?.points ?? 0}</strong>
-              <span>shared points</span>
-            </div>
+            <h2 class="mmmm-connection-title" id="mmmm-connection-title">${escapeHtml(nameOf(pair.a))} &amp; ${escapeHtml(nameOf(pair.b))}</h2>
+            <p class="mmmm-card-status">${escapeHtml(lastPlayed)}</p>
+          </header>
+          <div class="mmmm-stat-tiles">
+            ${tile(stats?.games ?? 0, 'games together')}${tile(stats?.rounds ?? 0, 'matched rounds')}${tile(stats?.points ?? 0, 'shared points')}
           </div>
-          <p class="mmmm-muted">Shared points count both beings' points from matching each other across every local record and round receipt. Another being may hold a different history.</p>
-          <div class="mmmm-side-head">
-            <h3>shared words</h3>
-            <span class="mmmm-side-note">${sharedWords.length}</span>
-          </div>
-          ${
-            sharedWords.length === 0
-              ? '<p class="mmmm-muted">No shared word is held locally yet.</p>'
-              : `<ul class="mmmm-shared-words">${sharedWords
-                  .slice(0, 12)
-                  .map(
-                    ([word, shared]) => `
-                      <li class="mmmm-shared-word">
-                        <bdi>${escapeHtml(word)}</bdi>
-                        <span class="mmmm-shared-word-count">${shared.rounds} ${shared.rounds === 1 ? 'round' : 'rounds'}</span>
-                      </li>`,
-                  )
-                  .join('')}</ul>${
-                  sharedWords.length > 12
-                    ? `<p class="mmmm-muted">${sharedWords.length - 12} more ${sharedWords.length - 12 === 1 ? 'word is' : 'words are'} held locally.</p>`
-                    : ''
-                }`
-          }
-          <div class="mmmm-side-head">
-            <h3>games with both beings</h3>
-            <span class="mmmm-side-note">${records.length}</span>
-          </div>
-          ${
-            records.length === 0
-              ? '<p class="mmmm-muted">No local game record includes both beings yet.</p>'
-              : `<div class="mmmm-record-list">${records
-                  .slice(0, 8)
-                  .map(
-                    (record) => `
-                      <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
-                        <span>${new Date(record.endedAt).toLocaleString()} · ${escapeHtml(roomLabel(record.roomId))}</span>
-                        <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(this.beingLabel(record.winner))} won` : 'draw'}</span>
-                      </button>`,
-                  )
-                  .join('')}</div>${
-                  records.length > 8
-                    ? `<p class="mmmm-muted">${records.length - 8} earlier ${records.length - 8 === 1 ? 'game' : 'games'} are held locally.</p>`
-                    : ''
-                }`
-          }
+          <section class="mmmm-card-section">
+            <h3 class="mmmm-card-label">shared words <span>${sharedWords.length}</span></h3>
+            ${
+              sharedWords.length === 0
+                ? '<p class="mmmm-empty-card">Words you both wrote in the same round will show up here.</p>'
+                : `<ul class="mmmm-shared-words">${sharedWords
+                    .slice(0, 12)
+                    .map(
+                      ([word, shared]) => `
+                        <li class="mmmm-shared-word">
+                          <bdi>${escapeHtml(word)}</bdi>
+                          <span class="mmmm-shared-word-count">${shared.rounds} ${shared.rounds === 1 ? 'round' : 'rounds'}</span>
+                        </li>`,
+                    )
+                    .join('')}</ul>`
+            }
+          </section>
+          <section class="mmmm-card-section">
+            <h3 class="mmmm-card-label">games together <span>${records.length}</span></h3>
+            ${
+              records.length === 0
+                ? "<p class=\"mmmm-empty-card\">You haven't finished a game together yet.</p>"
+                : `<div class="mmmm-record-list">${records
+                    .slice(0, this.listLimit('pair-records'))
+                    .map(
+                      (record) => `
+                        <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
+                          <span>${escapeHtml(roomName(record.roomId))} · ${new Date(record.endedAt).toLocaleDateString()}</span>
+                          <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(nameOf(record.winner))} won` : 'draw'}</span>
+                        </button>`,
+                    )
+                    .join('')}</div>${this.renderShowMore('pair-records', records.length)}`
+            }
+          </section>
         </section>
       </div>
     `;
   }
 
   private renderBeingDialog(beingId: string): string {
+    if (this.isBanned(beingId)) return this.renderMutedDialog(beingId);
     const self = this.mask?.humanId;
     const isSelf = beingId === self;
-    const label = isSelf ? 'you' : this.beingLabel(beingId);
     const online = isSelf || this.worldOnline.has(beingId);
     const stats = this.worldHistory.beings.get(beingId);
     const pair = self ? this.worldHistory.pairs.get(pairKey(self, beingId)) : undefined;
@@ -4390,108 +4942,86 @@ export class MmmmApp {
           right.pair.lastPlayed - left.pair.lastPlayed,
       );
     const verification = this.verifications.get(beingId);
-    let words = beingId;
-    let emoji = '';
-    try {
-      words = formatWords(idToWords(beingId));
-      emoji = formatEmoji(idToEmoji(beingId));
-    } catch {
-      // Keep the raw ID if the identity is not decodable.
-    }
     const games = stats?.games ?? 0;
     const points = stats?.points ?? 0;
     const rooms = stats?.rooms.size ?? 0;
+    const name = this.shortName(beingId);
+    const status = isSelf ? "That's you" : online ? 'Online now' : 'Offline';
+    const canBan =
+      !isSelf &&
+      !this.localMaskIds.has(beingId) &&
+      beingId !== this.mesh?.seedBeingId &&
+      !this.isBanned(beingId);
+    const tile = (value: number, label: string): string =>
+      `<div class="mmmm-stat-tile"><strong>${value}</strong><span>${label}</span></div>`;
     return `
       <div class="mmmm-dialog-backdrop" data-action="close-dialog">
-        <section class="mmmm-dialog mmmm-being-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-being-title">
-          <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
-          <p class="mmmm-eyebrow">being card</p>
-          <h2 id="mmmm-being-title">${escapeHtml(label)}</h2>
-          <p class="mmmm-muted">${isSelf ? 'you · active mask' : online ? 'online now' : 'offline · local memory'}${verification?.verifiedAt ? ' · verified' : ''}${verification?.nickname ? ` · ${escapeHtml(verification.nickname)}` : ''}</p>
-          <p class="mmmm-being-identity">${emoji ? `${escapeHtml(emoji)} ` : ''}${escapeHtml(words)}</p>
+        <section class="mmmm-dialog mmmm-being-dialog mmmm-card-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-being-title">
+          <button class="mmmm-card-close" type="button" data-action="close-dialog" aria-label="close">${icon('plus')}</button>
+          <header class="mmmm-card-hero">
+            ${this.renderAvatar(beingId, 'is-large')}
+            <h2 id="mmmm-being-title">${escapeHtml(name)}</h2>
+            <p class="mmmm-card-status ${online ? 'is-online' : ''}">${escapeHtml(status)}${verification?.verifiedAt ? ' · verified' : ''}</p>
+          </header>
           ${
             room
-              ? `<div class="mmmm-being-room">
-                   <span>in ${escapeHtml(room.label)} · ${escapeHtml(room.detail)}</span>
-                   <button class="mmmm-chip" type="button" data-action="select-room" data-id="${escapeAttr(room.id)}">view room</button>
-                 </div>`
+              ? `<button class="mmmm-card-room" type="button" data-action="select-room" data-id="${escapeAttr(room.id)}">
+                   ${renderRoomBadge(room.id)}
+                   <span><small>${isSelf ? 'You are in' : 'Playing in'}</small><strong>${escapeHtml(roomName(room.id))}</strong></span>
+                   ${icon('chevron-right')}
+                 </button>`
               : ''
           }
-          <div class="mmmm-being-stats">
-            <div>
-              <strong>${isSelf ? games : pair?.games ?? 0}</strong>
-              <span>${isSelf ? 'recorded games' : 'games together'}</span>
-            </div>
-            <div>
-              <strong>${isSelf ? points : pair?.points ?? 0}</strong>
-              <span>${isSelf ? 'recorded points' : 'shared points'}</span>
-            </div>
-            <div>
-              <strong>${isSelf ? rooms : pair?.rounds ?? 0}</strong>
-              <span>${isSelf ? 'rooms played' : 'matched rounds'}</span>
-            </div>
+          <div class="mmmm-stat-tiles">
             ${
               isSelf
-                ? ''
-                : `<div><strong>${points}</strong><span>their recorded points</span></div>`
+                ? `${tile(games, 'games')}${tile(points, 'points')}${tile(rooms, rooms === 1 ? 'room' : 'rooms')}`
+                : `${tile(pair?.games ?? 0, 'games together')}${tile(pair?.points ?? 0, 'shared points')}${tile(pair?.rounds ?? 0, 'matched rounds')}`
             }
           </div>
-          <p class="mmmm-muted">${isSelf ? '' : `${games} recorded games · `}${rooms} ${rooms === 1 ? 'room' : 'rooms'} in local history</p>
           ${
             connections.length === 0
               ? ''
-              : `<div class="mmmm-side-head">
-                   <h3>${isSelf ? 'your connections' : 'connections'}</h3>
-                   <span class="mmmm-side-note">${connections.length}</span>
-                 </div>
-                 <div class="mmmm-connection-list">
-                   ${connections
-                     .slice(0, 8)
-                     .map(
-                       ({ other, pair }) => `
-                         <button class="mmmm-connection-row" type="button" data-action="open-connection" data-id="${escapeAttr(`${beingId}|${other}`)}">
-                           <span class="mmmm-connection-row-name">${escapeHtml(this.worldLabel(other))}</span>
-                           <span class="mmmm-connection-row-meta">${pair.points} pts · ${pair.rounds} ${pair.rounds === 1 ? 'round' : 'rounds'}</span>
-                           <span class="mmmm-connection-row-games">${pair.games} ${pair.games === 1 ? 'game' : 'games'}</span>
-                         </button>`,
-                     )
-                     .join('')}
-                 </div>${
-                   connections.length > 8
-                     ? `<p class="mmmm-muted">${connections.length - 8} more ${connections.length - 8 === 1 ? 'connection is' : 'connections are'} held locally.</p>`
-                     : ''
-                 }`
+              : `<section class="mmmm-card-section">
+                   <h3 class="mmmm-card-label">connections <span>${connections.length}</span></h3>
+                   <div class="mmmm-connection-list">
+                     ${connections
+                       .slice(0, this.listLimit('connections'))
+                       .map(
+                         ({ other, pair }) => `
+                           <button class="mmmm-connection-row" type="button" data-action="open-connection" data-id="${escapeAttr(`${beingId}|${other}`)}">
+                             ${this.renderAvatar(other, 'is-small')}
+                             <span class="mmmm-connection-row-name">${escapeHtml(this.shortName(other))}</span>
+                             <span class="mmmm-connection-row-meta">${pair.points} pts · ${pair.rounds} ${pair.rounds === 1 ? 'round' : 'rounds'}</span>
+                           </button>`,
+                       )
+                       .join('')}
+                   </div>
+                   ${this.renderShowMore('connections', connections.length)}
+                 </section>`
           }
-          <div class="mmmm-side-head">
-            <h3>${isSelf ? 'your games' : 'games with this being'}</h3>
-            <span class="mmmm-side-note">${records.length}</span>
-          </div>
+          <section class="mmmm-card-section">
+            <h3 class="mmmm-card-label">${isSelf ? 'your games' : 'games together'} <span>${records.length}</span></h3>
+            ${
+              records.length === 0
+                ? `<p class="mmmm-empty-card">${isSelf ? 'Your finished games will show up here.' : "You haven't finished a game together yet."}</p>`
+                : `<div class="mmmm-record-list">${records
+                    .slice(0, this.listLimit('being-records'))
+                    .map(
+                      (record) => `
+                        <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
+                          <span>${escapeHtml(roomName(record.roomId))} · ${new Date(record.endedAt).toLocaleDateString()}</span>
+                          <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(record.winner === self ? 'You' : this.shortName(record.winner))} won` : 'draw'}</span>
+                        </button>`,
+                    )
+                    .join('')}</div>${this.renderShowMore('being-records', records.length)}`
+            }
+          </section>
+          ${beingId === this.mesh?.seedBeingId ? '' : this.renderTechDetails(beingId, isSelf, room?.id)}
+          ${isSelf ? this.renderMutedList() : ''}
           ${
-            records.length === 0
-              ? '<p class="mmmm-muted">No local game record includes this being yet.</p>'
-              : `<div class="mmmm-record-list">${records
-                  .slice(0, 8)
-                  .map(
-                    (record) => `
-                      <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
-                        <span>${new Date(record.endedAt).toLocaleString()} · ${escapeHtml(roomLabel(record.roomId))}</span>
-                        <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(this.beingLabel(record.winner))} won` : 'draw'}</span>
-                      </button>`,
-                  )
-                  .join('')}</div>${
-                  records.length > 8
-                    ? `<p class="mmmm-muted">${records.length - 8} earlier ${records.length - 8 === 1 ? 'game' : 'games'} are held locally.</p>`
-                    : ''
-                }`
-          }
-          ${
-            !isSelf &&
-            !this.localMaskIds.has(beingId) &&
-            beingId !== this.mesh?.seedBeingId &&
-            !this.isBanned(beingId)
-              ? `<div class="mmmm-dialog-actions">
-                   <button class="mmmm-chip" type="button" data-action="ban-being" data-id="${escapeAttr(beingId)}">ban being</button>
-                 </div>`
+            canBan
+              ? `<button class="mmmm-chip mmmm-player-ban" type="button" data-action="ban-being" data-id="${escapeAttr(beingId)}">${icon('ban')}Mute this player</button>`
               : ''
           }
         </section>
@@ -4499,29 +5029,139 @@ export class MmmmApp {
     `;
   }
 
+  /** A muted player's card: who they are, and the way back. Nothing else. */
+  private renderMutedDialog(beingId: string): string {
+    const ban = this.bans.get(beingId);
+    const since = ban ? ` since ${new Date(ban.bannedAt).toLocaleDateString()}` : '';
+    return `
+      <div class="mmmm-dialog-backdrop" data-action="close-dialog">
+        <section class="mmmm-dialog mmmm-being-dialog mmmm-card-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-being-title">
+          <button class="mmmm-card-close" type="button" data-action="close-dialog" aria-label="close">${icon('plus')}</button>
+          <header class="mmmm-card-hero is-muted">
+            ${this.renderAvatar(beingId, 'is-large')}
+            <h2 id="mmmm-being-title">${escapeHtml(this.shortName(beingId))}</h2>
+            <p class="mmmm-card-status">${icon('ban')}Muted${escapeHtml(since)}</p>
+          </header>
+          <p class="mmmm-muted mmmm-muted-note">You don't see or hear this player, and you don't play with them. They were not told.</p>
+          <button class="mmmm-button" type="button" data-action="unban-being" data-id="${escapeAttr(beingId)}">Unmute</button>
+        </section>
+      </div>
+    `;
+  }
+
+  /**
+   * Muted players live in your own card, folded like Technical details,
+   * newest first, each with Unmute. The fold remembers being open, so an
+   * Unmute (which re-renders the card) does not snap it shut.
+   */
+  private renderMutedList(): string {
+    if (this.bans.size === 0) return '';
+    const bans = [...this.bans.values()].sort((left, right) => right.bannedAt - left.bannedAt);
+    return `
+      <details class="mmmm-card-tech mmmm-card-muted"${this.mutedExpanded ? ' open' : ''}>
+        <summary><span>Muted players <span class="mmmm-card-muted-count">${bans.length}</span></span>${icon('chevron-right')}</summary>
+        <div class="mmmm-muted-list">
+          ${bans
+            .map(
+              (ban) => `
+                <div class="mmmm-muted-row">
+                  ${this.renderAvatar(ban.humanId, 'is-small')}
+                  <span class="mmmm-muted-name">${escapeHtml(this.shortName(ban.humanId))}<small>muted ${escapeHtml(new Date(ban.bannedAt).toLocaleDateString())}</small></span>
+                  <button class="mmmm-chip" type="button" data-action="unban-being" data-id="${escapeAttr(ban.humanId)}">Unmute</button>
+                </div>`,
+            )
+            .join('')}
+        </div>
+        <p>Only you see this list. Muted players aren't told.</p>
+      </details>
+    `;
+  }
+
+  private renderTechDetails(beingId: string, isSelf: boolean, roomId?: string): string {
+    let words = '';
+    try {
+      words = idToWords(beingId).join(' ');
+    } catch {
+      words = '';
+    }
+    const row = (label: string, value: string, mono = false): string =>
+      `<div class="mmmm-tech-row"><dt>${label}</dt><dd${mono ? ' class="is-mono"' : ''}>${escapeHtml(value)}</dd></div>`;
+    return `
+      <details class="mmmm-card-tech">
+        <summary>Technical details ${icon('chevron-right')}</summary>
+        <dl>
+          ${words ? row(isSelf ? 'Your 8 words' : 'Their 8 words', words) : ''}
+          ${row('Player key', beingId, true)}
+          ${isSelf && roomId ? row('Room code', roomId, true) : ''}
+          ${isSelf ? row('App version', `v${version}`) : ''}
+          ${isSelf ? row('Saved', 'Only in this browser') : ''}
+        </dl>
+        <p>${
+          isSelf
+            ? "Anyone can see these words, but only you can play with them. Read them to a friend on a call: if their screen shows the same 8 words in your card, they know it's really you."
+            : "Anyone can see these words, but only this player can play with them. To check it's really your friend, ask them to read their 8 words on a call. If they match, it's them."
+        }</p>
+      </details>`;
+  }
+
   private renderRecordDetail(record: GameRecord): string {
+    const self = this.mask?.humanId;
+    const nameOf = (beingId: string): string => (beingId === self ? 'You' : this.shortName(beingId));
     const outcome =
       record.reason === 'abandoned'
-        ? 'abandoned'
+        ? `<div class="mmmm-record-outcome is-abandoned">${icon('timer')}<span><strong>The game ended early</strong><small>Not enough players kept going.</small></span></div>`
         : record.winner
-          ? `${escapeHtml(this.beingLabel(record.winner))} won`
-          : 'draw';
+          ? `<div class="mmmm-record-outcome">${this.renderAvatar(record.winner, 'is-medium')}<span><strong>${escapeHtml(nameOf(record.winner))} won</strong><small>${icon('trophy')}${record.scores.find((entry) => entry.beingId === record.winner)?.total ?? 0} points</small></span></div>`
+          : `<div class="mmmm-record-outcome">${icon('trophy')}<span><strong>It was a draw</strong><small>Nobody pulled ahead.</small></span></div>`;
+    const board = [...record.scores].sort((left, right) => right.total - left.total);
+    const tile = (value: string | number, label: string): string =>
+      `<div class="mmmm-stat-tile"><strong>${value}</strong><span>${label}</span></div>`;
     return `
-      <p class="mmmm-muted">${new Date(record.endedAt).toLocaleString()} · ${outcome} · ${witnessLabel(record.signatures.length)}</p>
-      <p class="mmmm-muted">${record.config.maxPlayers} players max · ${record.config.pointsTarget} ${record.config.pointsTarget === 1 ? 'point' : 'points'}${record.config.audio ? ' · live audio' : ''} · ${record.rounds.length} ${record.rounds.length === 1 ? 'round' : 'rounds'}</p>
-      <div class="mmmm-record-rounds">
-        ${record.rounds.map((round) => `
-          <div class="mmmm-record-round">
-            <strong>round ${round.round}</strong>
-            <span>${round.reveals.map((reveal) => `<bdi>${escapeHtml(this.beingLabel(reveal.author))}</bdi>: <bdi>${escapeHtml(reveal.word)}</bdi>`).join(' · ') || 'no reveals'}</span>
-          </div>
-        `).join('')}
+      ${outcome}
+      <div class="mmmm-stat-tiles">
+        ${tile(record.rounds.length, record.rounds.length === 1 ? 'round' : 'rounds')}${tile(record.config.pointsTarget, 'points to win')}${tile(record.scores.length, record.scores.length === 1 ? 'player' : 'players')}
       </div>
-      ${record.rounds.length === 0 ? '<p class="mmmm-muted">No completed rounds.</p>' : ''}
-      <div class="mmmm-score-list">
-        ${record.scores.map((entry) => `<div><button class="mmmm-player-link" type="button" data-action="open-being" data-id="${escapeAttr(entry.beingId)}">${escapeHtml(this.beingLabel(entry.beingId))}</button><strong>${entry.total}</strong></div>`).join('')}
-      </div>
-      ${record.signatures.length === 0 ? '<p class="mmmm-muted">No witness signatures yet.</p>' : `<p class="mmmm-muted">Witnessed by ${record.signatures.map((sig) => escapeHtml(this.beingLabel(sig.author))).join(', ')}.</p>`}
+      ${
+        board.length === 0
+          ? ''
+          : `<section class="mmmm-card-section">
+               <h3 class="mmmm-card-label">final scores</h3>
+               <ol class="mmmm-score-list">
+                 ${board
+                   .map((entry, index) => `<li class="${entry.beingId === record.winner ? 'is-winner' : ''}"><span class="mmmm-rank">${index + 1}</span>${this.renderAvatar(entry.beingId)}<button class="mmmm-score-name mmmm-player-link" type="button" data-action="open-being" data-id="${escapeAttr(entry.beingId)}">${escapeHtml(nameOf(entry.beingId))}</button><strong>${entry.total}</strong></li>`)
+                   .join('')}
+               </ol>
+             </section>`
+      }
+      <section class="mmmm-card-section">
+        <h3 class="mmmm-card-label">rounds <span>${record.rounds.length}</span></h3>
+        ${
+          record.rounds.length === 0
+            ? '<p class="mmmm-empty-card">No round finished in this game.</p>'
+            : `<div class="mmmm-record-rounds">${record.rounds
+                .map((round) => {
+                  const pointsFor = new Map(round.scores.map((score) => [score.beingId, score.points]));
+                  return `
+                    <div class="mmmm-record-round">
+                      <span class="mmmm-record-round-label">Round ${round.round}</span>
+                      <div class="mmmm-record-words">
+                        ${
+                          round.reveals.length === 0
+                            ? '<span class="mmmm-muted">No words</span>'
+                            : round.reveals
+                                .map((reveal) => {
+                                  const points = pointsFor.get(reveal.author) ?? 0;
+                                  return `<span class="mmmm-record-word ${points > 0 ? 'is-match' : ''}" title="${escapeAttr(nameOf(reveal.author))}">${this.renderAvatar(reveal.author, 'is-small')}<bdi>${escapeHtml(reveal.word)}</bdi>${points > 0 ? `<b>+${points}</b>` : ''}</span>`;
+                                })
+                                .join('')
+                        }
+                      </div>
+                    </div>`;
+                })
+                .join('')}</div>`
+        }
+      </section>
+      <p class="mmmm-record-witness">${icon('shield-check')}<span>${record.signatures.length === 0 ? 'Not confirmed by other players yet.' : `Confirmed by ${record.signatures.length} ${record.signatures.length === 1 ? 'player' : 'players'}`}</span></p>
     `;
   }
 
@@ -4578,7 +5218,7 @@ export class MmmmApp {
     const selfId = this.mask?.humanId ?? null;
     const seedId = this.mesh?.seedBeingId ?? null;
     const excluded = (beingId: string): boolean =>
-      beingId === seedId || this.untrustable.has(beingId) || this.isBanned(beingId);
+      beingId === seedId || this.isHiddenBeing(beingId);
     const online = (beingId: string): boolean => {
       if (beingId === selfId) return true;
       const seenAt = this.presence.get(beingId);
@@ -4787,22 +5427,226 @@ function rememberWelcomeSeen(): void {
   }
 }
 
+/**
+ * Friendly, widely recognised emoji for player and room pictures. The pick is a
+ * pure function of the ID, so every client shows the same picture for the same
+ * player without any new message. The full identity emoji stay in the ID itself.
+ */
+/** Avatar pictures and the names that go with them: "Brave Fox" wears 🦊. */
+const AVATARS: readonly (readonly [string, string])[] = [
+  ['🦊', 'Fox'], ['🐼', 'Panda'], ['🐯', 'Tiger'], ['🦁', 'Lion'], ['🐻', 'Bear'], ['🐨', 'Koala'],
+  ['🐸', 'Frog'], ['🐵', 'Monkey'], ['🐰', 'Bunny'], ['🐱', 'Cat'], ['🐶', 'Puppy'], ['🐷', 'Piglet'],
+  ['🐮', 'Cow'], ['🐔', 'Hen'], ['🐧', 'Penguin'], ['🦉', 'Owl'], ['🐙', 'Octopus'], ['🐳', 'Whale'],
+  ['🐬', 'Dolphin'], ['🦋', 'Butterfly'], ['🐝', 'Bee'], ['🐞', 'Ladybug'], ['🐢', 'Turtle'], ['🦄', 'Unicorn'],
+  ['🦒', 'Giraffe'], ['🦓', 'Zebra'], ['🐘', 'Elephant'], ['🦔', 'Hedgehog'], ['🦦', 'Otter'], ['🦝', 'Raccoon'],
+  ['🦩', 'Flamingo'], ['🐠', 'Goldfish'], ['🍎', 'Apple'], ['🍊', 'Orange'], ['🍋', 'Lemon'], ['🍉', 'Melon'],
+  ['🍓', 'Berry'], ['🍒', 'Cherry'], ['🍑', 'Peach'], ['🍍', 'Pineapple'], ['🥝', 'Kiwi'], ['🥑', 'Avocado'],
+  ['🥕', 'Carrot'], ['🌻', 'Sunflower'], ['🌸', 'Blossom'], ['🌵', 'Cactus'], ['🍀', 'Clover'], ['🍄', 'Mushroom'],
+  ['🐹', 'Hamster'], ['🐭', 'Mouse'], ['🦘', 'Kangaroo'], ['🦥', 'Sloth'], ['🦜', 'Parrot'], ['🐥', 'Chick'],
+  ['🦆', 'Duck'], ['🦭', 'Seal'], ['🐌', 'Snail'], ['🦀', 'Crab'], ['🦙', 'Llama'], ['🦛', 'Hippo'],
+  ['🦌', 'Deer'], ['🐑', 'Lamb'], ['🍐', 'Pear'], ['🍇', 'Grape'],
+];
+const AVATAR_ADJECTIVES = [
+  'Brave', 'Clever', 'Cheerful', 'Gentle', 'Happy', 'Kind', 'Lucky', 'Merry',
+  'Quiet', 'Sunny', 'Swift', 'Witty', 'Bold', 'Calm', 'Curious', 'Daring',
+  'Eager', 'Friendly', 'Jolly', 'Lively', 'Noble', 'Playful', 'Proud', 'Bright',
+  'Sparkly', 'Wise', 'Zesty', 'Cozy', 'Snappy', 'Dreamy', 'Mighty', 'Sleepy',
+  'Bouncy', 'Breezy', 'Bubbly', 'Charming', 'Chirpy', 'Classy', 'Cuddly', 'Dapper',
+  'Dashing', 'Dazzling', 'Fancy', 'Fearless', 'Feisty', 'Fluffy', 'Frosty', 'Funky',
+  'Fuzzy', 'Giggly', 'Glowing', 'Golden', 'Graceful', 'Groovy', 'Handy', 'Hearty',
+  'Honest', 'Humble', 'Jazzy', 'Joyful', 'Keen', 'Lovely', 'Loyal', 'Magic',
+  'Mellow', 'Minty', 'Modest', 'Nimble', 'Peppy', 'Perky', 'Plucky', 'Polite',
+  'Quick', 'Quirky', 'Radiant', 'Rosy', 'Royal', 'Rustic', 'Sassy', 'Savvy',
+  'Silly', 'Smiley', 'Snug', 'Speedy', 'Spry', 'Steady', 'Sturdy', 'Sweet',
+  'Tidy', 'Tiny', 'Toasty', 'Trusty', 'Upbeat', 'Velvet', 'Vivid', 'Warm',
+  'Wiggly', 'Zippy', 'Agile', 'Artful', 'Blissful', 'Brainy', 'Brisk', 'Candid',
+  'Chipper', 'Crafty', 'Crisp', 'Dandy', 'Elegant', 'Epic', 'Zany', 'Festive',
+  'Fresh', 'Gallant', 'Gleeful', 'Grand', 'Hopeful', 'Jaunty', 'Marvelous', 'Nifty',
+  'Patient', 'Pleasant', 'Peaceful', 'Rapid', 'Serene', 'Shiny', 'Spirited', 'Stellar',
+];
+/** Room pictures and the place names that go with them: "Cozy Campfire" shows 🔥. */
+const ROOMS: readonly (readonly [string, string])[] = [
+  ['🌊', 'Bay'], ['🌙', 'Moon'], ['🔥', 'Campfire'], ['🌈', 'Rainbow'], ['🌋', 'Volcano'], ['🌴', 'Island'],
+  ['🗻', 'Mountain'], ['🌲', 'Forest'], ['🌵', 'Desert'], ['🌻', 'Garden'], ['🍀', 'Meadow'], ['🎈', 'Party'],
+  ['🎨', 'Studio'], ['🎸', 'Jam'], ['🎲', 'Table'], ['🎯', 'Arcade'], ['🚀', 'Rocket'], ['⛵', 'Harbor'],
+  ['🎪', 'Circus'], ['🎡', 'Fair'], ['🏰', 'Castle'], ['🗽', 'City'], ['🌍', 'Planet'], ['🪐', 'Galaxy'],
+  ['⚡', 'Storm'], ['🍭', 'Candy Shop'], ['🍩', 'Bakery'], ['🧁', 'Café'], ['🍕', 'Pizzeria'], ['🍿', 'Cinema'],
+  ['🎁', 'Workshop'], ['🔔', 'Tower'],
+];
+const ROOM_ADJECTIVES = [
+  'Cozy', 'Sunny', 'Golden', 'Quiet', 'Lucky', 'Happy', 'Merry', 'Bright',
+  'Gentle', 'Friendly', 'Jolly', 'Breezy', 'Starry', 'Velvet', 'Silver', 'Hidden',
+  'Peaceful', 'Sparkly', 'Snug', 'Rosy', 'Amber', 'Misty', 'Crystal', 'Secret',
+  'Little', 'Grand', 'Lively', 'Mellow', 'Sunlit', 'Twinkling', 'Cheerful', 'Magic',
+];
+
+const LIST_PAGE = 5;
+
+const MORE_LINK = (): string =>
+  `<button class="mmmm-more-link" type="button" data-action="open-room-history"><span>Round history &amp; past games</span>${icon('chevron-right')}</button>`;
+
+function idHash(id: string, seed: number): number {
+  let hash = seed;
+  for (let index = 0; index < id.length; index += 1) {
+    hash = Math.imul(hash ^ id.charCodeAt(index), 2654435761) >>> 0;
+  }
+  return hash;
+}
+
+/** Avatar backgrounds from the Game Night palette, as in the mockups. */
+const AVATAR_COLORS = [
+  '#ff5a36', '#ffc24b', '#3ddc97', '#5aa9ff', '#b98bff', '#ff7ab6', '#3ccfcf', '#ff9a6b',
+];
+
+function avatarColor(id: string, seed = 5): string {
+  return AVATAR_COLORS[idHash(id, seed) % AVATAR_COLORS.length]!;
+}
+
+function avatarEmoji(id: string): string {
+  return AVATARS[idHash(id, 7) % AVATARS.length]![0];
+}
+
+/** A friendly name that matches the avatar, the same on every device. */
+function avatarName(id: string): string {
+  const adjective = AVATAR_ADJECTIVES[idHash(id, 13) % AVATAR_ADJECTIVES.length]!;
+  return `${adjective} ${AVATARS[idHash(id, 7) % AVATARS.length]![1]}`;
+}
+
+function roomEmoji(id: string): string {
+  return ROOMS[idHash(id, 11) % ROOMS.length]![0];
+}
+
 function displayBeing(id: string): string {
   try {
-    const emoji = formatEmoji(shortEmoji(idToEmoji(id), 3));
-    const words = shortWords(idToWords(id), 2).join(' ');
-    return `${emoji} ${words}`;
+    return `${avatarEmoji(id)} ${avatarName(id)}`;
   } catch {
     return id;
   }
 }
 
-function roomLabel(id: string): string {
+const renderedHtml = new WeakMap<Element, string>();
+
+/**
+ * Bring `target`'s children in line with `html` by patching the existing DOM
+ * instead of replacing it. Nodes keep their identity where the markup keeps
+ * their shape, so inputs keep what the player typed, focus and the on-screen
+ * keyboard stay, and a click that started on a button still lands on it.
+ * Input `value` properties are never touched; only attributes are synced.
+ */
+function morphHtml(target: Element, html: string): void {
+  if (renderedHtml.get(target) === html) return;
+  renderedHtml.set(target, html);
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  morphChildren(target, template.content);
+}
+
+function morphChildren(target: Node, source: Node): void {
+  const incoming = [...source.childNodes];
+  let current = target.firstChild;
+  for (const next of incoming) {
+    if (!current) {
+      target.appendChild(next);
+      continue;
+    }
+    const following = current.nextSibling;
+    if (sameNodeShape(current, next)) morphNode(current, next);
+    else target.replaceChild(next, current);
+    current = following;
+  }
+  while (current) {
+    const following = current.nextSibling;
+    target.removeChild(current);
+    current = following;
+  }
+}
+
+/** Reuse a node only for the same tag and the same identity markers. */
+function sameNodeShape(current: Node, next: Node): boolean {
+  if (current.nodeType !== next.nodeType) return false;
+  if (!(current instanceof Element) || !(next instanceof Element)) return true;
+  return (
+    current.tagName === next.tagName &&
+    current.id === next.id &&
+    current.getAttribute('name') === next.getAttribute('name') &&
+    current.getAttribute('data-form') === next.getAttribute('data-form')
+  );
+}
+
+function morphNode(current: Node, next: Node): void {
+  if (!(current instanceof Element) || !(next instanceof Element)) {
+    if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
+    return;
+  }
+  for (const attribute of [...current.attributes]) {
+    if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
+  }
+  for (const attribute of [...next.attributes]) {
+    if (current.getAttribute(attribute.name) !== attribute.value) {
+      current.setAttribute(attribute.name, attribute.value);
+    }
+  }
+  morphChildren(current, next);
+}
+
+/** Replaces an element's markup only when it changed, so idle pages stay idle. */
+function setHtml(element: Element, html: string): void {
+  if (renderedHtml.get(element) === html) return;
+  renderedHtml.set(element, html);
+  element.innerHTML = html;
+}
+
+/** A room's two-word name, without its emoji. */
+function roomName(id: string): string {
   try {
-    return `${formatEmoji(shortEmoji(idToEmoji(id), 3))} ${shortWords(idToWords(id), 2).join(' ')}`;
+    const adjective = ROOM_ADJECTIVES[idHash(id, 17) % ROOM_ADJECTIVES.length]!;
+    return `${adjective} ${ROOMS[idHash(id, 11) % ROOMS.length]![1]}`;
   } catch {
     return id;
   }
+}
+
+/** A room's emoji as a rounded picture, coloured from its ID like a player avatar. */
+function renderRoomBadge(id: string, size = ''): string {
+  let symbol = '?';
+  try {
+    symbol = roomEmoji(id);
+  } catch {
+    // Keep the placeholder.
+  }
+  return `<span class="mmmm-room-badge ${size}" style="--avatar-bg: ${avatarColor(id, 3)}" aria-hidden="true"><span class="mmmm-avatar-glyph">${escapeHtml(symbol)}</span></span>`;
+}
+
+function roomLabel(id: string): string {
+  try {
+    return `${roomEmoji(id)} ${roomName(id)}`;
+  } catch {
+    return id;
+  }
+}
+
+/** A stable hue (0–359) for a being, so the same player keeps the same color everywhere. */
+function beingHue(id: string): number {
+  let hash = 0;
+  for (let index = 0; index < id.length; index += 1) {
+    hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
+  }
+  return hash % 360;
+}
+
+function roomStateLabel(state: string): string {
+  if (state === 'waiting') return 'needs players';
+  if (state === 'in game') return 'playing';
+  return state;
+}
+
+function listNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+function titleWords(words: readonly string[]): string {
+  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
 function shortId(id: string): string {

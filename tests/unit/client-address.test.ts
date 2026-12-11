@@ -61,7 +61,7 @@ describe('client address admission keys', () => {
       family: 'ipv4',
       key: 'v4:127.0.0.1',
     });
-    expect(clientAddressKey('127.0.0.1', '203.0.113.9, 10.0.0.1', true)).toEqual({
+    expect(clientAddressKey('127.0.0.1', '203.0.113.9', true)).toEqual({
       family: 'ipv4',
       key: 'v4:203.0.113.9',
     });
@@ -70,5 +70,22 @@ describe('client address admission keys', () => {
       key: 'v4:127.0.0.1',
     });
     expect(clientAddressKey(undefined, undefined, true)).toBeNull();
+  });
+
+  it('trusts only the entry the proxy itself appended', () => {
+    // A client can send its own X-Forwarded-For; an appending proxy adds the
+    // real peer address last.
+    expect(clientAddressKey('127.0.0.1', '198.51.100.1, 203.0.113.9', true)).toEqual({
+      family: 'ipv4',
+      key: 'v4:203.0.113.9',
+    });
+    expect(clientAddressKey('127.0.0.1', ['198.51.100.1', '203.0.113.9'], true)).toEqual({
+      family: 'ipv4',
+      key: 'v4:203.0.113.9',
+    });
+    expect(clientAddressKey('127.0.0.1', '203.0.113.9, ', true)).toEqual({
+      family: 'ipv4',
+      key: 'v4:203.0.113.9',
+    });
   });
 });

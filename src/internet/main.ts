@@ -1,6 +1,7 @@
 import '../analytics';
 import './ui/styles.css';
 import { RdzApp } from './app';
+import { watchForUpdates } from '../update-check';
 
 const root = document.querySelector<HTMLDivElement>('#app');
 
@@ -15,6 +16,9 @@ if (!window.isSecureContext || !globalThis.crypto?.subtle) {
   }
 } else {
   const app = new RdzApp();
+  // The base keeps live peer sessions and open forms, so a new deploy loads
+  // only while the tab is in the background.
+  watchForUpdates({ canReload: () => document.hidden });
   void app.start().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : 'Could not start RDZ.';
     if (root) {

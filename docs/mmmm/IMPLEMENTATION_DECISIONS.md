@@ -700,3 +700,74 @@ not rewrite history without a reason.
     checks. This blocks an outsider who knows the room and game IDs from starting a game,
     advancing a round, injecting a player, or replacing the result. No wire format, record,
     or stored row changes.
+
+## 2026-12-10 — Game Night redesign
+
+100. **The UI follows the Game Night mockups without protocol changes.** The game moves to a
+     dark theme with Unbounded and Manrope (OFL) and Lucide icons (ISC, inlined in
+     `src/mmmm/icons.ts`). The welcome is four full-page steps with a fixed bottom button.
+     The player map, round history, and past games open as separate pages instead of
+     sharing the lobby. Ban moves from the score row into the player card. No wire format,
+     record, or stored row changes.
+101. **Only one tab plays at a time.** Tabs of one browser profile share the stored mask, and
+     the seed keeps one session per being, so two live tabs replaced each other's seed
+     connection every few seconds. `src/mmmm/main.ts` holds a Web Lock; a second tab shows
+     a notice and can take over through a `BroadcastChannel` message, which stops the other
+     tab's app.
+102. **Automatic rooms and the create dialog offer room audio by default.** A room's audio
+     flag stays immutable, so voice could never be turned on mid-game in an automatic room.
+     Automatic rooms now set `audio: true`, and the create dialog's voice switch starts on.
+     Audio itself still starts only when each player enables it, as US-15 requires.
+103. **Display names come from curated lists, not from the ID words.** A player is shown
+     as an adjective plus the animal or fruit on their avatar ("Brave Fox" 🦊), a room as
+     an adjective plus the place on its badge ("Cozy Campfire" 🔥). Both derive from a hash
+     of the ID, so every device shows the same name. The lists hold 128 × 64 player names
+     and 32 × 32 room names; the 8 ID words stay available under "Technical details" in
+     the player's own card. A verified nickname still wins over the generated name.
+104. **Desktop gets two columns; long game lists page by five.** From 1024 px wide the lobby
+     puts Play now and scheduled games beside the open rooms, and a room puts the game stage
+     beside a sticky players panel. Phones keep one column. Lists of finished games and
+     connections show five rows with a "Show more" button. Every player card, not only your
+     own, shows the 8 ID words under "Technical details" so friends can check each other on
+     a call. The round result uses the same word board as the reveal.
+105. **Record transfers are limited to the game's players.** A client answers a
+     `record-offer` only when both the sender and itself are among the offer's players,
+     keeps at most eight transfers in flight, and drops a transfer after 60 seconds. It
+     serves a `record-request` only to a player of that record, at most once per requester
+     and record every 30 seconds (and at most 256 such windows at a time), because every
+     served chunk is published to the whole mesh. A chunk outside its declared count is
+     ignored.
+106. **Invite links lead to the inviting player, not to a room.** "Invite a friend" shares
+     `/mmmm/?with=<beingId>` with the text "Come play a quick word game with me! Tap the
+     link to join my room:" and the link on its own line. The link travels inside the share
+     text because some share targets glued a separate `url` onto the text and produced a
+     broken address; without a share sheet the whole invite is copied. Naming the player
+     instead of the room keeps the link working after the inviter is moved, or their room
+     ends or splits. Opening the link removes the parameter from the address, then looks for
+     the inviter's newest live seat claim (the same liveness rule that counts a room's
+     players, so a replayed old roster does not count) for up to 10 seconds, counted only
+     while no dialog such as the first-visit welcome is open. It joins that room ahead of the
+     remembered room and automatic entry. An inviter who is not in a game, or whose room is
+     full or ended, gives a notice and normal entry. Your own link and links from banned
+     players are plain visits. After inviting from a room, a lone player is not moved to
+     another room after 8 seconds; the hold ends when another player is confirmed in the
+     room or the inviter leaves. The being ID in the link is already public on the mesh.
+     This implements "a room may also be opened by exact identifier" through the player.
+107. **The room view is patched in place, and one Send makes one seal.** The room panel
+     re-renders on every roster beat, and replacing its markup wholesale wiped a word typed
+     into an unfocused field and swallowed a Send tap that landed mid-render. The room now
+     patches its existing DOM to the new markup (attributes and text only; input values are
+     never touched), so the field, its text, focus, and a pressed button survive. Sealing is
+     serialised: a second Send or Enter while the first seal is being hashed is ignored,
+     because two seals with different nonces left peers holding one commitment while this
+     browser revealed the other, so the word could not score. A Send after the think phase
+     ends, or after the round changed during hashing, shows "Time's up for this round".
+108. **Bans are presented as "Mute", and the list lives in your own card.** The local ban of
+     FR-18 is unchanged, but the game calls it muting, because it only changes what this
+     browser shows and plays with: the other player is not told and can still see your
+     card. The top-bar "banned N" chip and the separate bans dialog are gone. Your own card
+     lists muted players under a folded "Muted players" block beside Technical details,
+     newest first, each with Unmute; the fold stays open across an Unmute. Opening a muted player (from a
+     list or a link) shows a small card with "Muted since…" and Unmute instead of a notice.
+     The mute confirmation states what muting does in four plain lines. Notices now sit
+     above dialogs, so a message about the open card is visible.

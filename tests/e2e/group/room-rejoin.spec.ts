@@ -67,7 +67,7 @@ async function waitForWordField(page: Page): Promise<void> {
 
 async function seal(page: Page, word: string): Promise<void> {
   await page.locator('#mmmm-word').fill(word);
-  await page.getByRole('button', { name: 'seal', exact: true }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
 }
 
 test('a refresh mid-game rebuilds the earlier round and its score', async ({ browser }) => {
@@ -108,7 +108,7 @@ test('a refresh mid-game rebuilds the earlier round and its score', async ({ bro
     await expect(bPage.locator('.mmmm-round-head .mmmm-eyebrow')).toContainText(gameToken, {
       timeout: 20_000,
     });
-    const selfRow = bPage.locator('.mmmm-player').filter({ hasText: '· me' });
+    const selfRow = bPage.locator('.mmmm-player').filter({ hasText: '(you)' });
     await expect(selfRow).toContainText('1 / 25', { timeout: 20_000 });
 
     const historyB = bPage.locator('.mmmm-history-round').filter({ hasText: 'round 1' });
@@ -142,7 +142,7 @@ test('a refresh rejoins the same full room', async ({ browser }) => {
     await Promise.all(pages.slice(1).map((page) => page.goto('mmmm/?noauto')));
     await Promise.all(pages.slice(1).map((page) => joinRoom(page, roomId)));
     for (const page of pages) {
-      await expect(page.locator('.mmmm-room-sub')).toContainText(`${PLAYERS}/${PLAYERS} confirmed`, {
+      await expect(page.locator('.mmmm-room-sub')).toContainText(`${PLAYERS}/${PLAYERS} players`, {
         timeout: 40_000,
       });
     }
@@ -156,7 +156,7 @@ test('a refresh rejoins the same full room', async ({ browser }) => {
       roomId,
       { timeout: 20_000 },
     );
-    await expect(reloaded.locator('.mmmm-room-sub')).toContainText(`${PLAYERS}/${PLAYERS} confirmed`, {
+    await expect(reloaded.locator('.mmmm-room-sub')).toContainText(`${PLAYERS}/${PLAYERS} players`, {
       timeout: 20_000,
     });
     await expect(reloaded.locator('.mmmm-notices')).toContainText('Rejoined your room.', {
@@ -188,7 +188,7 @@ test('a sealed word survives a refresh before the reveal', async ({ browser }) =
 
     // Only one being seals. The round stays open across the reload.
     await seal(bPage, 'a');
-    await expect(bPage.locator('.mmmm-sealed')).toContainText('sealed');
+    await expect(bPage.locator('.mmmm-sealed')).toContainText('Word sent');
 
     await bPage.reload();
     await expect(bPage.locator('.mmmm-room-head[data-room-id]')).toHaveAttribute(
@@ -196,7 +196,7 @@ test('a sealed word survives a refresh before the reveal', async ({ browser }) =
       roomId,
       { timeout: 20_000 },
     );
-    await expect(bPage.locator('.mmmm-sealed')).toContainText('sealed', {
+    await expect(bPage.locator('.mmmm-sealed')).toContainText('Word sent', {
       timeout: 20_000,
     });
 
