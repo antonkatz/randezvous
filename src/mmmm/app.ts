@@ -301,7 +301,6 @@ type ModalKind =
   | 'being'
   | 'connection'
   | 'ban'
-  | 'bans'
   | null;
 
 export class MmmmApp {
@@ -497,7 +496,6 @@ export class MmmmApp {
           </a>
           <span class="mmmm-live" data-action="noop" role="status" aria-live="polite"></span>
           <span class="mmmm-version">v${escapeHtml(version)}</span>
-          <button class="mmmm-chip" type="button" data-action="open-bans" data-region="bans"${this.bans.size > 0 ? '' : ' hidden'}>banned ${this.bans.size}</button>
           <button class="mmmm-help mmmm-welcome-open" type="button" data-action="open-welcome" aria-haspopup="dialog" aria-label="how it works">?</button>
           <span class="mmmm-mask" title="${escapeAttr(`${formatEmoji(shortEmoji(emoji, 6))} ${formatWords(words)}`)}">${this.renderAvatar(this.mask!.humanId)}</span>
         </header>
@@ -840,12 +838,12 @@ export class MmmmApp {
       this.localMaskIds.has(beingId) ||
       beingId === this.mesh?.seedBeingId
     ) {
-      this.showNotice('That being cannot be banned from here.');
+      this.showNotice("That player can't be muted from here.");
       return;
     }
     if (this.isBanned(beingId)) return;
     if (this.bans.size >= MAX_BANS) {
-      this.showNotice('The ban list is full. Unban someone before adding another.');
+      this.showNotice('Your muted list is full. Unmute someone first.');
       return;
     }
     const publicKey =
@@ -857,14 +855,14 @@ export class MmmmApp {
         .flatMap((record) => record.envelopes)
         .find((envelope) => envelope.author === beingId)?.publicKey;
     if (!publicKey) {
-      this.showNotice('That being is no longer available to ban.');
+      this.showNotice('That player is no longer available to mute.');
       return;
     }
     const bannedAt = Date.now();
     try {
       await saveBan({ humanId: beingId, publicKey, bannedAt });
     } catch {
-      this.showNotice('Could not save the ban.');
+      this.showNotice('Could not mute this player.');
       return;
     }
     this.bans.set(beingId, { humanId: beingId, publicKey, bannedAt });
@@ -876,12 +874,12 @@ export class MmmmApp {
     try {
       await deleteBan(beingId);
     } catch {
-      this.showNotice('Could not remove the ban.');
+      this.showNotice('Could not unmute this player.');
       return;
     }
     this.bans.delete(beingId);
     this.broadcastBanChange();
-    this.showNotice('Unbanned. The being can appear again on its next announcement.');
+    this.showNotice("Unmuted. You'll see them again next time they're online.");
     this.dirty = true;
     this.graphDirty = true;
     this.render();
@@ -914,7 +912,7 @@ export class MmmmApp {
     this.mesh?.refreshSignallingPolicy();
     this.dirty = true;
     this.graphDirty = true;
-    this.showNotice('Banned. This being is hidden on this browser.');
+    this.showNotice("Muted. You won't see or play with them.");
     this.render();
   }
 
@@ -3039,10 +3037,6 @@ export class MmmmApp {
   }
 
   private openBeing(beingId: string): void {
-    if (this.isBanned(beingId)) {
-      this.showNotice('That being is banned on this browser.');
-      return;
-    }
     this.selectedBeingId = beingId;
     this.selectedRoomId = null;
     this.selectedPair = null;
@@ -3055,7 +3049,7 @@ export class MmmmApp {
   private openConnection(left: string, right: string): void {
     if (left === right) return;
     if (this.isBanned(left) || this.isBanned(right)) {
-      this.showNotice('That being is banned on this browser.');
+      this.showNotice('You muted this player.');
       return;
     }
     this.selectedPair = left < right ? { a: left, b: right } : { a: right, b: left };
@@ -3159,12 +3153,6 @@ export class MmmmApp {
       this.modal = null;
       this.selectedBeingId = null;
       if (beingId) await this.banBeing(beingId);
-      this.render();
-      return;
-    }
-    if (action === 'open-bans') {
-      this.modal = 'bans';
-      this.focusDialog = true;
       this.render();
       return;
     }
@@ -3634,11 +3622,6 @@ export class MmmmApp {
     if (live) {
       live.textContent = `${status} · ${this.openRooms().length} open`;
       live.classList.toggle('is-live', this.status === 'online');
-    }
-    const bans = header.querySelector<HTMLElement>('[data-region="bans"]');
-    if (bans) {
-      bans.hidden = this.bans.size === 0;
-      bans.textContent = `banned ${this.bans.size}`;
     }
   }
 
@@ -4718,16 +4701,14 @@ export class MmmmApp {
         : this.modal === 'record'
           ? `record:${this.recordView?.digest ?? ''}`
           : this.modal === 'being'
-            ? `being:${this.selectedBeingId ?? ''}:${this.worldOnline.has(this.selectedBeingId ?? '') ? 1 : 0}:${this.worldHistory.beings.get(this.selectedBeingId ?? '')?.games ?? 0}`
+            ? `being:${this.selectedBeingId ?? ''}:${this.worldOnline.has(this.selectedBeingId ?? '') ? 1 : 0}:${this.worldHistory.beings.get(this.selectedBeingId ?? '')?.games ?? 0}:${this.isBanned(this.selectedBeingId ?? '') ? 1 : 0}:${[...this.bans.keys()].join(',')}`
             : this.modal === 'connection' && this.selectedPair
               ? `connection:${this.selectedPair.a}|${this.selectedPair.b}:${pairStats?.games ?? 0}:${pairStats?.points ?? 0}:${pairStats?.rounds ?? 0}:${pairStats?.words.size ?? 0}`
               : this.modal === 'ban'
                 ? `ban:${this.selectedBeingId ?? ''}`
-                : this.modal === 'bans'
-                  ? `bans:${this.bans.size}`
-                  : this.modal === 'room'
-                    ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}:${selectedRoomRecord?.digest ?? ''}:${selectedRoomRecord?.signatures.length ?? 0}`
-                    : 'create';
+                : this.modal === 'room'
+                  ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}:${selectedRoomRecord?.digest ?? ''}:${selectedRoomRecord?.signatures.length ?? 0}`
+                  : 'create';
     if (key === this.dialogKey && (key !== '' || container.innerHTML === '')) return;
     this.dialogKey = key;
     if (!this.modal) {
@@ -4804,51 +4785,16 @@ export class MmmmApp {
         <div class="mmmm-dialog-backdrop" data-action="close-dialog">
           <section class="mmmm-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-ban-title">
             <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
-            <p class="mmmm-eyebrow">local safety</p>
-            <h2 id="mmmm-ban-title">Ban ${escapeHtml(this.beingLabel(beingId))}?</h2>
-            <div class="identity-words full">${escapeHtml(formatEmoji(idToEmoji(beingId)))}</div>
-            <div class="identity-words full mono">${escapeHtml(formatWords(idToWords(beingId)))}</div>
-            <ul class="mmmm-muted">
-              <li>This stays on this browser.</li>
-              <li>The being is not notified.</li>
-              <li>The ban is one-way and does not hide you from them.</li>
-              <li>Their traffic is dropped and never relayed.</li>
-              <li>If they are in your active room, you leave the room immediately.</li>
-              <li>You can undo this from the internet base mask surface.</li>
-              <li>A new mask is a new being ID and is not covered.</li>
+            <h2 id="mmmm-ban-title">Mute ${escapeHtml(this.shortName(beingId))}?</h2>
+            <ul class="mmmm-mute-facts">
+              <li>You won't see or hear them, and you won't play with them.</li>
+              <li>If they're in your room now, they drop out of your game; you stay.</li>
+              <li>They are not told. Muting only changes what you see, so they can still see your card.</li>
+              <li>Undo it any time from your own card.</li>
             </ul>
             <div class="mmmm-dialog-actions">
-              <button class="mmmm-button" type="button" data-action="confirm-ban">ban being</button>
-              <button class="mmmm-chip" type="button" data-action="close-dialog">cancel</button>
-            </div>
-          </section>
-        </div>
-      `;
-    } else if (this.modal === 'bans') {
-      container.innerHTML = `
-        <div class="mmmm-dialog-backdrop" data-action="close-dialog">
-          <section class="mmmm-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-bans-title">
-            <button class="mmmm-dialog-close" type="button" data-action="close-dialog" aria-label="close">×</button>
-            <p class="mmmm-eyebrow">local safety</p>
-            <h2 id="mmmm-bans-title">Banned beings</h2>
-            <p class="mmmm-muted">This list is local to this browser. Bans are silent, one-way, and not reports. They can be bypassed by a new mask.</p>
-            ${
-              this.bans.size === 0
-                ? '<p class="mmmm-muted">No beings are banned.</p>'
-                : `<div class="mmmm-record-list">${[...this.bans.values()]
-                    .sort((left, right) => right.bannedAt - left.bannedAt)
-                    .map(
-                      (ban) => `
-                        <div class="mmmm-record-row">
-                          <span>${escapeHtml(formatEmoji(idToEmoji(ban.humanId)))} ${escapeHtml(formatWords(idToWords(ban.humanId)))}</span>
-                          <span>banned ${escapeHtml(new Date(ban.bannedAt).toLocaleDateString())}</span>
-                          <button class="mmmm-chip" type="button" data-action="unban-being" data-id="${escapeAttr(ban.humanId)}">unban</button>
-                        </div>`,
-                    )
-                    .join('')}</div>`
-            }
-            <div class="mmmm-dialog-actions">
-              <button class="mmmm-chip" type="button" data-action="close-dialog">close</button>
+              <button class="mmmm-button" type="button" data-action="confirm-ban">Mute player</button>
+              <button class="mmmm-chip" type="button" data-action="close-dialog">Cancel</button>
             </div>
           </section>
         </div>
@@ -4955,6 +4901,7 @@ export class MmmmApp {
   }
 
   private renderBeingDialog(beingId: string): string {
+    if (this.isBanned(beingId)) return this.renderMutedDialog(beingId);
     const self = this.mask?.humanId;
     const isSelf = beingId === self;
     const online = isSelf || this.worldOnline.has(beingId);
@@ -5065,11 +5012,56 @@ export class MmmmApp {
           ${beingId === this.mesh?.seedBeingId ? '' : this.renderTechDetails(beingId, isSelf, room?.id)}
           ${
             canBan
-              ? `<button class="mmmm-chip mmmm-player-ban" type="button" data-action="ban-being" data-id="${escapeAttr(beingId)}">${icon('ban')}Ban this player</button>`
+              ? `<button class="mmmm-chip mmmm-player-ban" type="button" data-action="ban-being" data-id="${escapeAttr(beingId)}">${icon('ban')}Mute this player</button>`
               : ''
           }
+          ${isSelf ? this.renderMutedList() : ''}
         </section>
       </div>
+    `;
+  }
+
+  /** A muted player's card: who they are, and the way back. Nothing else. */
+  private renderMutedDialog(beingId: string): string {
+    const ban = this.bans.get(beingId);
+    const since = ban ? ` since ${new Date(ban.bannedAt).toLocaleDateString()}` : '';
+    return `
+      <div class="mmmm-dialog-backdrop" data-action="close-dialog">
+        <section class="mmmm-dialog mmmm-being-dialog mmmm-card-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-being-title">
+          <button class="mmmm-card-close" type="button" data-action="close-dialog" aria-label="close">${icon('plus')}</button>
+          <header class="mmmm-card-hero is-muted">
+            ${this.renderAvatar(beingId, 'is-large')}
+            <h2 id="mmmm-being-title">${escapeHtml(this.shortName(beingId))}</h2>
+            <p class="mmmm-card-status">${icon('ban')}Muted${escapeHtml(since)}</p>
+          </header>
+          <p class="mmmm-muted mmmm-muted-note">You don't see or hear this player, and you don't play with them. They were not told.</p>
+          <button class="mmmm-button" type="button" data-action="unban-being" data-id="${escapeAttr(beingId)}">Unmute</button>
+        </section>
+      </div>
+    `;
+  }
+
+  /** Muted players live in your own card, newest first, each with Unmute. */
+  private renderMutedList(): string {
+    if (this.bans.size === 0) return '';
+    const bans = [...this.bans.values()].sort((left, right) => right.bannedAt - left.bannedAt);
+    return `
+      <section class="mmmm-card-section">
+        <h3 class="mmmm-card-label">muted players <span>${bans.length}</span></h3>
+        <p class="mmmm-muted mmmm-muted-note">Only you see this list. Muted players aren't told.</p>
+        <div class="mmmm-muted-list">
+          ${bans
+            .map(
+              (ban) => `
+                <div class="mmmm-muted-row">
+                  ${this.renderAvatar(ban.humanId, 'is-small')}
+                  <span class="mmmm-muted-name">${escapeHtml(this.shortName(ban.humanId))}<small>muted ${escapeHtml(new Date(ban.bannedAt).toLocaleDateString())}</small></span>
+                  <button class="mmmm-chip" type="button" data-action="unban-being" data-id="${escapeAttr(ban.humanId)}">Unmute</button>
+                </div>`,
+            )
+            .join('')}
+        </div>
+      </section>
     `;
   }
 

@@ -762,3 +762,11 @@ not rewrite history without a reason.
      because two seals with different nonces left peers holding one commitment while this
      browser revealed the other, so the word could not score. A Send after the think phase
      ends, or after the round changed during hashing, shows "Time's up for this round".
+108. **Bans are presented as "Mute", and the list lives in your own card.** The local ban of
+     FR-18 is unchanged, but the game calls it muting, because it only changes what this
+     browser shows and plays with: the other player is not told and can still see your
+     card. The top-bar "banned N" chip and the separate bans dialog are gone. Your own card
+     lists muted players, newest first, each with Unmute. Opening a muted player (from a
+     list or a link) shows a small card with "Muted since…" and Unmute instead of a notice.
+     The mute confirmation states what muting does in four plain lines. Notices now sit
+     above dialogs, so a message about the open card is visible.

@@ -6385,3 +6385,93 @@ body {
     display: block;
   }
 }
+
+/* Notices sit above dialogs, so a message about the open card is seen. */
+.mmmm-notices {
+  z-index: 60;
+}
+
+/* Muting: the confirmation, a muted player's card, and your muted list. */
+.mmmm-mute-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-quiet);
+  line-height: 1.45;
+}
+
+.mmmm-mute-facts li {
+  padding-left: 1.1rem;
+  position: relative;
+}
+
+.mmmm-mute-facts li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.6em;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--ink-faint);
+}
+
+.mmmm-card-hero.is-muted .mmmm-avatar {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.mmmm-card-hero.is-muted .mmmm-card-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.mmmm-card-hero.is-muted .mmmm-card-status svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.mmmm-muted-note {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.mmmm-muted-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.mmmm-muted-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.mmmm-muted-row .mmmm-avatar {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.mmmm-muted-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-muted-name small {
+  color: var(--ink-faint);
+  font-weight: 500;
+}
+
+.mmmm-muted-row .mmmm-chip {
+  min-height: 2.4rem;
+}

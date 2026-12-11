@@ -540,7 +540,9 @@ test('two lone rooms merge into the lower-ID room without swapping', async ({ br
   }
 });
 
-test('banning a room-mate keeps you in the room and hides them', async ({ browser }) => {
+test('muting a room-mate keeps you in the room, and your card can unmute them', async ({
+  browser,
+}) => {
   const a = await newMmmmContext(browser);
   const b = await newMmmmContext(browser);
   const aPage = await a.newPage();
@@ -564,17 +566,20 @@ test('banning a room-mate keeps you in the room and hides them', async ({ browse
     await aPage.locator('.mmmm-dialog .mmmm-player-ban').click();
     await aPage
       .locator('.mmmm-dialog')
-      .getByRole('button', { name: 'ban being', exact: true })
+      .getByRole('button', { name: 'Mute player', exact: true })
       .click();
 
     await expect(aPage.locator('[data-region="room"]')).toBeVisible();
-    await expect(aPage.locator('[data-region="bans"]')).toBeVisible();
     await expect(bPage.locator('.mmmm-room-head[data-room-id]')).toBeVisible();
 
-    await aPage.locator('[data-region="bans"]').click();
-    await expect(aPage.locator('.mmmm-dialog')).toContainText('Banned beings');
-    await aPage.getByRole('button', { name: 'unban', exact: true }).click();
-    await expect(aPage.locator('.mmmm-dialog')).toContainText('No beings are banned.');
+    // The muted list lives in your own card, not in the top bar.
+    const self = aPage.locator('.mmmm-player').filter({ hasText: '(you)' }).first();
+    await self.locator('.mmmm-player-id').click();
+    const card = aPage.locator('.mmmm-dialog');
+    await expect(card).toContainText('muted players');
+    await card.getByRole('button', { name: 'Unmute', exact: true }).click();
+    await expect(aPage.locator('[data-region="notices"]')).toContainText('Unmuted');
+    await expect(card).not.toContainText('muted players');
 
     expect(errors).toEqual([]);
   } finally {
