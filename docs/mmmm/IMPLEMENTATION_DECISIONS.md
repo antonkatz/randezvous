@@ -700,3 +700,40 @@ not rewrite history without a reason.
     checks. This blocks an outsider who knows the room and game IDs from starting a game,
     advancing a round, injecting a player, or replacing the result. No wire format, record,
     or stored row changes.
+
+## 2026-12-10 — Game Night redesign
+
+100. **The UI follows the Game Night mockups without protocol changes.** The game moves to a
+     dark theme with Unbounded and Manrope (OFL) and Lucide icons (ISC, inlined in
+     `src/mmmm/icons.ts`). The welcome is four full-page steps with a fixed bottom button.
+     The player map, round history, and past games open as separate pages instead of
+     sharing the lobby. Ban moves from the score row into the player card. No wire format,
+     record, or stored row changes.
+101. **Only one tab plays at a time.** Tabs of one browser profile share the stored mask, and
+     the seed keeps one session per being, so two live tabs replaced each other's seed
+     connection every few seconds. `src/mmmm/main.ts` holds a Web Lock; a second tab shows
+     a notice and can take over through a `BroadcastChannel` message, which stops the other
+     tab's app.
+102. **Automatic rooms and the create dialog offer room audio by default.** A room's audio
+     flag stays immutable, so voice could never be turned on mid-game in an automatic room.
+     Automatic rooms now set `audio: true`, and the create dialog's voice switch starts on.
+     Audio itself still starts only when each player enables it, as US-15 requires.
+103. **Display names come from curated lists, not from the ID words.** A player is shown
+     as an adjective plus the animal or fruit on their avatar ("Brave Fox" 🦊), a room as
+     an adjective plus the place on its badge ("Cozy Campfire" 🔥). Both derive from a hash
+     of the ID, so every device shows the same name. The lists hold 128 × 64 player names
+     and 32 × 32 room names; the 8 ID words stay available under "Technical details" in
+     the player's own card. A verified nickname still wins over the generated name.
+104. **Desktop gets two columns; long game lists page by five.** From 1024 px wide the lobby
+     puts Play now and scheduled games beside the open rooms, and a room puts the game stage
+     beside a sticky players panel. Phones keep one column. Lists of finished games and
+     connections show five rows with a "Show more" button. Every player card, not only your
+     own, shows the 8 ID words under "Technical details" so friends can check each other on
+     a call. The round result uses the same word board as the reveal.
+105. **Record transfers are limited to the game's players.** A client answers a
+     `record-offer` only when both the sender and itself are among the offer's players,
+     keeps at most eight transfers in flight, and drops a transfer after 60 seconds. It
+     serves a `record-request` only to a player of that record, at most once per requester
+     and record every 30 seconds (and at most 256 such windows at a time), because every
+     served chunk is published to the whole mesh. A chunk outside its declared count is
+     ignored.

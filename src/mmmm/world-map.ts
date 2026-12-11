@@ -93,8 +93,8 @@ const ROOM_OUTER_BAND = 80;
 const ZOOM_MIN = 0.35;
 const ZOOM_MAX = 3;
 const FRAME_MS = 1000 / 30;
-const BEING_COLOR = '47, 143, 131';
-const ACCENT = '#e84822';
+const BEING_COLOR = '61, 220, 151';
+const ACCENT = '#ff5a36';
 
 /**
  * The endless MMMM world map. Rooms are containers, beings are bodies, and
@@ -859,7 +859,7 @@ export class WorldMap {
       ctx.moveTo(leftNode.x, leftNode.y);
       ctx.lineTo(rightNode.x, rightNode.y);
       if (active) {
-        ctx.strokeStyle = 'rgba(232, 72, 34, 0.72)';
+        ctx.strokeStyle = 'rgba(255, 90, 54, 0.72)';
         ctx.lineWidth = (1.3 + Math.min(2.3, weight * 0.34)) / zoom;
       } else {
         ctx.strokeStyle = `rgba(112, 112, 108, ${alpha})`;
@@ -877,10 +877,10 @@ export class WorldMap {
       ctx.arc(room.x, room.y, room.radius, 0, Math.PI * 2);
       ctx.lineWidth = (full ? 2.4 : active ? 1.8 : 1.3) / zoom;
       ctx.strokeStyle = full
-        ? 'rgba(21, 19, 16, 0.82)'
+        ? 'rgba(246, 242, 234, 0.82)'
         : active
-          ? 'rgba(21, 19, 16, 0.64)'
-          : 'rgba(21, 19, 16, 0.32)';
+          ? 'rgba(246, 242, 234, 0.64)'
+          : 'rgba(246, 242, 234, 0.32)';
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -897,20 +897,20 @@ export class WorldMap {
         ctx.beginPath();
         ctx.arc(room.x, room.y, room.radius + 4 / zoom, 0, Math.PI * 2);
         ctx.lineWidth = 1.6 / zoom;
-        ctx.strokeStyle = 'rgba(232, 72, 34, 0.58)';
+        ctx.strokeStyle = 'rgba(255, 90, 54, 0.58)';
         ctx.stroke();
       }
 
       const label = truncate(room.label, 26);
-      ctx.font = `${11 / zoom}px "DM Sans", system-ui, sans-serif`;
+      ctx.font = `${13 / zoom}px "Manrope", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.fillStyle = 'rgba(21, 19, 16, 0.72)';
+      ctx.fillStyle = 'rgba(246, 242, 234, 0.72)';
       ctx.fillText(label, room.x, room.y - room.radius - 14 / zoom);
       if (!compact) {
-        ctx.font = `${9 / zoom}px "DM Sans", system-ui, sans-serif`;
+        ctx.font = `${11 / zoom}px "Manrope", system-ui, sans-serif`;
         ctx.textBaseline = 'top';
-        ctx.fillStyle = 'rgba(108, 100, 89, 0.72)';
+        ctx.fillStyle = 'rgba(185, 179, 169, 0.72)';
         ctx.fillText(room.detail, room.x, room.y - room.radius - 12 / zoom);
       }
     }
@@ -960,7 +960,7 @@ export class WorldMap {
         ctx.beginPath();
         ctx.arc(being.x, being.y, BEING_RADIUS + 3 / zoom, 0, Math.PI * 2);
         ctx.lineWidth = 1.4 / zoom;
-        ctx.strokeStyle = 'rgba(232, 72, 34, 0.72)';
+        ctx.strokeStyle = 'rgba(255, 90, 54, 0.72)';
         ctx.stroke();
       }
       if (selected || hovered || linkEndpoint) {
@@ -968,10 +968,10 @@ export class WorldMap {
         ctx.arc(being.x, being.y, BEING_RADIUS + 4.5 / zoom, 0, Math.PI * 2);
         ctx.lineWidth = 1.3 / zoom;
         ctx.strokeStyle = selected
-          ? 'rgba(232, 72, 34, 0.7)'
+          ? 'rgba(255, 90, 54, 0.7)'
           : linkEndpoint
-            ? 'rgba(232, 72, 34, 0.5)'
-            : 'rgba(21, 19, 16, 0.28)';
+            ? 'rgba(255, 90, 54, 0.5)'
+            : 'rgba(246, 242, 234, 0.28)';
         ctx.stroke();
       }
     }
@@ -999,18 +999,18 @@ export class WorldMap {
       (((left.y + right.y) / 2 - this.cameraY) * this.zoom + this.height / 2 - 12);
     const points = `${link.points} ${link.points === 1 ? 'shared point' : 'shared points'}`;
     const label = truncate(`${left.label} ↔ ${right.label} · ${points}`, 64);
-    ctx.font = '12px "DM Sans", system-ui, sans-serif';
+    ctx.font = '14px "Manrope", system-ui, sans-serif';
     const width = Math.ceil(ctx.measureText(label).width) + 16;
     const height = 24;
     const x = clamp(screenX - width / 2, 4, this.width - width - 4);
     const y = clamp(screenY - height, 4, this.height - height - 4);
     roundedRect(ctx, x, y, width, height, 6);
-    ctx.fillStyle = 'rgba(248, 244, 236, 0.96)';
+    ctx.fillStyle = 'rgba(26, 26, 35, 0.96)';
     ctx.fill();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(21, 19, 16, 0.16)';
+    ctx.strokeStyle = 'rgba(246, 242, 234, 0.16)';
     ctx.stroke();
-    ctx.fillStyle = 'rgba(21, 19, 16, 0.82)';
+    ctx.fillStyle = 'rgba(246, 242, 234, 0.82)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, x + width / 2, y + height / 2 + 0.5);
@@ -1022,18 +1022,18 @@ export class WorldMap {
     const screenY =
       (being.y - this.cameraY) * this.zoom + this.height / 2 - BEING_RADIUS * this.zoom - 10;
     const label = truncate(being.label, 44);
-    ctx.font = '12px "DM Sans", system-ui, sans-serif';
+    ctx.font = '14px "Manrope", system-ui, sans-serif';
     const width = Math.ceil(ctx.measureText(label).width) + 16;
     const height = 24;
     const x = clamp(screenX - width / 2, 4, this.width - width - 4);
     const y = clamp(screenY - height, 4, this.height - height - 4);
     roundedRect(ctx, x, y, width, height, 6);
-    ctx.fillStyle = 'rgba(248, 244, 236, 0.96)';
+    ctx.fillStyle = 'rgba(26, 26, 35, 0.96)';
     ctx.fill();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(21, 19, 16, 0.16)';
+    ctx.strokeStyle = 'rgba(246, 242, 234, 0.16)';
     ctx.stroke();
-    ctx.fillStyle = 'rgba(21, 19, 16, 0.82)';
+    ctx.fillStyle = 'rgba(246, 242, 234, 0.82)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, x + width / 2, y + height / 2 + 0.5);

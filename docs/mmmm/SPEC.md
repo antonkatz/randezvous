@@ -148,7 +148,8 @@ choosing a room or filling in a form first.
   the client joins the open room with the fewest participants automatically.
 - If no such room exists, the client creates a five-player room automatically, publishes its
   signed announcement, and opens it as its first player.
-- An automatic room uses the default points target and no live audio.
+- An automatic room uses the default points target and offers the live audio channel.
+  Audio still starts only when each player enables it.
 - Automatic entry happens at most once per landing load. An explicit leave does not
   immediately re-enter a room.
 - A room that stays lone for the settle window looks for another open room automatically. A
@@ -167,7 +168,8 @@ form around my rules.
 **Acceptance criteria**
 
 - Creating a room generates a fresh 88-bit room ID and a signed room announcement.
-- Defaults are 5 players and 15 points, with room audio disabled.
+- Defaults are 5 players and 15 points, with the room audio channel offered. The creator
+  can switch it off before creating the room.
 - The points field follows the capacity ladder until the creator types a custom value:
   5 players suggests 15, 7 suggests 30, 9 suggests 60, 11 suggests 120, 13 suggests 240, and
   15 suggests 480.

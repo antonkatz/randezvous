@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { loadEnvFile } from 'node:process';
 import { readFile, stat } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 import { extname, resolve, sep } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { RTCPeerConnection, type RTCDataChannel } from 'werift';
@@ -67,6 +68,19 @@ const MAX_CACHE_ENTRIES = 1024;
 const MAX_CACHE_BYTES = 4 * 1024 * 1024;
 const MAX_GAME_CACHE_ENTRIES = 65_536;
 const MAX_GAME_CACHE_BYTES = 128 * 1024 * 1024;
+/**
+ * A newly authenticated session gets at most the newest 16 MiB of game
+ * traffic. Late joiners need the latest rounds of live rooms, not the whole
+ * cache, and an unbounded replay lets reconnect loops cost the seed hundreds
+ * of megabytes each.
+ */
+const MAX_REPLAY_GAME_BYTES = 16 * 1024 * 1024;
+/** Replay pauses while a channel holds more than this many unsent bytes. */
+const REPLAY_BUFFER_HIGH_BYTES = 1024 * 1024;
+const REPLAY_DRAIN_POLL_MS = 50;
+const REPLAY_DRAIN_TIMEOUT_MS = 30_000;
+/** Live traffic to a session that cannot keep up is dropped, not queued forever. */
+const MAX_CHANNEL_BUFFERED_BYTES = 8 * 1024 * 1024;
 const SESSION_TOKEN_CAPACITY = 100;
 const SESSION_TOKEN_REFILL_PER_SEC = 30;
 const BOOTSTRAP_OFFER_MIN_INTERVAL_MS = 500;
@@ -222,6 +236,8 @@ function send(socket: WebSocket, value: unknown): void {
 
 function sendChannel(session: Session, value: unknown): boolean {
   if (!session.dc || session.dc.readyState !== 'open') return false;
+  // A stalled reader must not make the seed buffer everyone else's traffic.
+  if (session.dc.bufferedAmount > MAX_CHANNEL_BUFFERED_BYTES) return false;
   try {
     session.dc.send(JSON.stringify(value));
     return true;
@@ -292,12 +308,40 @@ async function appendSeedReceipt(envelope: Envelope): Promise<Envelope | null> {
   }
 }
 
+/** The newest game entries that fit the replay budget, oldest first. */
+function replayGameEntries(): CachedEnvelope[] {
+  const entries = [...gameCache.values()];
+  let bytes = 0;
+  let start = entries.length;
+  while (start > 0) {
+    const entry = entries[start - 1]!;
+    if (bytes + entry.bytes > MAX_REPLAY_GAME_BYTES) break;
+    bytes += entry.bytes;
+    start -= 1;
+  }
+  return entries.slice(start);
+}
+
+/** Wait until the channel drains below the replay high-water mark. */
+async function waitForDrain(session: Session, channel: RTCDataChannel): Promise<boolean> {
+  const deadline = Date.now() + REPLAY_DRAIN_TIMEOUT_MS;
+  while (channel.bufferedAmount > REPLAY_BUFFER_HIGH_BYTES) {
+    if (session.dc !== channel || channel.readyState !== 'open') return false;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, REPLAY_DRAIN_POLL_MS));
+  }
+  return session.dc === channel && channel.readyState === 'open';
+}
+
 async function replay(session: Session): Promise<void> {
   prune();
+  const channel = session.dc;
+  if (!channel) return;
   const now = Date.now();
-  for (const map of [cache, gameCache]) {
-    for (const entry of map.values()) {
+  for (const entries of [[...cache.values()], replayGameEntries()]) {
+    for (const entry of entries) {
       if (now >= entry.expiresAt) continue;
+      if (!(await waitForDrain(session, channel))) return;
       let relayed = entry.relayed;
       if (!relayed) {
         const appended = await appendSeedReceipt(entry.envelope);
@@ -527,10 +571,12 @@ async function handleMeshHello(session: Session, value: unknown): Promise<void> 
     publicKey: seedIdentity.publicKey,
     untrustable: true,
   });
-  await replay(session);
+  // Small control snapshots go first: a large replay to a slow channel waits
+  // for the buffer to drain and must not hold back the peer list.
   sendSeedStats(session);
   sendSeedEvents(session);
   schedulePeersBroadcast();
+  await replay(session);
   const pending = session.pendingEnvelopes.splice(0);
   session.pendingEnvelopeBytes = 0;
   for (const raw of pending) void handleData(session, raw).catch(() => undefined);
@@ -798,7 +844,103 @@ const SECURITY_HEADERS = {
   ].join('; '),
 } as const;
 
-async function serveStatic(pathname: string, response: ServerResponse): Promise<void> {
+/** Text types worth compressing; fonts and images are already compressed. */
+const COMPRESSIBLE = new Set(['.css', '.html', '.svg', '.js', '.json']);
+const MIN_COMPRESS_BYTES = 1024;
+const MAX_STATIC_CACHE_BYTES = 64 * 1024 * 1024;
+
+interface StaticFile {
+  mtimeMs: number;
+  size: number;
+  body: Buffer;
+  etag: string;
+  gzip: Buffer | null;
+  brotli: Buffer | null;
+}
+
+/** Built files are immutable between deploys; keep them and their encodings in memory. */
+const staticFiles = new Map<string, StaticFile>();
+let staticFileBytes = 0;
+
+async function loadStaticFile(path: string, mtimeMs: number, size: number): Promise<StaticFile> {
+  const cached = staticFiles.get(path);
+  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return cached;
+  const body = await readFile(path);
+  const compress = COMPRESSIBLE.has(extname(path)) && body.length >= MIN_COMPRESS_BYTES;
+  const file: StaticFile = {
+    mtimeMs,
+    size,
+    body,
+    etag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 27)}"`,
+    gzip: compress ? gzipSync(body, { level: 9 }) : null,
+    brotli: compress
+      ? brotliCompressSync(body, {
+          params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9 },
+        })
+      : null,
+  };
+  const fileBytes = (file: StaticFile): number =>
+    file.body.length + (file.gzip?.length ?? 0) + (file.brotli?.length ?? 0);
+  if (cached) {
+    staticFiles.delete(path);
+    staticFileBytes -= fileBytes(cached);
+  }
+  const bytes = fileBytes(file);
+  if (bytes > MAX_STATIC_CACHE_BYTES) return file;
+  while (staticFileBytes + bytes > MAX_STATIC_CACHE_BYTES) {
+    const oldest = staticFiles.entries().next().value as [string, StaticFile] | undefined;
+    if (!oldest) break;
+    staticFiles.delete(oldest[0]);
+    staticFileBytes -= fileBytes(oldest[1]);
+  }
+  staticFiles.set(path, file);
+  staticFileBytes += bytes;
+  return file;
+}
+
+function acceptedEncoding(header: string | undefined): 'br' | 'gzip' | null {
+  const accepted = new Map<string, number>();
+  for (const part of (header ?? '').split(',')) {
+    const [name, ...params] = part.trim().toLowerCase().split(';');
+    if (!name) continue;
+    const quality = params
+      .map((param) => param.trim())
+      .find((param) => param.startsWith('q='));
+    const q = quality ? Number(quality.slice(2)) : 1;
+    accepted.set(name, Number.isFinite(q) ? q : 0);
+  }
+  if ((accepted.get('br') ?? 0) > 0) return 'br';
+  if ((accepted.get('gzip') ?? 0) > 0) return 'gzip';
+  return null;
+}
+
+/**
+ * Vite fingerprints everything under /assets/, so those URLs never change
+ * content and are cached for good. Every other file keeps its URL across
+ * deploys (HTML entry points, /version.json, fonts, images), so browsers must
+ * revalidate it on each use; the ETag makes that a cheap 304. Together this
+ * means a deploy reaches every visitor on their next load, with no stale mix
+ * of old HTML and new assets.
+ */
+function cacheControl(pathname: string): string {
+  if (pathname.startsWith('/assets/')) return 'public, max-age=31536000, immutable';
+  return 'no-cache';
+}
+
+function etagMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  if (header.trim() === '*') return true;
+  return header
+    .split(',')
+    .map((entry) => entry.trim().replace(/^W\//u, ''))
+    .includes(etag);
+}
+
+async function serveStatic(
+  pathname: string,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
   // Each product is a Vite multi-page entry. Directories resolve to their own
   // index.html so /internet/ and /mmmm/ never fall back to another product.
   // The site root itself redirects to /mmmm/ before this function runs.
@@ -816,15 +958,42 @@ async function serveStatic(pathname: string, response: ServerResponse): Promise<
   try {
     const info = await stat(resolved);
     if (!info.isFile()) throw new Error('not a file');
-    const body = await readFile(resolved);
-    response.writeHead(200, {
+    const file = await loadStaticFile(resolved, info.mtimeMs, info.size);
+    const cacheHeaders: Record<string, string> = {
+      'cache-control': cacheControl(pathname),
+      etag: file.etag,
+    };
+    if (file.brotli || file.gzip) cacheHeaders.vary = 'Accept-Encoding';
+    if (etagMatches(request.headers['if-none-match'], file.etag)) {
+      response.writeHead(304, { ...SECURITY_HEADERS, ...cacheHeaders });
+      response.end();
+      return;
+    }
+    const encoding = file.brotli || file.gzip
+      ? acceptedEncoding(request.headers['accept-encoding'])
+      : null;
+    const body =
+      encoding === 'br' && file.brotli
+        ? file.brotli
+        : encoding === 'gzip' && file.gzip
+          ? file.gzip
+          : file.body;
+    const headers: Record<string, string> = {
       ...SECURITY_HEADERS,
       'content-type': MIME[extname(resolved)] ?? 'application/octet-stream',
-      'cache-control': extname(resolved) === '.html' ? 'no-cache' : 'public, max-age=3600',
-    });
-    response.end(body);
+      ...cacheHeaders,
+      'content-length': String(body.length),
+    };
+    if (body !== file.body) headers['content-encoding'] = encoding!;
+    response.writeHead(200, headers);
+    response.end(request.method === 'HEAD' ? undefined : body);
   } catch {
-    response.writeHead(404, { ...SECURITY_HEADERS, 'content-type': 'text/plain; charset=utf-8' });
+    // A missing file may exist after the next deploy; never let it stick.
+    response.writeHead(404, {
+      ...SECURITY_HEADERS,
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+    });
     response.end('Not found');
   }
 }
@@ -887,7 +1056,7 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
     response.end();
     return;
   }
-  void serveStatic(url.pathname, response);
+  void serveStatic(url.pathname, request, response);
 });
 
 server.on('upgrade', (request, socket, head) => {

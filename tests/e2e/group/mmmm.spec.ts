@@ -27,7 +27,7 @@ async function createRoom(
   await expect(form).toBeVisible();
   await form.locator('input[name="maxPlayers"]').fill(String(maxPlayers));
   await form.locator('input[name="pointsTarget"]').fill(String(pointsTarget));
-  if (audio) await form.locator('input[name="audio"]').check();
+  await form.locator('input[name="audio"]').setChecked(audio);
   await form.locator('button[type="submit"]').click();
   await expect(roomHead).toBeVisible();
   return (await roomHead.getAttribute('data-room-id')) ?? '';
@@ -81,7 +81,7 @@ async function waitForWordField(page: Page): Promise<void> {
 
 async function seal(page: Page, word: string): Promise<void> {
   await page.locator('#mmmm-word').fill(word);
-  await page.getByRole('button', { name: 'seal', exact: true }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
 }
 
 function disableDirectPeers(): void {
@@ -160,7 +160,7 @@ test('an audio room stays silent until each player enables audio', async ({ brow
   await expect(audioA).toContainText('audio off');
   await expect(aPage.locator('audio[data-audio-peer]')).toHaveCount(0);
 
-  await aPage.getByRole('button', { name: '← leave room' }).click();
+  await aPage.getByRole('button', { name: 'leave room' }).click();
   await expect(aPage.locator('[data-region="landing"]')).toBeVisible();
   expect(errors).toEqual([]);
   await closeContexts([a, b]);
@@ -198,7 +198,7 @@ test('two beings play a game to the target and witness the record', async ({ bro
   await expect(record).toContainText(/witness/, { timeout: 15_000 });
   await expect(record).toContainText(/[1-9][0-9]* witness(?:es)?/);
 
-  await bPage.getByRole('button', { name: '← leave room' }).click();
+  await bPage.getByRole('button', { name: 'leave room' }).click();
   await b.close();
   // The lost game seat keeps its thirty-second exit grace before the room dies.
   await expect(aPage.locator('[data-region="room"]')).toContainText(/dead room|read-only/i, {
@@ -230,7 +230,7 @@ test('a recorded pair opens a connection card from a being card', async ({ brows
     await expect(aPage.locator('.mmmm-final')).toBeVisible({ timeout: 30_000 });
     await expect(aPage.locator('.mmmm-record-row').first()).toBeVisible();
 
-    const opponent = aPage.locator('.mmmm-player-link').filter({ hasNotText: '· me' }).first();
+    const opponent = aPage.locator('.mmmm-player-link').filter({ hasNotText: '(you)' }).first();
     await opponent.click();
     const beingCard = aPage.locator('.mmmm-being-dialog');
     await expect(beingCard).toContainText('connections');
@@ -245,7 +245,7 @@ test('a recorded pair opens a connection card from a being card', async ({ brows
     await expect(connectionCard).toContainText('shared points');
     await expect(connectionCard).toContainText('shared words');
     await expect(connectionCard.locator('.mmmm-shared-word').first()).toContainText('meld');
-    await expect(connectionCard).toContainText('games with both beings');
+    await expect(connectionCard).toContainText('games together');
     await expect(connectionCard.locator('.mmmm-record-row').first()).toContainText(/won|draw/);
     await aPage.keyboard.press('Escape');
     await expect(connectionCard).toBeHidden();
@@ -269,7 +269,7 @@ test('five beings fill a room, finish a game, and split into two rooms', async (
         'data-room-id',
         parentRoomId,
       );
-      await expect(page.locator('.mmmm-room-sub')).toContainText('5/5 confirmed', {
+      await expect(page.locator('.mmmm-room-sub')).toContainText('5/5 players', {
         timeout: 40_000,
       });
     }
@@ -277,7 +277,7 @@ test('five beings fill a room, finish a game, and split into two rooms', async (
     await Promise.all(pages.map(waitForWordField));
     for (const page of pages) {
       await expect(page.locator('.mmmm-player')).toHaveCount(5);
-      await expect(page.locator('.mmmm-sealed-count')).toContainText('0 of 5 beings sealed');
+      await expect(page.locator('.mmmm-sealed-count')).toContainText('0 of 5 answers in');
     }
 
     // Five four-letter beings count four matches each: (5 - 1) * 4 = 16 points.
@@ -293,7 +293,7 @@ test('five beings fill a room, finish a game, and split into two rooms', async (
 
     const childRoomIds = await Promise.all(
       pages.map(async (page) => {
-        await expect(page.locator('.mmmm-room-sub')).toContainText('7 players max · 2 points', {
+        await expect(page.locator('.mmmm-room-sub')).toContainText('2 to win', {
           timeout: 30_000,
         });
         return page.locator('.mmmm-room-head[data-room-id]').getAttribute('data-room-id');
@@ -308,7 +308,7 @@ test('five beings fill a room, finish a game, and split into two rooms', async (
           const confirmed = await Promise.all(
             pages.map(async (page) => {
               const text = (await page.locator('.mmmm-room-sub').textContent()) ?? '';
-              return Number(text.match(/(\d+)\/7 confirmed/u)?.[1] ?? 0);
+              return Number(text.match(/(\d+)\/7 players/u)?.[1] ?? 0);
             }),
           );
           return confirmed.sort().join(',');
@@ -386,10 +386,10 @@ test('relay-only peers confirm through the seed when direct links fail', async (
   await joinRoom(bPage, roomId);
 
   // Direct WebRTC never opens, but the seed relays both roster claims.
-  await expect(aPage.locator('.mmmm-room-sub')).toContainText('2/5 confirmed', {
+  await expect(aPage.locator('.mmmm-room-sub')).toContainText('2/5 players', {
     timeout: 20_000,
   });
-  await expect(bPage.locator('.mmmm-room-sub')).toContainText('2/5 confirmed', {
+  await expect(bPage.locator('.mmmm-room-sub')).toContainText('2/5 players', {
     timeout: 20_000,
   });
   await waitForWordField(aPage);
@@ -438,7 +438,7 @@ test('a relay-only joiner replays an in-progress game', async ({ browser }) => {
     await expect(cPage!.locator('.mmmm-muted')).toContainText('You are watching this round.');
 
     for (const page of [aPage!, bPage!, cPage!]) {
-      await expect(page.locator('.mmmm-room-sub')).toContainText('3/5 confirmed', {
+      await expect(page.locator('.mmmm-room-sub')).toContainText('3/5 players', {
         timeout: 20_000,
       });
     }
@@ -530,7 +530,7 @@ test('two lone rooms merge into the lower-ID room without swapping', async ({ br
       lowerRoomId,
     );
     for (const page of [lowerPage, higherPage]) {
-      await expect(page.locator('.mmmm-room-sub')).toContainText('2/5 confirmed', {
+      await expect(page.locator('.mmmm-room-sub')).toContainText('2/5 players', {
         timeout: 30_000,
       });
     }
@@ -559,8 +559,9 @@ test('banning a room-mate keeps you in the room and hides them', async ({ browse
     });
     await expect(aPage.locator('.mmmm-player')).toHaveCount(2, { timeout: 30_000 });
 
-    const other = aPage.locator('.mmmm-player').filter({ hasNotText: '· me' }).first();
-    await other.locator('.mmmm-player-ban').click();
+    const other = aPage.locator('.mmmm-player').filter({ hasNotText: '(you)' }).first();
+    await other.locator('.mmmm-player-id').click();
+    await aPage.locator('.mmmm-dialog .mmmm-player-ban').click();
     await aPage
       .locator('.mmmm-dialog')
       .getByRole('button', { name: 'ban being', exact: true })

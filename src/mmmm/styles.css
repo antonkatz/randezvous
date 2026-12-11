@@ -1,40 +1,37 @@
 @font-face {
-  font-family: 'Instrument Serif';
-  src: url('/fonts/instrument-serif.woff2') format('woff2');
-  font-weight: 400;
+  font-family: 'Unbounded';
+  src: url('/fonts/unbounded.woff2') format('woff2');
+  font-weight: 200 900;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: 'Instrument Serif';
-  src: url('/fonts/instrument-serif-italic.woff2') format('woff2');
-  font-weight: 400;
-  font-style: italic;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'DM Sans';
-  src: url('/fonts/dm-sans.woff2') format('woff2');
-  font-weight: 400 700;
+  font-family: 'Manrope';
+  src: url('/fonts/manrope.woff2') format('woff2');
+  font-weight: 200 800;
   font-style: normal;
   font-display: swap;
 }
 
 :root {
-  color-scheme: light;
-  --paper: #f1ece2;
-  --paper-raised: #f8f4ec;
-  --ink: #151310;
-  --ink-quiet: #6c6459;
-  --ink-faint: #968d80;
-  --line: rgb(21 19 16 / 15%);
-  --line-strong: rgb(21 19 16 / 34%);
-  --accent: #e84822;
-  --accent-soft: rgb(232 72 34 / 12%);
-  --good: #2f6b4f;
-  --bad: #9b3a2a;
+  color-scheme: dark;
+  --paper: #0d0d12;
+  --paper-raised: #1a1a23;
+  --paper-high: #24242f;
+  --ink: #f6f2ea;
+  --ink-quiet: #b9b3a9;
+  --ink-faint: #8f897f;
+  --line: rgb(246 242 234 / 14%);
+  --line-strong: rgb(246 242 234 / 30%);
+  --accent: #ff5a36;
+  --accent-soft: rgb(255 90 54 / 16%);
+  --gold: #ffc24b;
+  --gold-soft: rgb(255 194 75 / 14%);
+  --good: #3ddc97;
+  --good-soft: rgb(61 220 151 / 14%);
+  --sky: #5aa9ff;
+  --bad: #ff7a6b;
 }
 
 * {
@@ -43,6 +40,10 @@
 
 [hidden] {
   display: none !important;
+}
+
+html {
+  font-size: 112.5%;
 }
 
 html,
@@ -55,7 +56,8 @@ body {
 
 body {
   min-height: 100svh;
-  font-family: 'DM Sans', system-ui, sans-serif;
+  font-family: 'Manrope', system-ui, sans-serif;
+  font-weight: 500;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -124,7 +126,7 @@ button {
 
 .mmmm-meta {
   color: var(--ink-faint);
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 0.86rem;
   letter-spacing: 0.01em;
 }
@@ -132,7 +134,7 @@ button {
 .mmmm-live {
   margin-left: auto;
   color: var(--ink-quiet);
-  font-size: 0.68rem;
+  font-size: 0.8rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
@@ -149,7 +151,7 @@ button {
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--ink-quiet);
-  font-size: 0.68rem;
+  font-size: 0.8rem;
   white-space: nowrap;
 }
 
@@ -159,7 +161,7 @@ button {
 
 .mmmm-version {
   color: var(--ink-faint);
-  font-size: 0.64rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -196,7 +198,7 @@ button {
 .mmmm-eyebrow {
   margin: 0 0 0.55rem;
   color: var(--accent);
-  font-size: 0.64rem;
+  font-size: 0.8rem;
   font-weight: 600;
   letter-spacing: 0.19em;
   text-transform: uppercase;
@@ -205,7 +207,7 @@ button {
 .mmmm-graph-head h1,
 .mmmm-room-head h1 {
   margin: 0;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2.3rem, 5vw, 4.4rem);
   font-weight: 400;
   line-height: 0.92;
@@ -225,7 +227,7 @@ button {
   border: 1px solid var(--line);
   border-radius: 1.4rem;
   background:
-    radial-gradient(circle at 50% 45%, rgb(255 255 255 / 42%), transparent 62%),
+    radial-gradient(circle at 50% 45%, rgb(255 255 255 / 8%), transparent 62%),
     linear-gradient(160deg, rgb(255 255 255 / 16%), transparent 55%);
 }
 
@@ -248,9 +250,9 @@ button {
   padding: 0.3rem 0.55rem;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: rgb(248 244 236 / 82%);
+  background: rgb(26 26 35 / 82%);
   color: var(--ink-faint);
-  font-size: 0.62rem;
+  font-size: 0.8rem;
   letter-spacing: 0.04em;
   pointer-events: none;
 }
@@ -267,9 +269,9 @@ button {
   padding: 0.36rem 0.65rem;
   border: 1px solid var(--line);
   border-radius: 0.7rem;
-  background: rgb(248 244 236 / 82%);
+  background: rgb(26 26 35 / 82%);
   color: var(--ink-faint);
-  font-size: 0.6rem;
+  font-size: 0.8rem;
   letter-spacing: 0.04em;
   line-height: 1;
   pointer-events: none;
@@ -309,12 +311,12 @@ button {
 }
 
 .mmmm-legend-room.is-waiting {
-  border: 1px solid rgb(21 19 16 / 32%);
+  border: 1px solid rgb(246 242 234 / 32%);
 }
 
 .mmmm-legend-room.is-active {
   position: relative;
-  border: 1.5px solid rgb(21 19 16 / 64%);
+  border: 1.5px solid rgb(246 242 234 / 64%);
 }
 
 .mmmm-legend-room.is-active::after {
@@ -329,7 +331,7 @@ button {
 }
 
 .mmmm-legend-room.is-full {
-  border: 2px solid rgb(21 19 16 / 82%);
+  border: 2px solid rgb(246 242 234 / 82%);
 }
 
 .mmmm-legend-link {
@@ -355,7 +357,7 @@ button {
   place-items: center;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
-  background: rgb(248 244 236 / 92%);
+  background: rgb(26 26 35 / 92%);
   color: var(--ink-quiet);
   cursor: pointer;
   font-size: 0.95rem;
@@ -387,7 +389,7 @@ button {
   padding: 1.25rem;
   border: 1px solid var(--line);
   border-radius: 1rem;
-  background: rgb(248 244 236 / 92%);
+  background: rgb(26 26 35 / 92%);
   text-align: center;
   pointer-events: auto;
 }
@@ -414,14 +416,14 @@ button {
   gap: 0.4rem;
   margin: 0;
   color: var(--ink-faint);
-  font-size: 0.66rem;
+  font-size: 0.8rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
 .mmmm-online strong {
   color: var(--ink);
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.5rem;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -446,7 +448,7 @@ button {
 
 .mmmm-side-head h2 {
   margin: 0;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.6rem;
   font-weight: 400;
   line-height: 1;
@@ -454,7 +456,7 @@ button {
 
 .mmmm-side-note {
   color: var(--ink-faint);
-  font-size: 0.66rem;
+  font-size: 0.8rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -469,7 +471,7 @@ button {
 .mmmm-side-sub {
   margin: 0;
   color: var(--ink-faint);
-  font-size: 0.66rem;
+  font-size: 0.8rem;
   letter-spacing: 0.02em;
   line-height: 1.35;
 }
@@ -487,7 +489,7 @@ button {
 
 .mmmm-target > strong {
   color: var(--accent);
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 2.6rem;
   font-variant-numeric: tabular-nums;
   font-weight: 400;
@@ -502,14 +504,14 @@ button {
 }
 
 .mmmm-target-copy b {
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   letter-spacing: 0.09em;
   text-transform: uppercase;
 }
 
 .mmmm-target-copy span {
   color: var(--ink-quiet);
-  font-size: 0.68rem;
+  font-size: 0.8rem;
   line-height: 1.35;
 }
 
@@ -583,7 +585,7 @@ button {
 
 .mmmm-event-state {
   color: var(--ink-faint);
-  font-size: 0.62rem;
+  font-size: 0.8rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
@@ -595,7 +597,7 @@ button {
 .mmmm-event p {
   margin: 0.45rem 0;
   color: var(--ink-quiet);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   line-height: 1.45;
 }
 
@@ -609,7 +611,7 @@ button {
 .mmmm-mono {
   color: var(--ink-quiet);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -622,7 +624,7 @@ button {
   border-radius: 999px;
   background: transparent;
   color: var(--ink-quiet);
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   letter-spacing: 0.04em;
   cursor: pointer;
 }
@@ -643,13 +645,13 @@ button {
   border-radius: 999px;
   background: var(--ink);
   color: var(--paper);
-  font-size: 0.76rem;
+  font-size: 0.8rem;
   letter-spacing: 0.04em;
   cursor: pointer;
 }
 
 .mmmm-button:hover {
-  background: #2a2620;
+  background: #ffffff;
 }
 
 .mmmm-button:disabled {
@@ -691,7 +693,7 @@ button {
   grid-column: 1;
   gap: 0.45rem;
   color: var(--ink-faint);
-  font-size: 0.66rem;
+  font-size: 0.8rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -702,7 +704,7 @@ button {
   align-self: center;
   color: var(--ink-quiet);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.66rem;
+  font-size: 0.8rem;
 }
 
 .mmmm-room-view {
@@ -744,7 +746,7 @@ button {
 
 .mmmm-score-box-label {
   color: var(--ink-quiet);
-  font-size: 0.54rem;
+  font-size: 0.8rem;
   font-weight: 600;
   letter-spacing: 0.12em;
   line-height: 1.3;
@@ -753,7 +755,7 @@ button {
 
 .mmmm-score-box-value {
   color: var(--accent);
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2.5rem, 4.6vw, 3.4rem);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
@@ -762,7 +764,7 @@ button {
 
 .mmmm-score-box-target {
   color: var(--ink-faint);
-  font-size: 0.58rem;
+  font-size: 0.8rem;
   line-height: 1.3;
 }
 
@@ -775,7 +777,7 @@ button {
   border: 0;
   background: transparent;
   color: var(--ink-quiet);
-  font-size: 0.75rem;
+  font-size: 0.8rem;
   text-decoration: underline;
   text-decoration-color: var(--line-strong);
   text-underline-offset: 0.3em;
@@ -805,7 +807,7 @@ button {
 
 .mmmm-phase {
   margin: 0;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 2rem;
   line-height: 1;
   white-space: nowrap;
@@ -869,7 +871,7 @@ button {
 }
 
 .mmmm-audio-copy strong {
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.35rem;
   font-weight: 400;
   line-height: 1;
@@ -877,7 +879,7 @@ button {
 
 .mmmm-audio-copy span {
   color: var(--ink-quiet);
-  font-size: 0.76rem;
+  font-size: 0.8rem;
   line-height: 1.4;
 }
 
@@ -889,7 +891,7 @@ button {
 
 .mmmm-audio-note {
   color: var(--ink-quiet);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   line-height: 1.5;
 }
 
@@ -934,7 +936,7 @@ button {
 .mmmm-sealed strong {
   display: block;
   margin-bottom: 0.25rem;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.8rem;
   font-weight: 400;
 }
@@ -943,7 +945,7 @@ button {
   display: block;
   margin-bottom: 0.45rem;
   color: var(--ink-quiet);
-  font-size: 0.68rem;
+  font-size: 0.8rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
@@ -972,7 +974,7 @@ button {
 .mmmm-sealed-count {
   margin: 0.65rem 0 0;
   color: var(--ink-faint);
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -1002,11 +1004,11 @@ button {
 
 .mmmm-reveal-who {
   color: var(--ink-faint);
-  font-size: 0.67rem;
+  font-size: 0.8rem;
 }
 
 .mmmm-reveal strong {
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.7rem;
   font-weight: 400;
   line-height: 1;
@@ -1029,7 +1031,7 @@ button {
 }
 
 .mmmm-group-word {
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.8rem;
   line-height: 1;
   overflow-wrap: anywhere;
@@ -1046,7 +1048,7 @@ button {
 .mmmm-timeout-note {
   margin: 0.65rem 0 0;
   color: var(--accent);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   line-height: 1.5;
 }
 
@@ -1109,7 +1111,7 @@ button {
 .mmmm-history-more summary {
   padding: 0.35rem 0.2rem;
   color: var(--ink-quiet);
-  font-size: 0.68rem;
+  font-size: 0.8rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   cursor: pointer;
@@ -1136,7 +1138,7 @@ button {
 .mmmm-history-note {
   margin: 0.35rem 0 0;
   color: var(--ink-quiet);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   line-height: 1.4;
 }
 
@@ -1149,14 +1151,14 @@ button {
 
 .mmmm-history-head h3 {
   margin: 0;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.05rem;
   font-weight: 400;
 }
 
 .mmmm-history-head > span {
   color: var(--ink-faint);
-  font-size: 0.66rem;
+  font-size: 0.8rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -1172,7 +1174,7 @@ button {
   gap: 0.8rem;
   padding: 0.3rem 0;
   border-top: 1px solid var(--line);
-  font-size: 0.74rem;
+  font-size: 0.8rem;
 }
 
 .mmmm-history-word:first-child {
@@ -1195,7 +1197,7 @@ button {
 }
 
 .mmmm-history-word-value bdi {
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.05rem;
   overflow-wrap: anywhere;
 }
@@ -1211,7 +1213,7 @@ button {
   gap: 0.1rem;
   margin-top: 0.4rem;
   color: var(--ink-faint);
-  font-size: 0.64rem;
+  font-size: 0.8rem;
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
@@ -1225,7 +1227,7 @@ button {
 
 .mmmm-history-calc-line > bdi {
   color: var(--ink-quiet);
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 0.8rem;
   overflow-wrap: anywhere;
 }
@@ -1240,12 +1242,12 @@ button {
 .mmmm-group-players {
   margin-top: 0.35rem;
   color: var(--ink-quiet);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
 }
 
 .mmmm-final h2 {
   margin: 0 0 0.5rem;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2rem, 5vw, 3.5rem);
   font-weight: 400;
   line-height: 0.95;
@@ -1316,7 +1318,7 @@ button {
 .mmmm-player-ban {
   min-height: 1.6rem;
   padding: 0.15rem 0.5rem;
-  font-size: 0.62rem;
+  font-size: 0.8rem;
 }
 
 .mmmm-route {
@@ -1326,7 +1328,7 @@ button {
   border-radius: 3px;
   color: var(--ink-quiet);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.6rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
   line-height: 1.4;
@@ -1366,7 +1368,7 @@ button {
   gap: 3px;
   margin-top: 4px;
   color: var(--ink-quiet);
-  font-size: 0.68rem;
+  font-size: 0.8rem;
   line-height: 1.45;
 }
 
@@ -1376,7 +1378,7 @@ button {
 
 .mmmm-path-note {
   color: var(--ink-faint);
-  font-size: 0.62rem;
+  font-size: 0.8rem;
 }
 
 .mmmm-record-row {
@@ -1389,7 +1391,7 @@ button {
   border-bottom: 1px solid var(--line);
   background: transparent;
   color: var(--ink-quiet);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   text-align: left;
   cursor: pointer;
 }
@@ -1413,10 +1415,10 @@ button {
   padding: 0.55rem 0.7rem;
   border: 1px solid var(--line);
   border-radius: 0.55rem;
-  background: rgb(21 19 16 / 3%);
+  background: rgb(246 242 234 / 3%);
   color: var(--ink-quiet);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   line-height: 1.45;
   word-break: break-word;
 }
@@ -1430,7 +1432,7 @@ button {
   border: 1px solid var(--line);
   border-radius: 0.6rem;
   color: var(--ink-quiet);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
 }
 
 .mmmm-being-stats {
@@ -1450,7 +1452,7 @@ button {
 }
 
 .mmmm-being-stats strong {
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.5rem;
   font-variant-numeric: tabular-nums;
   font-weight: 400;
@@ -1459,7 +1461,7 @@ button {
 
 .mmmm-being-stats span {
   color: var(--ink-faint);
-  font-size: 0.58rem;
+  font-size: 0.8rem;
   letter-spacing: 0.06em;
   line-height: 1.25;
   text-transform: uppercase;
@@ -1471,7 +1473,7 @@ button {
 
 .mmmm-being-dialog .mmmm-side-head h3 {
   margin: 0;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.35rem;
   font-weight: 400;
 }
@@ -1523,7 +1525,7 @@ button {
 }
 
 .mmmm-connection-name {
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.15rem;
   line-height: 1.1;
 }
@@ -1531,7 +1533,7 @@ button {
 .mmmm-connection-words {
   color: var(--ink-faint);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.62rem;
+  font-size: 0.8rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -1571,7 +1573,7 @@ button {
 
 .mmmm-shared-word-count {
   color: var(--ink-faint);
-  font-size: 0.6rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1610,14 +1612,14 @@ button {
 
 .mmmm-connection-row-meta {
   color: var(--ink-quiet);
-  font-size: 0.68rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .mmmm-connection-row-games {
   color: var(--ink-faint);
-  font-size: 0.62rem;
+  font-size: 0.8rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -1636,7 +1638,7 @@ button {
   padding-top: 0.9rem;
   border-top: 1px solid var(--line);
   color: var(--ink-faint);
-  font-size: 0.66rem;
+  font-size: 0.8rem;
   letter-spacing: 0.04em;
 }
 
@@ -1659,7 +1661,7 @@ button {
   border-radius: 0.65rem;
   background: var(--ink);
   color: var(--paper);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   line-height: 1.4;
   text-align: center;
   box-shadow: 0 12px 40px rgb(21 19 16 / 18%);
@@ -1676,7 +1678,7 @@ button {
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: rgb(21 19 16 / 32%);
+  background: rgb(5 5 8 / 72%);
   backdrop-filter: blur(5px);
 }
 
@@ -1697,7 +1699,7 @@ button {
 
 .mmmm-dialog h2 {
   margin: 0;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2rem, 5vw, 3rem);
   font-weight: 400;
   line-height: 0.95;
@@ -1709,7 +1711,7 @@ button {
   justify-content: space-between;
   gap: 1rem;
   color: var(--ink-quiet);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
 }
 
 .mmmm-dialog input {
@@ -1772,7 +1774,7 @@ button {
 .mmmm-welcome .mmmm-welcome-name {
   margin: -0.15rem 0 0;
   color: var(--ink);
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2.6rem, 6vw, 4.8rem);
   font-style: normal;
   font-weight: 400;
@@ -1790,7 +1792,7 @@ button {
 
 .mmmm-welcome h3 {
   margin: 0;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: clamp(1.6rem, 3vw, 2.15rem);
   font-weight: 400;
   line-height: 1;
@@ -1831,7 +1833,7 @@ button {
   border: 1px solid var(--line-strong);
   border-radius: 1rem;
   background:
-    linear-gradient(180deg, rgb(21 19 16 / 8%), rgb(21 19 16 / 58%)),
+    linear-gradient(180deg, rgb(246 242 234 / 8%), rgb(246 242 234 / 58%)),
     radial-gradient(circle at 50% 22%, #3a444d, #151310 72%);
   box-shadow: 0 14px 34px rgb(21 19 16 / 14%);
 }
@@ -1858,7 +1860,7 @@ button {
 .mmmm-video-button::after {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgb(21 19 16 / 4%) 34%, rgb(21 19 16 / 76%));
+  background: linear-gradient(180deg, rgb(246 242 234 / 4%) 34%, rgb(246 242 234 / 76%));
   content: '';
 }
 
@@ -1875,7 +1877,7 @@ button {
 .mmmm-video-index {
   top: 0.75rem;
   left: 0.8rem;
-  font-size: 0.6rem;
+  font-size: 0.8rem;
   font-weight: 600;
   letter-spacing: 0.16em;
 }
@@ -1888,9 +1890,9 @@ button {
   height: 3.4rem;
   place-items: center;
   padding-left: 0.14rem;
-  border: 1px solid rgb(241 236 226 / 65%);
+  border: 1px solid rgb(26 26 35 / 65%);
   border-radius: 50%;
-  background: rgb(241 236 226 / 92%);
+  background: rgb(26 26 35 / 92%);
   color: var(--ink);
   font-size: 0.9rem;
   transform: translate(-50%, -50%);
@@ -1911,7 +1913,7 @@ button {
   justify-content: space-between;
   gap: 0.5rem;
   color: var(--ink-faint);
-  font-size: 0.6rem;
+  font-size: 0.8rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -1947,7 +1949,7 @@ button {
   left: 0;
   color: var(--accent);
   content: counter(mmmm-step, decimal-leading-zero);
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.25rem;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -1977,14 +1979,14 @@ button {
 .mmmm-welcome-actions .mmmm-muted {
   max-width: 30rem;
   margin: 0;
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   line-height: 1.5;
 }
 
 .mmmm-welcome-foot {
   margin: 0;
   color: var(--ink-faint);
-  font-size: 0.66rem;
+  font-size: 0.8rem;
   letter-spacing: 0.03em;
 }
 
@@ -2017,7 +2019,7 @@ button {
 
 .mmmm-record-dialog .mmmm-side-head h3 {
   margin: 0;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: 1.35rem;
   font-weight: 400;
 }
@@ -2034,7 +2036,7 @@ button {
   gap: 0.2rem;
   padding: 0.6rem 0;
   border-bottom: 1px solid var(--line);
-  font-size: 0.76rem;
+  font-size: 0.8rem;
 }
 
 .mmmm-record-round span {
@@ -2058,7 +2060,7 @@ button {
 
 .mmmm-fatal h1 {
   margin: 0 0 1rem;
-  font-family: 'Instrument Serif', Georgia, serif;
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2.5rem, 8vw, 5rem);
   font-weight: 400;
   line-height: 0.95;
@@ -2137,7 +2139,7 @@ button {
     gap: 0.24rem 0.55rem;
     max-width: calc(100% - 1.2rem);
     padding: 0.3rem 0.5rem;
-    font-size: 0.56rem;
+    font-size: 0.8rem;
   }
 
   .mmmm-map-tools {
@@ -2190,236 +2192,4196 @@ button {
   }
 }
 
-/* On wide screens the world map is the persistent surface. A room opens as a
-   drawer that slides in from the right and covers two thirds of the map, so
-   the world stays visible and one click away. The drawer can collapse to a
-   300px rail when the map needs more room. Narrow screens show the room
-   alone; the map returns when the room is left. */
-.mmmm-app.is-playing {
-  height: 100svh;
-  min-height: 100svh;
-  overflow: hidden;
+/* ------------------------------------------------------------------
+   Game Night redesign: large type, dark room, one clear action.
+   These rules sit last so they override the earlier light theme.
+   ------------------------------------------------------------------ */
+
+h1,
+h2,
+h3 {
+  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  letter-spacing: -0.01em;
 }
 
-.mmmm-app.is-playing .mmmm-topbar,
-.mmmm-app.is-playing .mmmm-footer {
-  flex-shrink: 0;
+.mmmm-button {
+  min-height: 3.5rem;
+  padding: 0.8rem 1.6rem;
+  border-radius: 1rem;
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0;
 }
 
-.mmmm-app.is-playing .mmmm-main {
-  min-height: 0;
+.mmmm-chip {
+  min-height: 2.6rem;
+  padding: 0.45rem 1rem;
+  font-weight: 700;
+  letter-spacing: 0;
 }
 
-.mmmm-main.is-playing {
-  position: relative;
-  display: block;
-  min-height: 0;
-  --room-drawer-width: 66.6667%;
-  --room-drawer-compact-width: 300px;
+.mmmm-eyebrow {
+  letter-spacing: 0.14em;
 }
 
-.mmmm-main.is-playing.is-room-minimized {
-  --room-drawer-width: var(--room-drawer-compact-width);
+/* Avatars: a being's first emoji on its own stable hue. */
+.mmmm-avatar {
+  display: inline-grid;
+  flex: none;
+  width: 2.4rem;
+  height: 2.4rem;
+  place-items: center;
+  border-radius: 50%;
+  background: hsl(var(--hue, 20) 85% 62%);
+  font-size: 1.2rem;
+  line-height: 1;
 }
 
-.mmmm-main.is-playing .mmmm-landing {
-  display: block;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
+.mmmm-avatar.is-large {
+  width: 5rem;
+  height: 5rem;
+  font-size: 2.5rem;
 }
 
-.mmmm-main.is-playing .mmmm-side {
-  display: none;
-}
-
-.mmmm-main.is-playing .mmmm-graph-panel {
-  height: 100%;
-  min-height: 0;
-  gap: 0.65rem;
-}
-
-.mmmm-main.is-playing .mmmm-graph-wrap {
-  min-height: 0;
-}
-
-.mmmm-main.is-playing .mmmm-graph-head {
-  align-items: center;
-  width: calc(100% - var(--room-drawer-width));
-  transition: width 380ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.mmmm-main.is-playing .mmmm-graph-head h1 {
-  display: none;
-}
-
-/* Keep the map controls on the uncovered part of the world. */
-.mmmm-main.is-playing .mmmm-map-tools {
-  right: calc(var(--room-drawer-width) + 1rem);
-  transition: right 380ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* The visible map strip is narrow while the drawer is open, so the hint
-   moves above the controls instead of sharing their row. */
-.mmmm-main.is-playing .mmmm-map-hint {
-  bottom: 3.6rem;
-}
-
-.mmmm-main.is-playing .mmmm-room-view {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 5;
-  width: var(--room-drawer-width);
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding: 1.1rem 1.2rem 1.4rem;
-  border: 1px solid var(--line-strong);
-  border-right: 0;
-  border-radius: 1.4rem 0 0 1.4rem;
+/* Welcome */
+.mmmm-welcome {
+  width: min(44rem, 100%);
   background:
-    radial-gradient(circle at 100% 0%, rgb(255 255 255 / 55%), transparent 55%),
+    radial-gradient(circle at 10% 0%, rgb(255 90 54 / 16%), transparent 40%),
     var(--paper-raised);
-  box-shadow: -28px 0 60px -34px rgb(21 19 16 / 55%);
-  transition: width 380ms cubic-bezier(0.22, 1, 0.36, 1);
-  animation: mmmm-drawer-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes mmmm-drawer-in {
-  from {
-    opacity: 0.35;
-    transform: translateX(100%);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+.mmmm-welcome-badge {
+  align-self: flex-start;
+  margin: 0;
+  padding: 0.35rem 0.85rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 800;
 }
 
-/* The tab sits on the drawer's left edge, with vertical text. It rides the
-   edge while the drawer slides, expands, and minimizes. */
+.mmmm-welcome-name {
+  font-size: clamp(2rem, 6vw, 3rem);
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+.mmmm-welcome-lead {
+  color: var(--ink-quiet);
+  font-size: 1.15rem;
+  line-height: 1.5;
+}
+
+.mmmm-welcome-how h3,
+.mmmm-welcome-watch h3 {
+  margin: 0 0 0.9rem;
+  font-size: 1.35rem;
+}
+
+.mmmm-welcome-steps li {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  padding: 1rem;
+  border-radius: 1rem;
+  background: var(--paper-high);
+  font-size: 1rem;
+}
+
+.mmmm-welcome-steps li::before {
+  content: none;
+}
+
+.mmmm-welcome-steps li div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.mmmm-welcome-steps strong {
+  color: var(--ink);
+  font-size: 1.1rem;
+}
+
+.mmmm-step-badge {
+  display: grid;
+  flex: none;
+  width: 2.8rem;
+  height: 2.8rem;
+  place-items: center;
+  border-radius: 0.8rem;
+  color: var(--paper);
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+
+.mmmm-step-badge.is-sky { background: var(--sky); }
+.mmmm-step-badge.is-gold { background: var(--gold); }
+.mmmm-step-badge.is-mint { background: var(--good); }
+
+.mmmm-welcome-example {
+  margin-top: 0.9rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+}
+
+.mmmm-welcome-example-label {
+  margin: 0 0 0.6rem;
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.mmmm-welcome-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.6rem;
+}
+
+.mmmm-welcome-tiles span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.75rem 0.4rem;
+  border-radius: 0.8rem;
+  background: var(--paper-high);
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.mmmm-welcome-tiles strong {
+  color: var(--ink);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.05rem;
+}
+
+.mmmm-welcome-tiles .is-match {
+  background: var(--good);
+  color: rgb(13 13 18 / 70%);
+}
+
+.mmmm-welcome-tiles .is-match strong {
+  color: var(--paper);
+}
+
+.mmmm-welcome-example-result {
+  margin: 0.75rem 0 0;
+  color: var(--good);
+  font-weight: 700;
+}
+
+.mmmm-welcome-you {
+  display: flex;
+  gap: 1.2rem;
+  align-items: flex-start;
+  padding: 1.2rem;
+  border-radius: 1.2rem;
+  background: var(--paper-high);
+}
+
+.mmmm-welcome-you h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1.2rem;
+}
+
+.mmmm-welcome-you p {
+  margin: 0 0 0.5rem;
+  color: var(--ink-quiet);
+  line-height: 1.45;
+}
+
+.mmmm-welcome-you-words {
+  color: var(--ink) !important;
+  font-weight: 700;
+}
+
+.mmmm-welcome-you-note {
+  color: var(--gold) !important;
+}
+
+.mmmm-welcome-actions .mmmm-button {
+  width: 100%;
+}
+
+/* Rooms list */
+.mmmm-room-row {
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--paper-raised);
+}
+
+.mmmm-room-row:hover {
+  border-color: var(--line-strong);
+  background: var(--paper-high);
+}
+
+.mmmm-room-label {
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.mmmm-room-state {
+  padding: 0.15rem 0.65rem;
+  border: 1.5px solid currentcolor;
+  border-radius: 999px;
+  font-weight: 800;
+}
+
+.mmmm-room-state.is-waiting { color: var(--good); }
+.mmmm-room-state.is-in-game,
+.mmmm-room-state.is-active { color: var(--accent); }
+.mmmm-room-state.is-full,
+.mmmm-room-state.is-dead { color: var(--ink-faint); }
+
+/* Round */
+.mmmm-timer {
+  display: inline-grid;
+  width: 4.6rem;
+  height: 4.6rem;
+  place-items: center;
+  border: 0.35rem solid var(--accent);
+  border-radius: 50%;
+  color: var(--ink);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.4rem;
+  font-weight: 800;
+}
+
+.mmmm-timer.is-urgent {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.mmmm-seal-form label {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.4rem;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+
+.mmmm-seal-hint {
+  margin: 0.2rem 0 0.9rem;
+  color: var(--ink-quiet);
+}
+
+.mmmm-seal-row {
+  flex-wrap: wrap;
+}
+
+.mmmm-seal-row input {
+  min-height: 4rem;
+  padding: 0.8rem 1.1rem;
+  border: 2px solid var(--line-strong);
+  border-radius: 1rem;
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.4rem;
+}
+
+.mmmm-seal-row input:focus {
+  border-color: var(--ink);
+  outline: none;
+}
+
+.mmmm-seal-row .mmmm-button {
+  flex: 1 1 8rem;
+  min-height: 4rem;
+}
+
+.mmmm-sealed {
+  border-radius: 1rem;
+}
+
+.mmmm-sealed strong {
+  color: var(--good);
+}
+
+.mmmm-sealed-count {
+  font-weight: 700;
+}
+
+/* Reveal */
+.mmmm-match-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0.5rem 0 1rem;
+  padding: 1.4rem 1rem;
+  border-radius: 1.4rem;
+  background: var(--paper-high);
+  text-align: center;
+}
+
+.mmmm-match-banner.is-mine {
+  background: var(--good);
+  color: var(--paper);
+}
+
+.mmmm-match-banner.is-empty {
+  color: var(--ink-quiet);
+}
+
+.mmmm-match-banner.is-empty strong {
+  color: var(--ink);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.2rem;
+}
+
+.mmmm-match-kicker {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.mmmm-match-who {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.mmmm-letter-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+}
+
+.mmmm-letter-tiles span {
+  position: relative;
+  display: grid;
+  width: 2.9rem;
+  height: 3.3rem;
+  place-items: center;
+  border-radius: 0.6rem;
+  background: var(--paper);
+  box-shadow: 0 4px 0 rgb(13 13 18 / 35%);
+  color: var(--ink);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.mmmm-letter-tiles small {
+  position: absolute;
+  right: 0.3rem;
+  bottom: 0.15rem;
+  color: var(--gold);
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.mmmm-match-score {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0;
+  text-align: left;
+}
+
+.mmmm-match-score b {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 2.8rem;
+  line-height: 1;
+}
+
+.mmmm-match-score span {
+  display: flex;
+  flex-direction: column;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.mmmm-match-score small {
+  font-size: 0.85rem;
+  font-weight: 700;
+  opacity: 0.7;
+}
+
+.mmmm-reveal-grid {
+  grid-template-columns: 1fr;
+}
+
+.mmmm-reveal {
+  flex-direction: row;
+  align-items: center;
+  min-height: 0;
+  padding: 0.85rem 1rem;
+  border-radius: 1rem;
+  background: var(--paper-raised);
+}
+
+.mmmm-reveal.is-match {
+  border: 2px solid var(--good);
+  background: var(--good-soft);
+}
+
+.mmmm-reveal-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.mmmm-reveal strong {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.25rem;
+  text-transform: uppercase;
+}
+
+.mmmm-reveal.is-missing strong {
+  font-family: 'Manrope', sans-serif;
+  font-size: 1rem;
+  text-transform: none;
+}
+
+.mmmm-reveal-points {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2rem;
+}
+
+.mmmm-reveal-points b {
+  padding: 0.2rem 0.7rem;
+  border-radius: 999px;
+  background: var(--good);
+  color: var(--paper);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1rem;
+}
+
+.mmmm-reveal-points i {
+  color: var(--ink-faint);
+  font-style: normal;
+  font-weight: 700;
+}
+
+.mmmm-reveal-points small {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.mmmm-next-note {
+  color: var(--ink-quiet);
+  font-weight: 700;
+  text-align: center;
+}
+
+.mmmm-group.is-match {
+  border-color: var(--good);
+}
+
+/* Players: big, friendly rows; network routing stays out of sight. */
+.mmmm-player {
+  align-items: center;
+  font-size: 1rem;
+}
+
+.mmmm-player-id {
+  flex: 1;
+  font-weight: 800;
+  text-align: left;
+}
+
+.mmmm-player .mmmm-route,
+.mmmm-player .mmmm-path {
+  display: none;
+}
+
+.mmmm-player-score {
+  color: var(--gold);
+  font-family: 'Unbounded', sans-serif;
+}
+
+/* ------------------------------------------------------------------
+   Layout to match the mockup: one phone-width column, lobby first,
+   the room replaces the lobby while you play.
+   ------------------------------------------------------------------ */
+
+.mmmm-sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  white-space: nowrap !important;
+}
+
+.mmmm-app {
+  width: 100%;
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 0.75rem 1.1rem 2rem;
+  gap: 1.25rem;
+}
+
+.mmmm-topbar {
+  flex-wrap: nowrap;
+  gap: 0.6rem;
+  min-height: 3rem;
+}
+
+.mmmm-brand {
+  margin-right: auto;
+}
+
+.mmmm-wordmark {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.mmmm-live {
+  font-size: 0.8rem;
+}
+
+.mmmm-version {
+  font-size: 0.8rem;
+  opacity: 0.6;
+}
+
+.mmmm-help {
+  display: grid;
+  width: 2.6rem;
+  height: 2.6rem;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 12%);
+  color: var(--ink);
+  font-size: 1.15rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mmmm-mask {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.mmmm-main,
+.mmmm-main.is-playing {
+  display: block;
+}
+
+.mmmm-landing {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+}
+
+.mmmm-side {
+  overflow: visible;
+  gap: 1.75rem;
+  padding: 0;
+}
+
+/* Home */
+.mmmm-home-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.mmmm-home-title {
+  margin: 0 0 0.3rem;
+  font-size: 1.75rem;
+  font-weight: 800;
+}
+
+.mmmm-online {
+  align-items: center;
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-quiet);
+}
+
+.mmmm-online::before {
+  content: '';
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--good);
+}
+
+.mmmm-online strong {
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--ink-quiet);
+}
+
+.mmmm-avatar.is-small {
+  width: 2rem;
+  height: 2rem;
+  margin-left: -0.45rem;
+  border: 2px solid var(--paper-raised);
+  font-size: 1rem;
+}
+
+.mmmm-avatar.is-small:first-child {
+  margin-left: 0;
+}
+
+.mmmm-avatar.is-medium {
+  width: 3.2rem;
+  height: 3.2rem;
+  font-size: 1.6rem;
+}
+
+.mmmm-play-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1.5rem;
+  border-radius: 1.5rem;
+  background: linear-gradient(135deg, #ff5a36, #c2381f);
+}
+
+.mmmm-play-card h2 {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 800;
+}
+
+.mmmm-play-card p {
+  margin: 0;
+  color: rgb(255 255 255 / 88%);
+  font-size: 1.05rem;
+  line-height: 1.45;
+}
+
+.mmmm-play-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 3.6rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 1.15rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mmmm-home-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.mmmm-home-section h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.mmmm-home-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mmmm-side-note {
+  color: var(--ink-faint);
+  font-family: 'Manrope', sans-serif;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.mmmm-event-list,
+.mmmm-room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.mmmm-event {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem;
+  border: 0;
+  border-radius: 1.2rem;
+  background: var(--paper-raised);
+}
+
+.mmmm-event-date {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 4.2rem;
+  height: 4.4rem;
+  border-radius: 0.9rem;
+  background: var(--gold);
+  color: var(--paper);
+}
+
+.mmmm-event.is-live .mmmm-event-date {
+  background: var(--accent);
+}
+
+.mmmm-event-date b {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1rem;
+}
+
+.mmmm-event-date span {
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.mmmm-event-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.mmmm-event-copy h3 {
+  margin: 0;
+  font-family: 'Manrope', sans-serif;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.mmmm-event-copy p,
+.mmmm-event-countdown {
+  margin: 0;
+  color: var(--ink-faint);
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.9rem;
+}
+
+.mmmm-event-state {
+  display: none;
+}
+
+.mmmm-room-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'label state'
+    'people points';
+  gap: 0.75rem 0.6rem;
+  align-items: center;
+  padding: 1.1rem;
+  border: 0;
+  border-radius: 1.2rem;
+  background: var(--paper-raised);
+  font-family: 'Manrope', sans-serif;
+}
+
+.mmmm-room-label {
+  grid-area: label;
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+
+.mmmm-room-meta {
+  display: contents;
+}
+
+.mmmm-room-meta > span {
+  grid-area: state;
+  justify-self: end;
+}
+
+.mmmm-room-people {
+  grid-area: people;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.mmmm-room-avatars {
+  display: inline-flex;
+}
+
+.mmmm-room-count {
+  color: var(--ink-quiet);
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.mmmm-room-points {
+  grid-area: points;
+  justify-self: end;
+  color: var(--ink-quiet);
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.mmmm-room-state {
+  font-size: 0.85rem;
+}
+
+.mmmm-home-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.mmmm-home-action {
+  min-height: 3.6rem;
+  border: 0;
+  border-radius: 1rem;
+  background: rgb(255 255 255 / 8%);
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mmmm-graph-panel {
+  min-height: 0;
+  gap: 0.8rem;
+}
+
+.mmmm-graph-head h1 {
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.mmmm-graph-head h1 em {
+  font-style: normal;
+}
+
+.mmmm-graph-sub {
+  margin: 0.4rem 0 0;
+  color: var(--ink-quiet);
+}
+
+.mmmm-graph-wrap {
+  min-height: 26rem;
+}
+
+.mmmm-drawer-tab {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 20;
+  padding: 0.7rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--paper-high);
+  color: var(--ink);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* Room */
+.mmmm-room-view {
+  display: flex;
+  flex-direction: column;
+  gap: 1.4rem;
+}
+
+.mmmm-room-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0;
+  border: 0;
+}
+
+.mmmm-back {
+  display: grid;
+  flex: none;
+  width: 2.6rem;
+  height: 2.6rem;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 10%);
+  color: var(--ink);
+  font-size: 1.8rem;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.mmmm-room-head-copy {
+  min-width: 0;
+}
+
+.mmmm-room-head h1 {
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.mmmm-room-sub {
+  margin: 0.1rem 0 0;
+  color: var(--ink-quiet);
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.mmmm-round-head {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  padding: 0;
+  border: 0;
+}
+
+.mmmm-round-copy {
+  min-width: 0;
+}
+
+.mmmm-round-copy .mmmm-eyebrow {
+  margin: 0 0 0.2rem;
+  font-size: 0.8rem;
+}
+
+.mmmm-round-copy h2 {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.mmmm-round-sub {
+  margin: 0.2rem 0 0;
+  color: var(--ink-quiet);
+}
+
+.mmmm-timer {
+  flex: none;
+  width: 5.2rem;
+  height: 5.2rem;
+  font-size: 1.6rem;
+}
+
+.mmmm-section-label {
+  margin: 0 0 0.7rem;
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.mmmm-last-round {
+  padding: 1.1rem;
+  border-radius: 1.2rem;
+  background: var(--paper-raised);
+}
+
+.mmmm-last-words {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+  gap: 0.6rem;
+}
+
+.mmmm-last-words span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.7rem 0.4rem;
+  border-radius: 0.9rem;
+  background: var(--paper-high);
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.mmmm-last-words b {
+  color: hsl(var(--hue, 20) 85% 66%);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1rem;
+  text-transform: uppercase;
+}
+
+.mmmm-last-hint {
+  margin: 0.8rem 0 0;
+  color: var(--gold);
+  font-size: 0.95rem;
+}
+
+.mmmm-seal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.mmmm-seal-row {
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.mmmm-seal-row .mmmm-button {
+  flex: none;
+  width: 100%;
+  font-size: 1.2rem;
+}
+
+.mmmm-seal-form .mmmm-muted {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.mmmm-sealed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 1.2rem;
+  background: var(--good-soft);
+}
+
+.mmmm-sealed strong {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.2rem;
+}
+
+.mmmm-sealed-count {
+  margin: 0;
+  color: var(--ink-quiet);
+}
+
+/* Waiting */
+.mmmm-waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 2rem 0 0.5rem;
+  border: 0;
+  background: none;
+  text-align: center;
+}
+
+.mmmm-waiting h2 {
+  margin: 0.5rem 0 0;
+  font-size: 1.7rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.mmmm-waiting .mmmm-muted {
+  margin: 0;
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+
+.mmmm-seats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem;
+}
+
+.mmmm-seat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--ink-quiet);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.mmmm-seat.is-empty {
+  color: var(--gold);
+}
+
+.mmmm-avatar.is-seat {
+  width: 4.6rem;
+  height: 4.6rem;
+  font-size: 2.2rem;
+}
+
+.mmmm-avatar.is-empty {
+  border: 3px solid var(--gold);
+  background: none;
+  color: var(--gold);
+  font-size: 2rem;
+  font-weight: 800;
+}
+
+.mmmm-waiting-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.mmmm-button.is-ghost {
+  border-color: transparent;
+  background: rgb(255 255 255 / 10%);
+  color: var(--ink);
+}
+
+/* Players */
+.mmmm-game-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.mmmm-players .mmmm-side-head h2,
+.mmmm-round-history .mmmm-side-head h2 {
+  margin: 0;
+  color: var(--ink-faint);
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.mmmm-player-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.mmmm-player {
+  flex-wrap: nowrap;
+  gap: 0.85rem;
+  padding: 0.55rem 0;
+  border: 0;
+}
+
+.mmmm-player-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mmmm-player-id {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 1.05rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.mmmm-player-status {
+  color: var(--ink-faint);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.mmmm-player-status.is-sent {
+  color: var(--good);
+}
+
+.mmmm-player-score {
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+
+.mmmm-player-score .mmmm-target-denominator {
+  display: none;
+}
+
+.mmmm-player-ban {
+  min-height: 2rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+/* Game over */
+.mmmm-final {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.mmmm-winner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 2rem 1.5rem;
+  border-radius: 1.6rem;
+  background: radial-gradient(circle at 50% 20%, rgb(255 194 75 / 35%), var(--paper-raised) 70%);
+  text-align: center;
+}
+
+.mmmm-trophy {
+  font-size: 3rem;
+  line-height: 1;
+}
+
+.mmmm-avatar.is-hero {
+  width: 5.5rem;
+  height: 5.5rem;
+  font-size: 2.8rem;
+}
+
+.mmmm-winner h2 {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 800;
+}
+
+.mmmm-winner p {
+  margin: 0;
+  color: var(--gold);
+  font-weight: 800;
+}
+
+.mmmm-score-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mmmm-score-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.75rem 1rem;
+  border-radius: 1rem;
+  background: var(--paper-raised);
+}
+
+.mmmm-score-list li.is-winner {
+  background: rgb(255 255 255 / 10%);
+}
+
+.mmmm-rank {
+  width: 1.2rem;
+  color: var(--ink-faint);
+  font-family: 'Unbounded', sans-serif;
+  font-weight: 800;
+}
+
+.mmmm-score-list li.is-winner .mmmm-rank,
+.mmmm-score-list li.is-winner strong {
+  color: var(--gold);
+}
+
+.mmmm-score-name {
+  flex: 1;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.mmmm-score-list strong {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.2rem;
+}
+
+.mmmm-final-note {
+  margin: 0;
+  padding: 1rem 1.1rem;
+  border-radius: 1rem;
+  background: rgb(90 169 255 / 12%);
+  color: var(--sky);
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+/* Audio panel: a slim card */
+.mmmm-audio {
+  padding: 0.9rem 1rem;
+  border: 0;
+  border-radius: 1.1rem;
+  background: var(--paper-raised);
+}
+
+.mmmm-footer {
+  justify-content: center;
+  gap: 1rem;
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+}
+
+/* Final touches after comparing with the mockup */
+.mmmm-app {
+  position: relative;
+}
+
+.mmmm-live {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.mmmm-help {
+  flex: none;
+}
+
 .mmmm-drawer-tab {
   position: absolute;
-  top: 50%;
-  right: calc(var(--room-drawer-width, 0px) - 1px);
-  z-index: 6;
+  top: 4.6rem;
+  right: 1.1rem;
+  bottom: auto;
+  padding: 0.55rem 0.95rem;
+  background: rgb(255 255 255 / 10%);
+  font-size: 0.9rem;
+}
+
+.mmmm-room-head {
+  padding-right: 5.5rem;
+}
+
+.mmmm-player-id,
+.mmmm-player-link {
+  color: var(--ink) !important;
+  text-decoration: none !important;
+}
+
+.mmmm-player-score {
+  min-width: 2.2rem;
+  text-align: right;
+}
+
+.mmmm-player-ban {
+  order: 3;
+  min-height: 1.8rem;
+  padding: 0.1rem 0.55rem;
+  opacity: 0.55;
+}
+
+.mmmm-round-head.is-final {
+  display: none;
+}
+
+.mmmm-game-meta.is-final .mmmm-players {
+  display: none;
+}
+
+.mmmm-round-history,
+.mmmm-room-view > section:last-child {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.mmmm-side-sub {
+  display: none;
+}
+
+.mmmm-history-round,
+.mmmm-history-round.is-current {
+  border: 0;
+  border-radius: 1rem;
+  background: var(--paper-raised);
+}
+
+.mmmm-history-head h3 {
+  font-size: 1rem;
+}
+
+.mmmm-room-view .mmmm-side-head h2 {
+  margin: 0;
+  color: var(--ink-faint);
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.mmmm-sealed-count {
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 1rem;
+}
+
+/* Pages: the lobby shows home or the player map, never both. */
+.mmmm-landing[data-view='home'] .mmmm-graph-panel,
+.mmmm-landing[data-view='map'] .mmmm-side {
+  display: none;
+}
+
+.mmmm-landing[data-view='map'] .mmmm-graph-wrap {
+  min-height: calc(100svh - 14rem);
+}
+
+.mmmm-graph-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 0.8rem;
+}
+
+.mmmm-graph-head .mmmm-eyebrow {
+  margin-top: 0.2rem;
+}
+
+.mmmm-app.is-playing .mmmm-footer,
+.mmmm-app.is-playing .mmmm-drawer-tab {
+  display: none;
+}
+
+.mmmm-app.is-playing .mmmm-main.is-room-minimized .mmmm-drawer-tab {
+  position: fixed;
+  top: auto;
+  right: 50%;
+  bottom: 1.2rem;
+  display: inline-flex;
+  padding: 0.9rem 1.4rem;
+  transform: translateX(50%);
+  background: var(--accent);
+  color: #fff;
+  font-size: 1rem;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 45%);
+}
+
+.mmmm-subpage-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.mmmm-subpage-head h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+
+.mmmm-app.is-room-history .mmmm-room-head {
+  display: none;
+}
+
+.mmmm-more-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 3.4rem;
+  padding: 0 1.1rem;
+  border: 0;
+  border-radius: 1rem;
+  background: rgb(255 255 255 / 6%);
+  color: var(--ink-quiet);
+  font-size: 1rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mmmm-more-link span {
+  font-size: 1.5rem;
+}
+
+/* Event reminder bell */
+.mmmm-event-remind {
+  display: grid;
+  flex: none;
+  width: 3rem;
+  height: 3rem;
+  place-items: center;
+  border: 0;
+  border-radius: 0.9rem;
+  background: rgb(255 255 255 / 10%);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.mmmm-event-remind.is-on {
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+/* Welcome: three steps with a progress bar */
+.mmmm-welcome {
+  width: min(30rem, 100%);
+  gap: 1.4rem;
+}
+
+.mmmm-welcome-progress {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  padding-right: 3rem;
+}
+
+.mmmm-welcome-progress span {
+  height: 0.35rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 15%);
+}
+
+.mmmm-welcome-progress span.is-done {
+  background: var(--accent);
+}
+
+.mmmm-welcome-step {
+  display: flex;
+  flex-direction: column;
+  gap: 1.3rem;
+}
+
+.mmmm-welcome-step[hidden] {
+  display: none !important;
+}
+
+.mmmm-welcome-head {
+  padding-right: 0;
+}
+
+.mmmm-welcome-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1.8rem 1rem 1.4rem;
+  border-radius: 1.5rem;
+  background: radial-gradient(circle at 50% 30%, rgb(255 90 54 / 30%), var(--paper-high) 75%);
+}
+
+.mmmm-welcome-hero span {
+  padding: 0.6rem 1.6rem;
+  border-radius: 999px;
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.mmmm-welcome-hero .is-one { background: var(--ink); color: var(--paper); transform: rotate(3deg); }
+.mmmm-welcome-hero .is-two { background: var(--good); color: var(--paper); transform: rotate(-2deg); }
+.mmmm-welcome-hero .is-three { background: var(--gold); color: var(--paper); transform: rotate(2deg); }
+
+.mmmm-welcome-hero p {
+  margin: 0.4rem 0 0;
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.mmmm-welcome-cta {
+  width: 100%;
+  min-height: 3.8rem;
+  font-size: 1.2rem;
+}
+
+.mmmm-welcome-small {
+  margin: -0.4rem 0 0;
+  color: var(--ink-faint);
+  text-align: center;
+}
+
+.mmmm-welcome-you-title {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 800;
+}
+
+.mmmm-welcome-you {
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 1.6rem 1.2rem;
+  text-align: center;
+}
+
+.mmmm-welcome-you-name {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.6rem;
+}
+
+.mmmm-welcome-you-words {
+  margin: 0;
+  color: var(--ink-quiet) !important;
+  font-weight: 600 !important;
+}
+
+.mmmm-welcome-you-note {
+  margin: 0;
+  padding: 1rem 1.1rem;
+  border-radius: 1rem;
+  background: var(--gold-soft);
+  color: var(--gold);
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.mmmm-app:not(.is-playing) .mmmm-mask {
+  display: none;
+}
+
+/* Harmony pass: one quiet header in a room, calmer type, no stray rules. */
+.mmmm-app.is-playing .mmmm-topbar {
+  min-height: 0;
+  margin-bottom: -0.6rem;
+}
+
+.mmmm-app.is-playing .mmmm-brand,
+.mmmm-app.is-playing .mmmm-help {
+  display: none;
+}
+
+.mmmm-app.is-playing .mmmm-topbar .mmmm-version {
+  margin-left: auto;
+}
+
+.mmmm-app.is-playing .mmmm-mask {
+  display: none;
+}
+
+.mmmm-room-head {
+  gap: 0.5rem;
+  padding-right: 0;
+}
+
+.mmmm-back {
+  width: 2.3rem;
+  height: 2.3rem;
+  margin-left: -0.4rem;
+  background: transparent;
+  font-size: 2rem;
+}
+
+.mmmm-room-head h1 {
+  overflow: hidden;
+  font-family: 'Manrope', sans-serif;
+  font-size: 1.15rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mmmm-room-sub {
+  overflow: hidden;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mmmm-home-title {
+  font-size: 1.5rem;
+  line-height: 1.15;
+}
+
+.mmmm-round-copy h2 {
+  font-size: 1.3rem;
+}
+
+.mmmm-round-copy .mmmm-eyebrow {
+  color: var(--ink-faint);
+}
+
+.mmmm-timer {
+  border-width: 0.35rem;
+  background: var(--paper-high);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.45rem;
+}
+
+.mmmm-waiting h2,
+.mmmm-waiting-title {
+  font-size: 1.6rem;
+  line-height: 1.15;
+}
+
+.mmmm-winner h2 {
+  font-size: 1.45rem;
+}
+
+/* Numbers use the display face, never a code font. */
+.mmmm-player-score,
+.mmmm-score-list strong,
+.mmmm-reveal-points b {
+  font-family: 'Unbounded', sans-serif;
+  color: var(--gold);
+}
+
+/* Sections separate by space alone. */
+.mmmm-game-meta,
+.mmmm-game-meta > .mmmm-players,
+.mmmm-game-meta > .mmmm-round-history,
+.mmmm-round-history,
+.mmmm-room-view > section:last-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.mmmm-game-meta.is-reveal .mmmm-players,
+.mmmm-game-meta.is-result .mmmm-players {
+  display: none;
+}
+
+.mmmm-match-banner + .mmmm-section-label {
+  margin: 0.4rem 0 -0.4rem;
+}
+
+.mmmm-next-note {
+  margin: 0;
+  color: var(--ink-quiet);
+  font-size: 0.95rem;
+  text-align: center;
+}
+
+.mmmm-sealed-count {
+  align-self: flex-start;
+  margin: 0;
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  background: var(--paper-raised);
+  color: var(--ink-quiet);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.mmmm-player {
+  padding: 0.7rem 0.9rem;
+  border-radius: 1rem;
+  background: var(--paper-raised);
+}
+
+.mmmm-player-list {
+  gap: 0.5rem;
+}
+
+.mmmm-player-ban {
+  min-height: 0;
+  padding: 0.2rem 0.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  opacity: 1;
+}
+
+.mmmm-empty-card {
+  margin: 0;
+  padding: 1.1rem 1.2rem;
+  border: 1.5px dashed rgb(255 255 255 / 16%);
+  border-radius: 1.2rem;
+  color: var(--ink-quiet);
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.mmmm-text-link {
+  align-self: center;
+  padding: 0.4rem;
+  border: 0;
+  background: none;
+  color: var(--ink-quiet);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mmmm-more-link {
+  margin-top: 0.5rem;
+}
+
+.mmmm-app .mmmm-player-score,
+.mmmm-app .mmmm-score-list strong,
+.mmmm-app .mmmm-history-word-value strong {
+  font-family: 'Unbounded', 'Manrope', sans-serif !important;
+}
+
+.mmmm-app .mmmm-reveal-points b {
+  color: var(--paper);
+}
+
+.mmmm-app h3.mmmm-section-label {
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.8rem;
+}
+
+.mmmm-round-head.is-reveal .mmmm-round-copy h2,
+.mmmm-round-head.is-result .mmmm-round-copy h2 {
+  font-size: 1.2rem;
+}
+
+/* Welcome is a full page, three steps, like the mockup. */
+.mmmm-welcome-backdrop {
+  padding: 0;
+  background: var(--paper);
+  backdrop-filter: none;
+}
+
+.mmmm-dialog.mmmm-welcome {
+  width: min(28rem, 100%);
+  height: 100svh;
+  max-height: none;
+  margin: 0 auto;
+  padding: 1rem 1.4rem 2rem;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: 1.6rem;
+}
+
+.mmmm-welcome-top {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-height: 2.6rem;
+}
+
+.mmmm-welcome-top .mmmm-welcome-progress {
+  flex: 1;
+  padding-right: 0;
+}
+
+.mmmm-welcome-back,
+.mmmm-welcome-skip {
+  flex: none;
+  padding: 0.3rem 0.2rem;
+  border: 0;
+  background: none;
+  color: var(--ink-quiet);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mmmm-welcome-back {
+  margin-left: -0.3rem;
+  color: var(--ink);
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.mmmm-welcome-step {
+  flex: 1;
+  gap: 1.4rem;
+}
+
+.mmmm-welcome[data-step='0'] .mmmm-welcome-hero {
+  flex: 1;
+  justify-content: center;
+  min-height: 17rem;
+  margin: 0 -1.4rem;
+  border-radius: 0 0 2rem 2rem;
+  background:
+    radial-gradient(circle at 50% 40%, rgb(255 90 54 / 38%), transparent 65%),
+    linear-gradient(180deg, var(--paper-high), var(--paper));
+}
+
+.mmmm-welcome-hero span {
+  font-size: 1.7rem;
+  box-shadow: 0 0.6rem 1.4rem rgb(0 0 0 / 35%);
+}
+
+.mmmm-welcome .mmmm-welcome-name {
+  margin: 0;
+  font-size: 2.1rem;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+
+.mmmm-welcome-head {
+  gap: 0.9rem;
+}
+
+.mmmm-welcome-badge {
+  align-self: flex-start;
+}
+
+.mmmm-welcome-lead {
+  margin: 0;
+  color: var(--ink-quiet);
+  font-size: 1.1rem;
+  line-height: 1.45;
+}
+
+.mmmm-welcome-how h3,
+.mmmm-welcome-you-title {
+  margin: 0 0 0.4rem;
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.9rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.mmmm-welcome-how {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.mmmm-welcome-cta {
+  margin-top: auto;
+}
+
+.mmmm-welcome-watch {
+  gap: 0.6rem;
+  opacity: 0.85;
+}
+
+.mmmm-welcome-watch h3 {
+  margin: 0;
+  color: var(--ink-faint);
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.mmmm-welcome-you {
+  border-radius: 1.4rem;
+  background: var(--paper-raised);
+}
+
+.mmmm-welcome-you-note {
+  padding: 1rem 1.1rem;
+  border-radius: 1.1rem;
+  background: var(--gold-soft);
+  color: var(--gold);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* On a computer the app keeps a phone-sized column so nothing stretches. */
+@media (min-width: 40rem) {
+  .mmmm-app {
+    max-width: 30rem;
+  }
+
+  .mmmm-dialog.mmmm-welcome {
+    height: auto;
+    min-height: min(52rem, 100svh);
+    max-height: 100svh;
+  }
+
+  .mmmm-welcome-backdrop {
+    display: grid;
+    place-items: center;
+  }
+}
+
+/* Map: legend and controls only; the hint stays for screen readers. */
+.mmmm-app .mmmm-map-hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.mmmm-welcome-skip:focus:not(:focus-visible),
+.mmmm-welcome-back:focus:not(:focus-visible) {
+  outline: none;
+}
+
+@media (min-width: 40rem) {
+  .mmmm-welcome[data-step='0'] .mmmm-welcome-hero {
+    margin: 0;
+    border-radius: 2rem;
+  }
+}
+
+.mmmm-welcome h2.mmmm-welcome-name,
+.mmmm-welcome h3.mmmm-welcome-you-title,
+.mmmm-welcome-how h3#mmmm-how-title {
+  font-weight: 800;
+}
+
+/* Icons from the mockup (Lucide). */
+.mmmm-icon {
+  flex: none;
+  width: 1.25em;
+  height: 1.25em;
+  vertical-align: -0.2em;
+}
+
+.mmmm-button,
+.mmmm-play-button,
+.mmmm-home-action,
+.mmmm-welcome-badge,
+.mmmm-sealed strong,
+.mmmm-player-status,
+.mmmm-next-note,
+.mmmm-player-ban {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 2.1rem;
-  min-height: 6rem;
-  padding: 1rem 0.45rem;
-  border: 1px solid var(--line-strong);
-  border-right: 0;
-  border-radius: 0.8rem 0 0 0.8rem;
-  background: var(--paper-raised);
-  box-shadow: -12px 14px 30px -22px rgb(21 19 16 / 65%);
-  color: var(--ink-quiet);
-  cursor: pointer;
-  font-size: 0.62rem;
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  line-height: 1;
-  text-orientation: mixed;
-  text-transform: uppercase;
-  transform: translateY(-50%);
-  transition:
-    right 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 160ms ease,
-    color 160ms ease;
-  writing-mode: vertical-rl;
-  animation: mmmm-drawer-tab-in 220ms ease 180ms both;
+  gap: 0.55rem;
 }
 
-.mmmm-drawer-tab:hover {
-  background: var(--paper);
+.mmmm-player-status {
+  justify-content: flex-start;
+  gap: 0.35rem;
+}
+
+.mmmm-player-status .mmmm-icon {
+  width: 1em;
+  height: 1em;
+}
+
+.mmmm-back .mmmm-icon,
+.mmmm-welcome-back .mmmm-icon {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.mmmm-back,
+.mmmm-welcome-back {
+  display: grid;
+  place-items: center;
+  font-size: 1rem;
+}
+
+.mmmm-event-remind .mmmm-icon {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.mmmm-event-remind.is-on .mmmm-icon {
+  fill: currentColor;
+}
+
+.mmmm-step-badge {
+  display: grid;
+  place-items: center;
+  color: var(--paper);
+}
+
+.mmmm-step-badge .mmmm-icon {
+  width: 1.55rem;
+  height: 1.55rem;
+}
+
+.mmmm-last-hint,
+.mmmm-final-note,
+.mmmm-welcome-you-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.mmmm-last-hint .mmmm-icon,
+.mmmm-final-note .mmmm-icon,
+.mmmm-welcome-you-note .mmmm-icon {
+  width: 1.35rem;
+  height: 1.35rem;
+  margin-top: 0.1rem;
+}
+
+.mmmm-final-note {
+  color: var(--sky);
+}
+
+.mmmm-trophy .mmmm-icon {
+  width: 3.2rem;
+  height: 3.2rem;
+  color: var(--gold);
+}
+
+/* Last round: any number of players, any word length. */
+.mmmm-last-words {
+  grid-template-columns: repeat(auto-fill, minmax(6.2rem, 1fr));
+}
+
+.mmmm-last-words span {
+  min-width: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-last-words b {
+  max-width: 100%;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-reveal-copy strong,
+.mmmm-reveal-copy bdi {
+  overflow-wrap: anywhere;
+}
+
+/* A room's picture: its emoji on a rounded, coloured tile. */
+.mmmm-room-badge {
+  display: inline-grid;
+  flex: none;
+  width: 2.3rem;
+  height: 2.3rem;
+  place-items: center;
+  border-radius: 0.75rem;
+  background: hsl(var(--hue, 20) 70% 58% / 22%);
+  box-shadow: inset 0 0 0 1.5px hsl(var(--hue, 20) 80% 65% / 45%);
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.mmmm-room-badge.is-head {
+  width: 2.6rem;
+  height: 2.6rem;
+  font-size: 1.35rem;
+}
+
+.mmmm-room-label {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.mmmm-room-label > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mmmm-room-head-copy {
+  flex: 1;
+}
+
+/* Welcome: the button sits at the same spot on every step. */
+.mmmm-dialog.mmmm-welcome {
+  display: flex;
+  flex-direction: column;
+  height: 100svh;
+  min-height: 0;
+  overflow: hidden;
+  gap: 1.2rem;
+}
+
+.mmmm-welcome-step {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 1rem;
+}
+
+.mmmm-welcome-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 1.3rem;
+  margin: 0 -1.4rem;
+  padding: 0 1.4rem 1rem;
+  overflow-y: auto;
+}
+
+.mmmm-welcome-bottom {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.mmmm-welcome-bottom .mmmm-welcome-cta {
+  margin: 0;
+}
+
+.mmmm-welcome-bottom .mmmm-welcome-small {
+  min-height: 1.4em;
+  margin: 0;
+}
+
+.mmmm-welcome-badge .mmmm-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+/* Welcome hero: two players, the same word, a match. */
+.mmmm-welcome[data-step='0'] .mmmm-welcome-hero {
+  position: relative;
+  flex: 1;
+  justify-content: center;
+  align-items: stretch;
+  gap: 1.1rem;
+  min-height: 15rem;
+  margin: 0 -1.4rem;
+  padding: 2rem 2rem 2.4rem;
+}
+
+.mmmm-hero-line {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.mmmm-hero-line.is-right {
+  justify-content: flex-end;
+}
+
+.mmmm-hero-line .mmmm-avatar.is-medium {
+  width: 3.4rem;
+  height: 3.4rem;
+  font-size: 1.7rem;
+  box-shadow: 0 0 0 3px var(--paper);
+}
+
+.mmmm-hero-bubble {
+  padding: 0.75rem 1.4rem;
+  border-radius: 1.3rem 1.3rem 1.3rem 0.35rem;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.5rem;
+  font-weight: 800;
+  box-shadow: 0 0.6rem 1.4rem rgb(0 0 0 / 35%);
+}
+
+.mmmm-hero-line.is-right .mmmm-hero-bubble {
+  border-radius: 1.3rem 1.3rem 0.35rem 1.3rem;
+  background: var(--good);
+}
+
+.mmmm-hero-match {
+  display: inline-flex;
+  align-self: center;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--paper);
+  font-weight: 800;
+  transform: rotate(-3deg);
+}
+
+.mmmm-welcome-watch {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  opacity: 1;
+}
+
+.mmmm-welcome-watch h3 {
+  margin: 0;
+  color: var(--ink);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.9rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-transform: none;
+}
+
+.mmmm-welcome .mmmm-video-grid {
+  width: 100%;
+  margin: 0;
+}
+
+@media (min-width: 40rem) {
+  .mmmm-dialog.mmmm-welcome {
+    height: min(50rem, 100svh);
+    max-height: 100svh;
+  }
+
+  .mmmm-welcome[data-step='0'] .mmmm-welcome-hero {
+    margin: 0;
+    border-radius: 2rem;
+  }
+}
+
+/* Timer: the number always fits the circle, even at 100+ seconds. */
+.mmmm-timer {
+  display: grid;
+  grid-auto-flow: column;
+  align-items: baseline;
+  justify-content: center;
+  align-content: center;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+.mmmm-timer small {
+  margin-left: 0.05em;
+  font-size: 0.5em;
+  opacity: 0.7;
+}
+
+.mmmm-timer[data-digits='3'] {
+  font-size: 1.1rem;
+}
+
+.mmmm-timer[data-digits='4'] {
+  font-size: 0.9rem;
+}
+
+/* No stray rule above the history link; it sits on one line. */
+.mmmm-room-view > *,
+.mmmm-room-view > section:last-child,
+.mmmm-more-link {
+  border-top: 0;
+}
+
+.mmmm-more-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  width: 100%;
+  white-space: nowrap;
+}
+
+.mmmm-more-link > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mmmm-app .mmmm-players,
+.mmmm-app .mmmm-room-records {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* The back arrow keeps its place on step one, so the progress bar never shifts. */
+.mmmm-welcome-back[hidden] {
+  display: grid !important;
+  visibility: hidden;
+}
+
+/* New room: a calm card in the Game Night look. */
+.mmmm-dialog.mmmm-create {
+  display: flex;
+  flex-direction: column;
+  width: min(28rem, 100%);
+  gap: 1rem;
+  padding: 1.5rem 1.4rem 1.4rem;
+  border: 0;
+  border-radius: 1.75rem;
+  background: var(--paper-raised);
+  box-shadow: 0 2rem 4rem rgb(0 0 0 / 55%);
+}
+
+.mmmm-create-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.mmmm-create-head h2 {
+  margin: 0;
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.6rem;
+  font-weight: 800;
+}
+
+.mmmm-create-close {
+  display: grid;
+  width: 2.6rem;
+  height: 2.6rem;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 10%);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.mmmm-create-close .mmmm-icon {
+  transform: rotate(45deg);
+}
+
+.mmmm-create-lead {
+  margin: 0 0 0.3rem;
+  color: var(--ink-quiet);
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.mmmm-create-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1rem;
+  border-radius: 1.2rem;
+  background: var(--paper-high);
+}
+
+.mmmm-create-field > label,
+.mmmm-create-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.mmmm-create-field strong {
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.mmmm-create-field label span,
+.mmmm-create-toggle-copy span {
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.mmmm-stepper {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.mmmm-stepper button {
+  display: grid;
+  width: 2.6rem;
+  height: 2.6rem;
+  place-items: center;
+  border: 0;
+  border-radius: 0.9rem;
+  background: rgb(255 255 255 / 10%);
+  color: var(--ink);
+  font-size: 1.35rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mmmm-stepper input {
+  width: 3.4rem;
+  padding: 0.3rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.35rem;
+  font-weight: 800;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.mmmm-stepper input::-webkit-inner-spin-button,
+.mmmm-stepper input::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.mmmm-create-toggle {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+
+.mmmm-create-toggle-icon {
+  display: grid;
+  flex: none;
+  width: 2.6rem;
+  height: 2.6rem;
+  place-items: center;
+  border-radius: 0.9rem;
+  background: var(--good-soft, rgb(61 220 151 / 15%));
+  color: var(--good);
+}
+
+.mmmm-create-toggle-copy {
+  flex: 1;
+}
+
+.mmmm-create-toggle input {
+  position: relative;
+  flex: none;
+  width: 3.2rem;
+  height: 1.9rem;
+  margin: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 18%);
+  appearance: none;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.mmmm-create-toggle input::after {
+  content: '';
+  position: absolute;
+  top: 0.2rem;
+  left: 0.2rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--ink);
+  transition: transform 0.2s;
+}
+
+.mmmm-create-toggle input:checked {
+  background: var(--good);
+}
+
+.mmmm-create-toggle input:checked::after {
+  transform: translateX(1.3rem);
+}
+
+.mmmm-create-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}
+
+.mmmm-create-actions .mmmm-button {
+  width: 100%;
+  min-height: 3.6rem;
+  font-size: 1.1rem;
+}
+
+.mmmm-welcome-progress {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.mmmm-hero-match {
+  padding: 0.45rem 0.95rem;
+  font-family: 'Manrope', sans-serif;
+  font-size: 1rem;
+  white-space: nowrap;
+}
+
+.mmmm-hero-match .mmmm-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.mmmm-dialog.mmmm-create {
+  max-height: calc(100svh - 1.5rem);
+  overflow-y: auto;
+}
+
+.mmmm-create-field {
+  padding: 0.8rem 0.9rem;
+}
+
+.mmmm-create-field > label {
+  flex: 1;
+}
+
+.mmmm-stepper button {
+  width: 2.3rem;
+  height: 2.3rem;
+  font-size: 1.2rem;
+}
+
+.mmmm-stepper input {
+  width: 2.9rem;
+  font-size: 1.2rem;
+}
+
+label.mmmm-create-field.mmmm-create-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.8rem;
+  margin: 0;
+}
+
+.mmmm-welcome-hero .mmmm-hero-match {
+  padding: 0.45rem 1rem;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--paper);
+  font-family: 'Manrope', sans-serif;
+  font-size: 1rem;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: none;
+  transform: rotate(-3deg);
+}
+
+.mmmm-welcome-hero .mmmm-avatar {
+  padding: 0;
+  border-radius: 50%;
+  font-family: inherit;
+  transform: none;
+}
+
+.mmmm-welcome-hero .mmmm-hero-bubble {
+  transform: none;
+}
+
+/* History link: plain text size, chevron at the end. */
+.mmmm-more-link span {
+  font-size: inherit;
+}
+
+.mmmm-more-link .mmmm-icon {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+/* Voice: one pill in the room header. */
+.mmmm-mic {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.mmmm-mic-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.6rem;
+  padding: 0.45rem 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 12%);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mmmm-mic-pill .mmmm-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  color: var(--ink-quiet);
+}
+
+.mmmm-mic-pill.is-live .mmmm-icon {
+  color: var(--good);
+}
+
+.mmmm-mic-pill.is-muted {
+  color: var(--ink-quiet);
+}
+
+.mmmm-mic-pill.is-muted .mmmm-icon {
   color: var(--accent);
 }
 
-@keyframes mmmm-drawer-tab-in {
-  from {
-    opacity: 0;
-    transform: translate(0.4rem, -50%);
-  }
-
-  to {
-    opacity: 1;
-    transform: translate(0, -50%);
-  }
+.mmmm-mic-close {
+  display: grid;
+  width: 2.1rem;
+  height: 2.1rem;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
 }
 
-.mmmm-main.is-playing .mmmm-room-head {
-  padding-top: 0;
+.mmmm-mic-close .mmmm-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+  transform: rotate(45deg);
 }
 
-.mmmm-main.is-playing .mmmm-room-head h1 {
-  font-size: clamp(1.8rem, 3.2vw, 2.8rem);
+.mmmm-timeout-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0.9rem 1rem;
+  border-radius: 1rem;
+  background: var(--gold-soft);
+  color: var(--gold);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.4;
 }
 
-/* The compact rail is too narrow to keep the points beside the room info or
-   the seal action beside its field. Stack the points under the room info and
-   let seal span a full row beneath the input. */
-@media (min-width: 981px) {
-  .mmmm-main.is-playing.is-room-minimized .mmmm-room-head-main {
-    flex-direction: column;
-  }
-
-  .mmmm-main.is-playing.is-room-minimized .mmmm-seal-row {
-    flex-direction: column;
-  }
-
-  .mmmm-main.is-playing.is-room-minimized .mmmm-seal-row .mmmm-button {
-    width: 100%;
-  }
+.mmmm-timeout-note .mmmm-icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  margin-top: 0.1rem;
 }
 
-@media (max-width: 980px) {
-  /* Narrow screens show one surface at a time: the map on the landing, and
-     only the room while a room is open. */
-  .mmmm-main.is-playing {
+/* Last round: who wrote what, matches first. */
+.mmmm-last-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mmmm-last-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 2.9rem;
+  padding: 0.4rem 0.7rem;
+  border-radius: 0.9rem;
+  background: var(--paper-high);
+}
+
+.mmmm-last-list li.is-match {
+  background: rgb(61 220 151 / 13%);
+  box-shadow: inset 0 0 0 1.5px rgb(61 220 151 / 55%);
+}
+
+.mmmm-last-list .mmmm-avatar.is-small {
+  width: 2rem;
+  height: 2rem;
+  font-size: 1rem;
+}
+
+.mmmm-last-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-quiet);
+  font-size: 0.9rem;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mmmm-last-word {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 0.95rem;
+  font-weight: 800;
+  text-align: right;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-last-points {
+  flex: none;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: var(--good);
+  color: var(--paper);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 0.8rem;
+}
+
+/* Only one tab plays at a time. */
+.mmmm-tab-notice {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1rem;
+  width: min(28rem, 100%);
+  min-height: 100svh;
+  margin: 0 auto;
+  padding: 2rem 1.4rem;
+}
+
+.mmmm-tab-notice h1 {
+  margin: 0;
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.7rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.mmmm-tab-notice p:not(.mmmm-eyebrow) {
+  margin: 0;
+  color: var(--ink-quiet);
+  font-size: 1.05rem;
+  line-height: 1.45;
+}
+
+.mmmm-tab-notice .mmmm-button {
+  width: 100%;
+  min-height: 3.6rem;
+  margin-top: 0.5rem;
+  font-size: 1.1rem;
+}
+
+/* Last round rows: name above the word, so long words get the full width. */
+.mmmm-last-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.05rem;
+}
+
+.mmmm-last-name {
+  font-size: 0.8rem;
+}
+
+.mmmm-last-word {
+  text-align: left;
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: auto;
+}
+
+.mmmm-last-list li {
+  padding: 0.5rem 0.75rem;
+}
+
+/* Room header: the subtitle may wrap instead of being cut. */
+.mmmm-room-sub {
+  overflow: visible;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+.mmmm-mic-pill {
+  min-height: 2.4rem;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.9rem;
+}
+
+/* Steppers fit three-digit values. */
+.mmmm-stepper input {
+  width: 4.2rem;
+  font-size: 1.1rem;
+}
+
+.mmmm-stepper button {
+  width: 2.2rem;
+  height: 2.2rem;
+}
+
+.mmmm-create-field {
+  gap: 0.6rem;
+}
+
+html,
+body {
+  background: var(--paper);
+}
+
+/* Room card: name and state on top, people and rules below, nothing squeezed. */
+.mmmm-room-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.75rem;
+  row-gap: 0.75rem;
+}
+
+.mmmm-room-row .mmmm-room-label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.mmmm-room-row .mmmm-room-meta {
+  flex: none;
+}
+
+.mmmm-room-row .mmmm-room-people {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.mmmm-room-row .mmmm-room-count {
+  white-space: nowrap;
+}
+
+.mmmm-room-row .mmmm-room-points {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-faint);
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mmmm-room-row .mmmm-room-label,
+.mmmm-room-row .mmmm-room-meta {
+  order: 0;
+}
+
+.mmmm-room-row .mmmm-room-people,
+.mmmm-room-row .mmmm-room-points {
+  order: 1;
+}
+
+.mmmm-room-row .mmmm-room-meta + .mmmm-room-people {
+  flex-basis: auto;
+}
+
+.mmmm-room-row .mmmm-room-meta::after {
+  content: '';
+}
+
+.mmmm-room-row > .mmmm-room-meta {
+  margin-right: 0;
+}
+
+.mmmm-room-row::after {
+  content: '';
+  order: 0;
+  flex-basis: 100%;
+  height: 0;
+}
+
+.mmmm-room-row .mmmm-room-label > span:last-child {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  line-height: 1.2;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.mmmm-room-row .mmmm-room-state {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+}
+
+/* Round screen: timer and title sit together on the left. */
+.mmmm-round-head {
+  justify-content: flex-start;
+  align-items: center;
+}
+
+.mmmm-round-copy {
+  flex: 1;
+  text-align: left;
+}
+
+/* The answer slot keeps one height, so sending a word does not move anything. */
+.mmmm-answer-slot {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 8.9rem;
+  margin: 0;
+  box-sizing: border-box;
+}
+
+.mmmm-answer-slot.mmmm-seal-form .mmmm-seal-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.mmmm-answer-slot .mmmm-seal-row input {
+  height: 4.4rem;
+  box-sizing: border-box;
+}
+
+.mmmm-answer-slot .mmmm-seal-row .mmmm-button {
+  width: 100%;
+  height: 3.8rem;
+  min-height: 0;
+}
+
+.mmmm-answer-slot.mmmm-sealed {
+  align-items: center;
+  gap: 0.35rem;
+  padding: 1rem 1.2rem;
+  border: 1.5px solid rgb(61 220 151 / 55%);
+  border-radius: 1.2rem;
+  background: rgb(61 220 151 / 10%);
+  text-align: center;
+}
+
+.mmmm-sealed-label {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.mmmm-sealed-word {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.6rem;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.mmmm-answer-slot.mmmm-sealed strong {
+  color: var(--good);
+  font-size: 0.95rem;
+}
+
+.mmmm-answer-slot.mmmm-sealed > span:not(.mmmm-sealed-label) {
+  color: var(--ink-quiet);
+  font-size: 0.9rem;
+}
+
+.mmmm-answer-slot.is-watching {
+  padding: 1rem 1.2rem;
+  border: 1.5px dashed rgb(255 255 255 / 16%);
+  border-radius: 1.2rem;
+}
+
+/* One quiet line under the slot: progress and privacy. */
+.mmmm-round-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.6rem;
+  margin-top: -0.4rem;
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+}
+
+.mmmm-round-status .mmmm-sealed-count {
+  margin: 0;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
+.mmmm-sealed-word.is-long {
+  font-size: 1.15rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+
+.mmmm-answer-slot.mmmm-sealed strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: 'Manrope', sans-serif;
+  font-weight: 800;
+}
+
+.mmmm-round-status {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+/* Player and connection cards in the Game Night look. */
+.mmmm-dialog.mmmm-card-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(28rem, 100%);
+  max-height: calc(100svh - 1.5rem);
+  gap: 1.1rem;
+  padding: 1.6rem 1.3rem 1.4rem;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 1.75rem;
+  background: var(--paper-raised);
+  box-shadow: 0 2rem 4rem rgb(0 0 0 / 55%);
+}
+
+.mmmm-card-close {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 10%);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.mmmm-card-close .mmmm-icon {
+  transform: rotate(45deg);
+}
+
+.mmmm-card-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  padding-top: 0.4rem;
+  text-align: center;
+}
+
+.mmmm-card-hero h2 {
+  margin: 0.4rem 0 0;
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.mmmm-card-status {
+  margin: 0;
+  color: var(--ink-quiet);
+  font-weight: 700;
+}
+
+.mmmm-card-status.is-online::before {
+  content: '';
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-right: 0.45rem;
+  border-radius: 50%;
+  background: var(--good);
+  vertical-align: 0.1em;
+}
+
+.mmmm-card-sub {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 0.9rem;
+}
+
+.mmmm-card-room {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  width: 100%;
+  padding: 0.75rem 0.9rem;
+  border: 0;
+  border-radius: 1.1rem;
+  background: var(--paper-high);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mmmm-card-room > span:not(.mmmm-room-badge) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.mmmm-card-room small {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.mmmm-card-room strong {
+  font-weight: 800;
+}
+
+.mmmm-stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+}
+
+.mmmm-stat-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.85rem 0.4rem;
+  border-radius: 1rem;
+  background: var(--paper-high);
+  text-align: center;
+}
+
+.mmmm-stat-tile strong {
+  color: var(--gold);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+
+.mmmm-stat-tile span {
+  color: var(--ink-faint);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.mmmm-card-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.mmmm-card-label {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--ink-faint);
+  font-family: 'Manrope', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.mmmm-card-dialog .mmmm-connection-list,
+.mmmm-card-dialog .mmmm-record-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.mmmm-card-dialog .mmmm-connection-row,
+.mmmm-card-dialog .mmmm-record-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.5rem 0.8rem;
+  border: 0;
+  border-radius: 0.9rem;
+  background: var(--paper-high);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.95rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mmmm-card-dialog .mmmm-record-row {
+  justify-content: space-between;
+}
+
+.mmmm-card-dialog .mmmm-record-row span:last-child,
+.mmmm-card-dialog .mmmm-connection-row-meta {
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mmmm-card-dialog .mmmm-connection-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 800;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mmmm-card-dialog .mmmm-player-ban {
+  align-self: center;
+  padding: 0.5rem 1rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 0.9rem;
+}
+
+.mmmm-card-dialog .mmmm-connection-ends {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+.mmmm-card-dialog .mmmm-connection-end {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-quiet);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mmmm-card-dialog .mmmm-connection-link {
+  display: grid;
+  width: 2.2rem;
+  height: 2.2rem;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--paper);
+}
+
+.mmmm-card-dialog .mmmm-connection-title {
+  font-size: 1.25rem;
+}
+
+.mmmm-card-dialog .mmmm-shared-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mmmm-card-dialog .mmmm-shared-word {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0.4rem 0.75rem;
+  border-radius: 999px;
+  background: rgb(61 220 151 / 14%);
+}
+
+.mmmm-card-dialog .mmmm-shared-word bdi {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 0.85rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.mmmm-card-dialog .mmmm-shared-word-count {
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+/* Your avatar on home opens your card. */
+.mmmm-home-avatar {
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+
+.mmmm-home-avatar:hover {
+  transform: scale(1.06);
+}
+
+.mmmm-home-avatar:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Avatars: brand colours and a larger emoji, like the mockups. */
+.mmmm-avatar {
+  background: var(--avatar-bg, hsl(var(--hue, 20) 70% 60%));
+  font-size: 1.4rem;
+}
+
+.mmmm-avatar.is-small {
+  font-size: 1.15rem;
+}
+
+.mmmm-avatar.is-medium {
+  font-size: 1.9rem;
+}
+
+.mmmm-avatar.is-seat {
+  font-size: 2.7rem;
+}
+
+.mmmm-avatar.is-large {
+  font-size: 3rem;
+}
+
+.mmmm-avatar.is-hero {
+  font-size: 3.3rem;
+}
+
+.mmmm-last-list .mmmm-avatar.is-small {
+  font-size: 1.15rem;
+}
+
+.mmmm-room-badge {
+  background: color-mix(in srgb, var(--avatar-bg, #5aa9ff) 24%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--avatar-bg, #5aa9ff) 60%, transparent);
+}
+
+/* Game record card */
+.mmmm-card-hero .mmmm-room-badge.is-head {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 1.2rem;
+  font-size: 2.1rem;
+}
+
+.mmmm-record-outcome {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.9rem 1rem;
+  border-radius: 1.2rem;
+  background: linear-gradient(135deg, rgb(255 194 75 / 20%), rgb(255 90 54 / 12%));
+}
+
+.mmmm-record-outcome.is-abandoned {
+  background: var(--paper-high);
+}
+
+.mmmm-record-outcome > .mmmm-icon {
+  width: 2rem;
+  height: 2rem;
+  color: var(--gold);
+}
+
+.mmmm-record-outcome.is-abandoned > .mmmm-icon {
+  color: var(--ink-faint);
+}
+
+.mmmm-record-outcome > span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.mmmm-record-outcome strong {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.mmmm-record-outcome small {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--ink-quiet);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.mmmm-record-outcome small .mmmm-icon {
+  width: 1rem;
+  height: 1rem;
+  color: var(--gold);
+}
+
+.mmmm-card-dialog .mmmm-score-list .mmmm-player-link {
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 800;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mmmm-card-dialog .mmmm-record-rounds {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mmmm-card-dialog .mmmm-record-round {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.8rem 0.9rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--paper-high);
+}
+
+.mmmm-record-round-label {
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.mmmm-record-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.mmmm-record-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+  padding: 0.25rem 0.65rem 0.25rem 0.25rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 7%);
+}
+
+.mmmm-record-word.is-match {
+  background: rgb(61 220 151 / 16%);
+  box-shadow: inset 0 0 0 1.5px rgb(61 220 151 / 50%);
+}
+
+.mmmm-record-word .mmmm-avatar.is-small {
+  width: 1.6rem;
+  height: 1.6rem;
+  font-size: 0.9rem;
+}
+
+.mmmm-record-word bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: 'Unbounded', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.mmmm-record-word b {
+  color: var(--good);
+  font-size: 0.8rem;
+}
+
+.mmmm-record-witness {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.mmmm-record-witness .mmmm-icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+/* Avatars: soft tinted tile with a coloured ring, emoji centred. */
+.mmmm-app .mmmm-avatar,
+.mmmm-welcome .mmmm-avatar,
+.mmmm-dialog .mmmm-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: 32%;
+  background:
+    radial-gradient(120% 90% at 30% 15%, color-mix(in srgb, var(--avatar-bg, #ff9a6b) 45%, transparent), transparent 70%),
+    color-mix(in srgb, var(--avatar-bg, #ff9a6b) 22%, #1a1b24);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--avatar-bg, #ff9a6b) 55%, transparent);
+  line-height: 1;
+  text-align: center;
+}
+
+.mmmm-avatar-glyph {
+  display: block;
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+  font-size: 0.82em;
+  line-height: 1;
+  transform: translateY(0.02em);
+}
+
+.mmmm-room-badge {
+  display: inline-grid;
+  place-items: center;
+  line-height: 1;
+}
+
+/* Technical details, folded away in your own card. */
+.mmmm-card-tech {
+  border-radius: 1rem;
+  background: var(--paper-high);
+}
+
+.mmmm-card-tech summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.85rem 1rem;
+  color: var(--ink-quiet);
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+
+.mmmm-card-tech summary::-webkit-details-marker {
+  display: none;
+}
+
+.mmmm-card-tech summary .mmmm-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+  transition: transform 160ms ease;
+}
+
+.mmmm-card-tech[open] summary .mmmm-icon {
+  transform: rotate(90deg);
+}
+
+.mmmm-card-tech dl {
+  display: grid;
+  gap: 0.7rem;
+  margin: 0;
+  padding: 0 1rem;
+}
+
+.mmmm-tech-row dt {
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.mmmm-tech-row dd {
+  margin: 0.15rem 0 0;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-tech-row dd.is-mono {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.78rem;
+  color: var(--ink-quiet);
+}
+
+.mmmm-card-tech p {
+  margin: 0;
+  padding: 0.8rem 1rem 1rem;
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+}
+
+/* Room header: say plainly that this is the room's name. */
+.mmmm-room-kicker {
+  margin: 0 0 0.1rem;
+  color: var(--ink-faint);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+/* Connection card: two avatars side by side, a spark where they meet. */
+.mmmm-card-dialog .mmmm-connection-ends {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  margin: 0 auto;
+}
+
+.mmmm-card-dialog .mmmm-connection-end {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.mmmm-card-dialog .mmmm-connection-end + .mmmm-connection-link + .mmmm-connection-end {
+  margin-left: -0.4rem;
+}
+
+.mmmm-card-dialog .mmmm-connection-end .mmmm-avatar {
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--avatar-bg, #ff9a6b) 55%, transparent),
+    0 0 0 4px var(--paper-raised, #1f2029);
+}
+
+.mmmm-card-dialog .mmmm-connection-link {
+  position: relative;
+  z-index: 1;
+  width: 2.2rem;
+  height: 2.2rem;
+  margin: 0 -0.7rem;
+  box-shadow: 0 0 0 4px var(--paper-raised, #1f2029);
+}
+
+.mmmm-room-badge .mmmm-avatar-glyph {
+  font-size: 1em;
+}
+
+/* How to play: compact, orange like the rest of the brand. */
+.mmmm-step-badge.is-accent { background: var(--accent); }
+
+.mmmm-welcome-how .mmmm-welcome-steps {
+  gap: 0.55rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps li {
+  padding: 0.75rem 0.9rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-example {
+  margin-top: 0.7rem;
+  padding: 0.85rem;
+  border: 0;
+  background: var(--paper-high);
+}
+
+.mmmm-welcome-how .mmmm-welcome-example-label {
+  margin-bottom: 0.5rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-tiles {
+  gap: 0.45rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-tiles span {
+  min-width: 0;
+  padding: 0.55rem 0.3rem;
+  background: rgb(255 255 255 / 5%);
+  font-size: 0.8rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-tiles strong {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: clamp(0.78rem, 3.4vw, 0.95rem);
+  text-overflow: ellipsis;
+}
+
+.mmmm-welcome-how .mmmm-welcome-tiles .is-match {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  color: var(--ink-quiet);
+}
+
+.mmmm-welcome-how .mmmm-welcome-tiles .is-match strong {
+  color: var(--ink);
+}
+
+.mmmm-welcome-how .mmmm-welcome-example-result {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.65rem 0 0;
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.mmmm-welcome-how .mmmm-welcome-example-result .mmmm-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: none;
+  color: var(--accent);
+}
+
+.mmmm-welcome-how .mmmm-welcome-example-result b {
+  color: var(--accent);
+}
+
+.mmmm-welcome-example-note {
+  margin: 0.2rem 0 0;
+  color: var(--ink-faint);
+  font-size: 0.82rem;
+}
+
+/* Room header: round back button, picture, place name, two quiet facts. */
+.mmmm-app .mmmm-room-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.35rem 0 0.9rem;
+}
+
+.mmmm-app .mmmm-room-head .mmmm-back {
+  width: 2.6rem;
+  height: 2.6rem;
+  flex: none;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--paper-high);
+  color: var(--ink);
+}
+
+.mmmm-app .mmmm-room-head .mmmm-back .mmmm-icon {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+.mmmm-app .mmmm-room-head .mmmm-room-badge.is-head {
+  width: 3.1rem;
+  height: 3.1rem;
+  flex: none;
+  border-radius: 0.95rem;
+  font-size: 1.7rem;
+}
+
+.mmmm-app .mmmm-room-head-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.mmmm-app .mmmm-room-head h1 {
+  margin: 0;
+  font-family: 'Unbounded', sans-serif;
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.mmmm-app .mmmm-room-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.75rem;
+  margin: 0;
+  color: var(--ink-quiet);
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mmmm-app .mmmm-room-sub span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.mmmm-app .mmmm-room-sub .mmmm-icon {
+  width: 0.95rem;
+  height: 0.95rem;
+  color: var(--gold);
+}
+
+.mmmm-app .mmmm-room-head .mmmm-audio {
+  flex: none;
+}
+
+.mmmm-welcome-how h3 {
+  margin-bottom: 0.8rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps li {
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.7rem 0.85rem;
+}
+
+.mmmm-welcome-how .mmmm-step-badge {
+  width: 2.6rem;
+  height: 2.6rem;
+  flex: none;
+  border-radius: 0.8rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps strong {
+  font-size: 1rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps li div span {
+  font-size: 0.92rem;
+  line-height: 1.35;
+}
+
+.mmmm-app .mmmm-room-head h1 {
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-app .mmmm-room-head .mmmm-back {
+  width: 2.4rem;
+  height: 2.4rem;
+}
+
+.mmmm-app .mmmm-room-head .mmmm-room-badge.is-head {
+  width: 2.9rem;
+  height: 2.9rem;
+}
+
+.mmmm-app .mmmm-room-head {
+  gap: 0.6rem;
+}
+
+/* Welcome hero: same soft avatar tiles as everywhere else, no dark outline. */
+.mmmm-welcome .mmmm-hero-line .mmmm-avatar.is-medium {
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--avatar-bg, #ff9a6b) 55%, transparent),
+    0 10px 24px rgb(0 0 0 / 35%);
+}
+
+.mmmm-welcome-how .mmmm-welcome-example-result {
+  display: block;
+}
+
+.mmmm-welcome-how .mmmm-welcome-example-result .mmmm-icon {
+  margin-right: 0.35rem;
+  vertical-align: -0.2em;
+}
+
+.mmmm-welcome-how .mmmm-welcome-example-result b {
+  white-space: nowrap;
+}
+
+/* How to play without the example: three roomy cards with a step number. */
+.mmmm-welcome-how .mmmm-welcome-steps {
+  gap: 0.8rem;
+  counter-reset: how-step;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps li {
+  position: relative;
+  align-items: flex-start;
+  gap: 1.05rem;
+  padding: 1.3rem 1.2rem;
+  border-radius: 1.3rem;
+  counter-increment: how-step;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps li::after {
+  position: absolute;
+  top: 1.05rem;
+  right: 1.2rem;
+  color: var(--ink-faint);
+  content: '0' counter(how-step);
+  font-family: 'Unbounded', sans-serif;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  opacity: 0.6;
+}
+
+.mmmm-welcome-how .mmmm-step-badge {
+  width: 3.2rem;
+  height: 3.2rem;
+  border-radius: 1rem;
+}
+
+.mmmm-welcome-how .mmmm-step-badge .mmmm-icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps li div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-right: 1.6rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps strong {
+  font-size: 1.12rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps li div span {
+  font-size: 0.98rem;
+  line-height: 1.45;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps li {
+  gap: 0.95rem;
+  padding: 1.05rem 1.1rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps li::after {
+  top: 0.95rem;
+  right: 1.05rem;
+}
+
+.mmmm-welcome-how .mmmm-step-badge {
+  width: 2.9rem;
+  height: 2.9rem;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps li div {
+  gap: 0.25rem;
+  padding-right: 0;
+}
+
+.mmmm-welcome-how .mmmm-welcome-steps strong {
+  padding-right: 2rem;
+}
+
+/* Room layout: on phones the stage and the side panel stack with the room's own spacing. */
+.mmmm-room-layout,
+.mmmm-room-stage,
+.mmmm-room-aside {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1.4rem;
+}
+
+/* Desktop: two columns, like a game show set. Phones keep the single column. */
+@media (min-width: 1024px) {
+  .mmmm-app {
+    max-width: 74rem;
+    padding: 1.25rem 2.5rem 2.5rem;
+  }
+
+  .mmmm-landing[data-view='home'] .mmmm-side {
     display: grid;
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(0, 1fr);
+    width: 100%;
+    max-width: none;
+    grid-template-areas:
+      'head head'
+      'play rooms'
+      'events rooms'
+      'actions rooms'
+      'rest rooms';
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto 1fr;
+    align-items: start;
+    gap: 1.6rem 2.5rem;
   }
 
-  .mmmm-main.is-playing .mmmm-landing {
-    display: none;
+  .mmmm-side .mmmm-home-head { grid-area: head; }
+  .mmmm-side .mmmm-play-card { grid-area: play; }
+  .mmmm-side .mmmm-home-section.is-events { grid-area: events; }
+  .mmmm-side .mmmm-home-actions { grid-area: actions; }
+
+  .mmmm-side .mmmm-home-section.is-rooms {
+    grid-area: rooms;
+    padding: 1.4rem;
+    border-radius: 1.6rem;
+    background: var(--paper-raised);
   }
 
-  .mmmm-main.is-playing .mmmm-room-view {
-    position: static;
-    z-index: auto;
-    width: auto;
-    height: 100%;
-    min-height: 0;
-    padding: 0.9rem 1rem 1.2rem;
-    border: 1px solid var(--line);
-    border-radius: 1.4rem;
-    background: rgb(255 255 255 / 18%);
-    box-shadow: none;
-    transition: none;
-    animation: none;
+  .mmmm-side .mmmm-home-title {
+    font-size: 2.2rem;
   }
 
-  .mmmm-drawer-tab {
-    display: none;
+  .mmmm-side .mmmm-play-card {
+    padding: 2.4rem;
+    border-radius: 1.8rem;
+  }
+
+  .mmmm-side .mmmm-play-card h2 {
+    font-size: 3.2rem;
+  }
+
+  .mmmm-side .mmmm-play-card p {
+    max-width: 30rem;
+    font-size: 1.1rem;
+  }
+
+  .mmmm-room-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 22rem;
+    align-items: start;
+    gap: 2.5rem;
+  }
+
+  .mmmm-room-stage {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .mmmm-room-aside {
+    position: sticky;
+    top: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1.3rem;
+    border-radius: 1.6rem;
+    background: var(--paper-raised);
+  }
+
+  .mmmm-room-aside .mmmm-player-row,
+  .mmmm-room-aside .mmmm-players li {
+    background: var(--paper-high);
+  }
+
+  .mmmm-room-layout.is-waiting .mmmm-waiting {
+    padding-top: 2rem;
+  }
+
+  .mmmm-room-stage .mmmm-waiting-actions {
+    max-width: 26rem;
+    margin-inline: auto;
+  }
+
+  .mmmm-room-stage .mmmm-timer {
+    transform: scale(1.15);
+    transform-origin: left center;
+  }
+
+  .mmmm-room-stage .mmmm-round-copy h2 {
+    font-size: 2rem;
   }
 }
 
-@media (max-width: 620px) {
-  .mmmm-app.is-playing .mmmm-footer {
-    display: none;
+@media (min-width: 1024px) {
+  .mmmm-room-layout {
+    display: grid;
+  }
+
+  .mmmm-room-stage .mmmm-waiting > .mmmm-muted {
+    max-width: 34rem;
+    margin-inline: auto;
+  }
+
+  .mmmm-room-stage .mmmm-seats .mmmm-avatar.is-seat {
+    width: 6.5rem;
+    height: 6.5rem;
+    font-size: 3.4rem;
   }
 }
 
-/* A short landscape screen also shows only the room and keeps its height. */
-@media (max-width: 980px) and (max-height: 620px) and (orientation: landscape) {
-  .mmmm-app.is-playing .mmmm-footer {
-    display: none;
+/* "Show more" under long lists of games. */
+.mmmm-show-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 3rem;
+  margin-top: 0.6rem;
+  border: 1px dashed var(--line);
+  border-radius: 1rem;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mmmm-show-more span {
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.mmmm-show-more:hover,
+.mmmm-show-more:focus-visible {
+  border-color: var(--accent);
+}
+
+@media (min-width: 1024px) {
+  /* The side panel is always there on desktop, so it keeps the scores in every phase. */
+  .mmmm-room-aside .mmmm-game-meta.is-reveal .mmmm-players,
+  .mmmm-room-aside .mmmm-game-meta.is-result .mmmm-players,
+  .mmmm-room-aside .mmmm-game-meta.is-final .mmmm-players {
+    display: block;
   }
 }

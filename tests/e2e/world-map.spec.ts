@@ -14,7 +14,7 @@ async function waitForAutoRoom(page: Page): Promise<void> {
 
 test('world map pans, recenters on you, and opens your being card', async ({ page }) => {
   await markWelcomeSeen(page.context());
-  await page.goto('/mmmm/?seed=off');
+  await page.goto('/mmmm/?seed=off#map');
   await waitForAutoRoom(page);
   await leaveRoom(page);
 
@@ -35,7 +35,7 @@ test('world map pans, recenters on you, and opens your being card', async ({ pag
   await page.locator('[data-action="recenter-world"]').click();
   await page.mouse.click(centerX, centerY);
   const card = page.locator('.mmmm-being-dialog');
-  await expect(card).toContainText('being card');
+  await expect(card).toContainText("That's you");
   await expect(card).toContainText('you');
   await page.keyboard.press('Escape');
   await expect(card).toBeHidden();
@@ -60,7 +60,7 @@ test.describe('on a phone', () => {
 
   test('the world map recenters on you after leaving a room', async ({ page }) => {
     await markWelcomeSeen(page.context());
-    await page.goto('/mmmm/?seed=off&noauto');
+    await page.goto('/mmmm/?seed=off&noauto#map');
 
     const canvas = page.locator('#mmmm-graph');
     await expect(canvas).toBeVisible();
@@ -95,7 +95,7 @@ test.describe('on a phone', () => {
     page,
   }) => {
     await markWelcomeSeen(page.context());
-    await page.goto('/mmmm/?seed=off&noauto');
+    await page.goto('/mmmm/?seed=off&noauto#map');
 
     const canvas = page.locator('#mmmm-graph');
     await expect(canvas).toBeVisible();

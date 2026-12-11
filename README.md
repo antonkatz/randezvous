@@ -300,9 +300,11 @@ Environment:
 | `MMMM_EVENTS_FILE` | `events.json` | Seed flash-mob event configuration file |
 
 IPv6 is limited by `/64`, not `/128`, because one host can bind many privacy addresses. If
-the seed sits behind a reverse proxy, set `RENDEZVOUS_TRUST_PROXY=1` only when that proxy
-replaces the incoming `X-Forwarded-For`; without it every user counts as the proxy's
-address and the per-IPv4 limit will be reached by the thirty-third live session.
+the seed sits behind a reverse proxy, set `RENDEZVOUS_TRUST_PROXY=1` only when exactly one proxy
+sits in front of it and that proxy replaces or appends to `X-Forwarded-For`. The seed uses
+the rightmost entry, the one the proxy wrote, so a client cannot choose its own admission
+key. Without the setting every user counts as the proxy's address and the per-IPv4 limit
+will be reached by the thirty-third live session.
 
 ## Testing on a phone
 

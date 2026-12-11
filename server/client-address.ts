@@ -42,17 +42,28 @@ export function normalizeClientAddress(value: string): ClientAddress | null {
   return { family: 'ipv6', key: `v6:${prefix}/64` };
 }
 
-/** Prefer the first forwarded address only when the deployment says the proxy is trusted. */
+/**
+ * Use the forwarded address only when the deployment says the proxy is trusted.
+ *
+ * The rightmost `X-Forwarded-For` entry is the one the trusted proxy itself
+ * wrote. Entries to its left come from the client and can be forged, so a
+ * proxy that appends instead of replacing must not let a client pick its own
+ * admission key.
+ */
 export function clientAddressKey(
   remoteAddress: string | undefined,
   forwardedFor: string | string[] | undefined,
   trustProxy: boolean,
 ): ClientAddress | null {
   if (trustProxy) {
-    const forwarded = Array.isArray(forwardedFor) ? forwardedFor[0] : forwardedFor;
-    const first = forwarded?.split(',')[0]?.trim();
-    if (first) {
-      const parsed = normalizeClientAddress(first);
+    const forwarded = Array.isArray(forwardedFor) ? forwardedFor.join(',') : forwardedFor;
+    const last = forwarded
+      ?.split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0)
+      .at(-1);
+    if (last) {
+      const parsed = normalizeClientAddress(last);
       if (parsed) return parsed;
     }
   }

@@ -71,7 +71,7 @@ async function waitForWordField(page: Page): Promise<void> {
 
 async function seal(page: Page, word: string): Promise<void> {
   await page.locator('#mmmm-word').fill(word);
-  await page.getByRole('button', { name: 'seal', exact: true }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
 }
 
 async function roundReceipts(
