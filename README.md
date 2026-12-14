@@ -298,6 +298,9 @@ Environment:
 | `RENDEZVOUS_TRUST_PROXY` | unset | Set to `1` only behind a reverse proxy that supplies `X-Forwarded-For` |
 | `VITE_SEED_URL` | same-origin `/signal` | Build-time seed override |
 | `MMMM_EVENTS_FILE` | `events.json` | Seed flash-mob event configuration file |
+| `ANTHROPIC_API_KEY` | unset | Lets MMMM practice bots pick words with Claude Haiku 5.5; without it they use a built-in rule |
+| `PRACTICE_AI_PER_CLIENT` | `20` | Practice word requests per client address per 10 minutes |
+| `PRACTICE_AI_PER_DAY` | `3000` | Practice word model calls per UTC day for the whole seed (cost ceiling) |
 
 IPv6 is limited by `/64`, not `/128`, because one host can bind many privacy addresses. If
 the seed sits behind a reverse proxy, set `RENDEZVOUS_TRUST_PROXY=1` only when exactly one proxy

@@ -1,0 +1,23 @@
+{
+  // MMMM practice bots: one small endpoint that holds the Anthropic key.
+  // Deploy: npm install && npx wrangler login && npx wrangler secret put ANTHROPIC_API_KEY && npm run deploy
+  "name": "mmmm-practice-words",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    // Pages allowed to call this worker (CORS). Comma-separated origins.
+    "ALLOWED_ORIGINS": "https://rdz.instanthero.ca,http://localhost:5173",
+    // Soft cap on model calls per UTC day per worker instance. The hard cap
+    // is the spend limit of the Console workspace that owns the key.
+    "PER_DAY": "3000"
+  },
+  // Per-address limit kept by Cloudflare across all instances.
+  "ratelimits": [
+    {
+      "name": "PER_IP",
+      "namespace_id": "1001",
+      "simple": { "limit": 30, "period": 60 }
+    }
+  ]
+}

@@ -11,5 +11,5 @@
     "noEmit": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["server"]
+  "include": ["server", "workers/practice-words/src"]
 }
