@@ -898,3 +898,21 @@ not rewrite history without a reason.
      browser's language (English or Russian). From round 2 the model writes in the
      language of the player's latest word, whatever the browser says, and the
      emergency words switch lists the same way (Cyrillic → Russian, Latin → English).
+
+120. **A room keeps its game traffic for the whole game, so a leave and join-back rebuilds
+     it.** The client used to keep the active room's game traffic only until the game was
+     rebuilt. A player who left mid-game and joined back in the same page load gets no new
+     seed replay, so the rebuild found only the first `game-start` and showed round 1 "Get
+     ready" while the others waited up to the 5-minute timeout for that player's seal. The
+     active room's traffic now goes into the same bounded buffer (FR-4) for the whole game;
+     a join-back replays every round it holds and, inside the 30-second exit grace, keeps
+     its seat for the current round.
+
+121. **Real rooms use the warm-up's round copy and compact result.** The think screen
+     says "Any word. Same word as someone? You both score." in round 1 and "A new word
+     that links the last round. Where will minds meet?" after it. The reveal and result
+     drop the no-match banner, the "Everyone's words" label and each word's "no match ·
+     total N"; a word shows "+N" only when it matched, one tip line follows the words,
+     and the countdown reads "Next round in Ns". Totals stay in the players list. A real
+     room keeps its shared countdown instead of a "Next round" button, because every
+     player starts the next round together.
