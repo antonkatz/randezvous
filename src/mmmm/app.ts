@@ -1065,10 +1065,13 @@ export class MmmmApp {
       this.rememberRoomGame(game, envelope);
       return;
     }
-    if (!this.active.dead && !this.active.game) {
-      // The room is active but its game is not rebuilt yet. Keep this traffic
-      // too: a replayed round-start can arrive before the roster claims that
-      // let adoption verify the game, and a later roster tick replays it.
+    if (!this.active.dead) {
+      // Keep the active room's game traffic too, for the whole game. Before
+      // the game is rebuilt, a replayed round-start can arrive ahead of the
+      // roster claims that let adoption verify it. During the game, a player
+      // who leaves and comes back in the same page load gets no seed replay:
+      // without every round-start here, the rejoin rebuilt only the first
+      // game-start and sat on "Get ready" while the others waited for its seal.
       this.rememberRoomGame(game, envelope);
     }
     if (game.kind === 'audio-state') {
@@ -4621,7 +4624,15 @@ export class MmmmApp {
   }
 
   private roundHeading(game: LiveGame): { title: string; sub: string } {
-    if (game.phase === 'think') return { title: 'Write one word', sub: 'Match someone to score' };
+    if (game.phase === 'think') {
+      // The same words as the warm-up, so a player meets one voice throughout.
+      return {
+        title: 'Write one word',
+        sub: game.round > 1
+          ? 'A new word that links the last round. Where will minds meet?'
+          : 'Any word. Same word as someone? You both score.',
+      };
+    }
     if (game.phase === 'reveal') return { title: 'The words are in', sub: "Here's what everyone wrote" };
     if (game.phase === 'result') return { title: `Round ${game.round || 1} results`, sub: 'Points are added up' };
     if (game.phase === 'final') return { title: 'Game over', sub: 'Final scores' };
@@ -4842,7 +4853,8 @@ export class MmmmApp {
         ${this.renderMatchBanner(preview)}
         ${this.renderWordBoard(game, preview, false)}
         ${groupedResult}
-        <p class="mmmm-next-note">${icon('timer')}${game.reveals.size} of ${game.roundPlayers.length} words revealed · next round in <span data-room-countdown="reveal">${nextRound}s</span></p>
+        ${this.renderRoundTip(game, preview)}
+        <p class="mmmm-next-note">${icon('timer')}${game.reveals.size < game.roundPlayers.length ? `${game.reveals.size} of ${game.roundPlayers.length} words in · ` : ''}Next round in <span data-room-countdown="reveal">${nextRound}s</span></p>
       `;
     }
     if (game.phase === 'result' && game.roundResult) {
@@ -4850,6 +4862,7 @@ export class MmmmApp {
       return `
         ${this.renderMatchBanner(game.roundResult)}
         ${this.renderWordBoard(game, game.roundResult, true)}
+        ${this.renderRoundTip(game, game.roundResult)}
         <p class="mmmm-next-note">${icon('timer')}${left === 0 ? 'The next round is starting…' : `Next round in <span data-room-countdown="result">${left}s</span>`}</p>
       `;
     }
@@ -4899,11 +4912,8 @@ export class MmmmApp {
   private renderMatchBanner(result: RoundResult): string {
     const self = this.mask!.humanId;
     const groups = [...result.groups].filter((group) => group.players.length > 1);
-    if (groups.length === 0) {
-      return result.groups.length > 0
-        ? '<div class="mmmm-match-banner is-empty"><strong>No matches this round</strong><span>Everyone went their own way. Try again!</span></div>'
-        : '';
-    }
+    // Nobody matched: no banner, the one-line tip under the words says it.
+    if (groups.length === 0) return '';
     groups.sort((left, right) => right.pointsEach - left.pointsEach);
     const mine = groups.find((group) => group.players.includes(self));
     const group = mine ?? groups[0];
@@ -4921,6 +4931,24 @@ export class MmmmApp {
         <p class="mmmm-match-score"><b>+${group.pointsEach}</b><span>points each<small>${perLetter === 1 ? 'one point' : `${perLetter} points`} per letter</small></span></p>
       </div>
     `;
+  }
+
+  /** One line under the words, worded as in the warm-up. */
+  private renderRoundTip(game: LiveGame, result: RoundResult): string {
+    const self = this.mask!.humanId;
+    if (!game.roundPlayers.includes(self)) return '';
+    const mine = result.groups.find((group) => group.players.includes(self));
+    let tip: string;
+    if (!mine && !game.reveals.has(self)) {
+      tip = game.localSeal || game.seals.has(self) ? '' : 'You didn’t send a word this round.';
+    } else if (mine && mine.players.length > 1) {
+      tip = `+${mine.pointsEach}! Longer words score more.`;
+    } else if (result.groups.some((group) => group.players.length > 1)) {
+      tip = 'They matched, you didn’t. Next round, write a new word that links these.';
+    } else {
+      tip = 'No match. Next round, write a new word that links these.';
+    }
+    return tip ? `<p class="mmmm-practice-tip">${escapeHtml(tip)}</p>` : '';
   }
 
   private renderLetterTiles(word: string, perLetter: number): string {
@@ -4944,13 +4972,14 @@ export class MmmmApp {
         wordFor.set(player, group.word);
       }
     }
+    // As in the warm-up: the words, and "+N" only where a word matched. The
+    // running totals stay in the players list beside or below the board.
+    void scored;
     return `
-      <h3 class="mmmm-section-label">Everyone's words</h3>
       <div class="mmmm-reveal-grid">
         ${game.roundPlayers.map((player) => {
           const word = game.reveals.get(player)?.word ?? wordFor.get(player);
           const points = pointsFor.get(player) ?? 0;
-          const total = (game.totals.get(player) ?? 0) + (scored ? 0 : points);
           return `
             <article class="mmmm-reveal ${word ? '' : 'is-missing'} ${points > 0 ? 'is-match' : ''}">
               ${this.renderAvatar(player)}
@@ -4958,10 +4987,7 @@ export class MmmmApp {
                 <span class="mmmm-reveal-who">${player === this.mask!.humanId ? 'You' : escapeHtml(this.shortName(player))}</span>
                 <strong>${word ? `<bdi>${escapeHtml(word)}</bdi>` : 'lost in thought'}</strong>
               </div>
-              <span class="mmmm-reveal-points">
-                ${points > 0 ? `<b>+${points}</b>` : `<i>${word ? 'no match' : 'no word'}</i>`}
-                <small>total ${total}</small>
-              </span>
+              <span class="mmmm-reveal-points">${points > 0 ? `<b>+${points}</b>` : ''}</span>
             </article>
           `;
         }).join('')}

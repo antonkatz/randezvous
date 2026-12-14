@@ -7005,3 +7005,36 @@ button[data-action]:active {
   margin: 0.6rem 0 0;
   font-size: 0.8rem;
 }
+
+@media (max-width: 600px) {
+  /* Real rooms share the warm-up's compact result: words, verdict and the
+     countdown fit one phone screen. The players list with totals stays below. */
+  .mmmm-room-layout:is(.is-reveal, .is-result) .mmmm-room-stage {
+    gap: 0.6rem;
+  }
+
+  .mmmm-room-layout:is(.is-reveal, .is-result) .mmmm-room-stage > * {
+    margin-block: 0;
+  }
+
+  .mmmm-room-layout:is(.is-reveal, .is-result) .mmmm-reveal-grid {
+    gap: 0.4rem;
+  }
+
+  .mmmm-room-layout:is(.is-reveal, .is-result) .mmmm-reveal {
+    padding-block: 0.55rem;
+  }
+
+  .mmmm-room-layout:is(.is-reveal, .is-result) .mmmm-match-banner {
+    padding-block: 0.8rem;
+  }
+
+  .mmmm-room-layout:is(.is-reveal, .is-result) .mmmm-reveal > :first-child {
+    width: 2.4rem;
+    height: 2.4rem;
+  }
+
+  .mmmm-room-layout:is(.is-reveal, .is-result) .mmmm-reveal strong {
+    font-size: 1.2rem;
+  }
+}
