@@ -29,7 +29,33 @@ import {
 import { loadMaskState, loadBans, loadVerifications, saveBan, deleteBan, MAX_BANS } from '../internet/store';
 import { stripRelayReceipts } from '../internet/relay-receipts';
 import type { BanRecord, Envelope, MaskRecord, VerificationRecord } from '../internet/types';
+import { posthog } from '../analytics';
 import { AudioChannel, type AudioChannelState } from './audio';
+import { practiceWordsUrl } from './practice-endpoint';
+import {
+  PRACTICE_BOTS,
+  PRACTICE_SELF,
+  advancePractice,
+  applyBotWords,
+  firstWordsFor,
+  awaitBotWords,
+  continuePractice,
+  PRACTICE_TARGET,
+  practiceFinished,
+  practiceHistory,
+  practicePlayers,
+  practiceSealed,
+  practiceTip,
+  practiceWinner,
+  releaseBotWords,
+  sendPracticeWord,
+  sharedPracticeWords,
+  startPractice,
+  summarizePractice,
+  type PracticeBot,
+  type PracticeGameLog,
+  type PracticeState,
+} from './practice';
 import { GAME_TRAFFIC_TTL_MS, GameTrafficBuffer } from './game-buffer';
 import {
   formatEventCountdown,
@@ -186,7 +212,10 @@ const PENDING_RECORD_TTL_MS = 60_000;
 const RECORD_SERVE_COOLDOWN_MS = 30_000;
 const MAX_RECORD_SERVES = 256;
 const WELCOME_SEEN_KEY = 'mmmm-welcome-seen-v1';
-const WELCOME_STEPS = 4;
+/** `?ref=save` marks a link a player saved from practice: they know the game. */
+const SAVED_LINK_REF = 'save';
+/** `?practice` opens practice even for a returning player (ads, demos, tests). */
+const PRACTICE_PARAM = 'practice';
 /** Rooms the client opens by itself offer voice, so players can turn it on mid-game. */
 const AUTO_ROOM_AUDIO = true;
 const WELCOME_SHORTS = [
@@ -301,6 +330,8 @@ type ModalKind =
   | 'being'
   | 'connection'
   | 'ban'
+  | 'bot-connection'
+  | 'warmup'
   | null;
 
 export class MmmmApp {
@@ -334,6 +365,9 @@ export class MmmmApp {
   private selectedRoomId: string | null = null;
   private selectedBeingId: string | null = null;
   private selectedPair: { a: string; b: string } | null = null;
+  /** The bot whose connection card is open, or the warm-up (by its end time) being replayed. */
+  private selectedBot: string | null = null;
+  private selectedWarmup: number | null = null;
   private modal: ModalKind = null;
   private recordView: GameRecord | null = null;
   private notices: Notice[] = [];
@@ -383,7 +417,24 @@ export class MmmmApp {
   private focusDialog = false;
   private historyExpanded = false;
   private mutedExpanded = false;
-  private welcomeStep = 0;
+  /** A local game against bots; while it runs the mesh keeps no room. */
+  private practice: PracticeState | null = null;
+  private practiceSource: 'first-visit' | 'waiting' | 'replay' | 'help' = 'first-visit';
+  private practiceSealedCount = 0;
+  private practiceLoggedRounds = 0;
+  private practiceStatsSaved = false;
+  /** The player invited a friend from the warm-up: hold the next room for them. */
+  private holdRoomForInvite = false;
+  private practiceGames: PracticeGameLog[] = readPracticeGames();
+  private practiceStats: PracticeStats = practiceStatsOf(this.practiceGames);
+  /** The seed has no model key, or kept failing: the bots use their own rule. */
+  private practiceAiOff = false;
+  private practiceAiFailures = 0;
+  /** The last practice round the model was asked about, so each round asks once. */
+  private practiceView = '';
+  /** `?why` shows each bot's reasoning under its word, for tuning the prompt. */
+  private readonly practiceShowWhy = new URLSearchParams(window.location.search).has('why');
+  private practiceAskedRound = 0;
   /** How many rows each long list shows; "Show more" raises it. Reset when a dialog closes. */
   private listLimits = new Map<string, number>();
   private roomPage: 'play' | 'history' = 'play';
@@ -403,6 +454,10 @@ export class MmmmApp {
     this.mask = state.masks.find((mask) => mask.id === state.activeMaskId) ?? state.masks[0] ?? null;
     if (!this.mask) throw new Error('No active mask is available.');
     this.welcomeSeen = readWelcomeSeen();
+    // A warm-up cut short by closing or reloading the tab still lands on the card.
+    window.addEventListener('pagehide', () => {
+      if (this.practice) this.savePracticeLog(this.practice);
+    });
     this.localMaskIds = new Set(state.masks.map((mask) => mask.humanId));
     this.bans = new Map((await loadBans()).map((ban) => [ban.humanId, ban]));
     try {
@@ -446,7 +501,20 @@ export class MmmmApp {
     this.autoEntryDisabled = new URLSearchParams(window.location.search).has('noauto');
     this.loadSavedRoom();
     this.readInviteLink();
-    if (!this.welcomeSeen) {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('ref') === SAVED_LINK_REF) {
+      // Saved from practice in another browser: skip straight to real play.
+      const url = new URL(window.location.href);
+      url.searchParams.delete('ref');
+      window.history.replaceState(window.history.state, '', url.toString());
+      this.welcomeSeen = true;
+      rememberWelcomeSeen();
+      posthog.capture('mmmm_saved_link_opened');
+    }
+    if (params.has(PRACTICE_PARAM) || (!this.welcomeSeen && !this.invitedBy)) {
+      // A first visit plays at once: a practice round with bots, no explainer first.
+      this.beginPractice(params.has(PRACTICE_PARAM) ? 'replay' : 'first-visit', false);
+    } else if (!this.welcomeSeen) {
       this.modal = 'welcome';
       this.focusDialog = true;
     }
@@ -458,7 +526,7 @@ export class MmmmApp {
     // A new deploy loads between games: never inside a room, and never over
     // an open dialog unless the tab is in the background.
     this.updates = watchForUpdates({
-      canReload: () => !this.active && (document.hidden || this.modal === null),
+      canReload: () => !this.active && !this.practice && (document.hidden || this.modal === null),
       onAvailable: () => {
         if (this.active) this.showNotice('A new version is ready. It loads when you leave the room.');
       },
@@ -650,6 +718,7 @@ export class MmmmApp {
       this.advanceGame();
       this.maybeRefreshRoom();
     }
+    if (this.practice) this.tickPractice();
     this.audio?.tick();
     if (this.now - this.lastRosterTick >= ROSTER_INTERVAL_MS && this.active && !this.active.dead) {
       this.lastRosterTick = this.now;
@@ -662,6 +731,11 @@ export class MmmmApp {
     this.maybeJoinInvitedRoom();
     this.maybeRejoinRoom();
     this.maybeAutoEnterRoom();
+    if (this.holdRoomForInvite && this.active && !this.active.dead) {
+      this.holdRoomForInvite = false;
+      this.inviteHoldRoomId = this.active.config.roomId;
+      this.dirty = true;
+    }
     this.maybeAutoMoveRoom();
     if (this.now - this.lastGraphTick >= 1_000) {
       this.lastGraphTick = this.now;
@@ -678,6 +752,10 @@ export class MmmmApp {
   }
 
   private updateClock(): void {
+    if (this.practice) {
+      this.updatePracticeClock();
+      return;
+    }
     const timer = this.root.querySelector<HTMLElement>('[data-room-timer]');
     const game = this.active?.game;
     if (timer && game) {
@@ -2696,7 +2774,7 @@ export class MmmmApp {
   private maybeJoinInvitedRoom(): void {
     const inviter = this.invitedBy;
     if (!inviter) return;
-    if (this.modal) {
+    if (this.modal || this.practice) {
       this.inviteDeadline = Math.max(this.inviteDeadline, this.now + INVITE_WAIT_MS);
       return;
     }
@@ -2766,7 +2844,7 @@ export class MmmmApp {
 
   private maybeRejoinRoom(): void {
     const roomId = this.savedRoomId;
-    if (!roomId || this.active || this.modal || this.invitedBy) return;
+    if (!roomId || this.active || this.modal || this.invitedBy || this.practice) return;
     const room = this.rooms.get(roomId);
     if (!room) {
       if (this.now < this.rejoinDeadline) return;
@@ -2798,7 +2876,7 @@ export class MmmmApp {
   }
 
   private maybeAutoEnterRoom(): void {
-    if (this.active || this.modal || this.autoEntered || this.createDismissed) return;
+    if (this.active || this.practice || this.modal || this.autoEntered || this.createDismissed) return;
     if (this.autoEntryDisabled || this.savedRoomId || this.invitedBy) return;
     if (this.now - this.discoveryAt < CREATE_DISCOVERY_MS) return;
     this.autoEntered = true;
@@ -3118,11 +3196,13 @@ export class MmmmApp {
       return;
     }
     if (action === 'close-dialog') {
-      for (const key of ['connections', 'pair-records', 'being-records']) this.listLimits.delete(key);
+      for (const key of ['connections', 'pair-records', 'being-records', 'bot-records']) this.listLimits.delete(key);
       this.modal = null;
       this.selectedRoomId = null;
       this.selectedBeingId = null;
       this.selectedPair = null;
+      this.selectedBot = null;
+      this.selectedWarmup = null;
       this.recordView = null;
       this.graphDirty = true;
       this.render();
@@ -3134,6 +3214,14 @@ export class MmmmApp {
     }
     if (action === 'open-being') {
       this.openBeing(id);
+      return;
+    }
+    if (action === 'open-bot-connection' || action === 'open-warmup') {
+      if (action === 'open-bot-connection') this.selectedBot = id;
+      else this.selectedWarmup = Number(id);
+      this.modal = action === 'open-bot-connection' ? 'bot-connection' : 'warmup';
+      this.focusDialog = true;
+      this.render();
       return;
     }
     if (action === 'open-connection') {
@@ -3193,6 +3281,29 @@ export class MmmmApp {
       void this.inviteFriend();
       return;
     }
+    if (action === 'practice-start') {
+      if (this.modal) this.modal = null;
+      this.beginPractice(this.active ? 'waiting' : 'replay');
+      return;
+    }
+    if (action === 'practice-next') {
+      if (!this.practice) return;
+      continuePractice(this.practice, this.now);
+      this.afterPracticeStep();
+      return;
+    }
+    if (action === 'practice-play-real' || action === 'leave-practice') {
+      this.endPractice(action === 'practice-play-real' ? 'play-real' : 'left');
+      return;
+    }
+    if (action === 'practice-invite') {
+      void this.inviteFromPractice();
+      return;
+    }
+    if (action === 'save-game') {
+      void this.saveGame();
+      return;
+    }
     if (action === 'show-map') {
       event.preventDefault();
       if (this.active) this.roomMinimized = true;
@@ -3228,10 +3339,9 @@ export class MmmmApp {
       }
       return;
     }
-    if (action === 'welcome-next' || action === 'welcome-back') {
-      this.welcomeStep = Math.max(0, Math.min(WELCOME_STEPS - 1, this.welcomeStep + (action === 'welcome-next' ? 1 : -1)));
-      this.dialogKey = '';
-      this.render();
+    if (action === 'welcome-practice') {
+      this.dismissWelcome();
+      this.beginPractice('help');
       return;
     }
     if (action === 'leave-room') {
@@ -3323,6 +3433,10 @@ export class MmmmApp {
     if (form.dataset.form === 'seal-word') {
       const word = String(new FormData(form).get('word') ?? '');
       void this.sealWord(word);
+      return;
+    }
+    if (form.dataset.form === 'practice-word') {
+      this.sendPractice(String(new FormData(form).get('word') ?? ''));
     }
   };
 
@@ -3341,8 +3455,621 @@ export class MmmmApp {
     this.render();
   };
 
+  /**
+   * Start a local practice game against bots. Practice holds no room: a
+   * waiting room is left first, and automatic entry waits until it ends.
+   */
+  private beginPractice(source: 'first-visit' | 'waiting' | 'replay' | 'help', render = true): void {
+    if (this.active) this.leaveRoom(false);
+    const now = Date.now();
+    this.now = now;
+    this.practice = startPractice(now, Math.random, firstWordsFor(navigator.language));
+    this.practiceAiFailures = 0;
+    // Round 1 needs no model: the board is empty, and the bots draw their first
+    // words at random from the built-in list so every warm-up opens differently.
+    this.practiceAskedRound = 1;
+    this.practiceSource = source;
+    this.practiceSealedCount = 0;
+    this.practiceLoggedRounds = 0;
+    this.practiceStatsSaved = false;
+    this.modal = null;
+    this.roomMinimized = false;
+    this.dirty = true;
+    posthog.capture('practice_started', { source });
+    if (render) {
+      const roomView = this.root.querySelector<HTMLElement>('[data-region="room"]');
+      if (roomView) roomView.scrollTop = 0;
+      this.render();
+    }
+  }
+
+  private tickPractice(): void {
+    const practice = this.practice;
+    if (!practice) return;
+    if (advancePractice(practice, this.now) !== 'none') {
+      this.afterPracticeStep();
+      return;
+    }
+    const sealed = practiceSealed(practice, this.now);
+    if (sealed !== this.practiceSealedCount) {
+      this.practiceSealedCount = sealed;
+      this.dirty = true;
+    }
+  }
+
+  /** Log new reveals and the end of practice, then redraw. */
+  private afterPracticeStep(): void {
+    const practice = this.practice;
+    if (!practice) return;
+    const view = `${practice.phase}:${practice.round}`;
+    if (view !== this.practiceView) {
+      this.practiceView = view;
+      // A new screen starts at its top: on a phone the input or the words would
+      // otherwise sit below the fold wherever the last screen was scrolled to.
+      if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+    if (practice.phase === 'think' && practice.round > this.practiceAskedRound) {
+      this.practiceAskedRound = practice.round;
+      void this.requestPracticeWords(practice);
+    }
+    while (this.practiceLoggedRounds < practice.rounds.length) {
+      const round = practice.rounds[this.practiceLoggedRounds]!;
+      this.practiceLoggedRounds += 1;
+      posthog.capture('practice_round', {
+        source: this.practiceSource,
+        round: round.round,
+        sent: round.words.has(PRACTICE_SELF),
+        ai: Boolean(round.ai),
+        points: round.result?.scores.get(PRACTICE_SELF)?.points ?? 0,
+      });
+      if (practice.firstMatchRound === round.round) {
+        posthog.capture('practice_first_match', { source: this.practiceSource, round: round.round });
+      }
+    }
+    if (practice.phase === 'done' && !this.practiceStatsSaved) {
+      this.practiceStatsSaved = true;
+      const winner = practiceWinner(practice);
+      const points = practice.totals.get(PRACTICE_SELF) ?? 0;
+      this.savePracticeLog(practice);
+      posthog.capture('practice_finished', {
+        source: this.practiceSource,
+        rounds: practice.rounds.length,
+        matched: practice.firstMatchRound > 0,
+        won: winner === PRACTICE_SELF,
+        points,
+        ai_rounds: practice.rounds.filter((round) => round.ai).length,
+      });
+    }
+    this.practiceSealedCount = practiceSealed(practice, this.now);
+    this.dirty = true;
+    this.render();
+  }
+
+  /**
+   * Ask the seed's model what the bots should write this round. The rule-based
+   * words already planned stay if the answer is slow, refused, or missing.
+   */
+  private async requestPracticeWords(practice: PracticeState): Promise<void> {
+    if (this.practiceAiOff) return;
+    const round = practice.round;
+    // The player has 20 s; the bots hold their words up to 10 s for the model,
+    // with one retry inside that time if a request fails.
+    awaitBotWords(practice);
+    const deadline = Date.now() + 10_000;
+    const body = JSON.stringify({ rounds: practiceHistory(practice), language: navigator.language });
+    try {
+      for (let attempt = 1; attempt <= 2 && Date.now() < deadline - 1_000; attempt += 1) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), deadline - Date.now());
+        try {
+          const response = await fetch(practiceWordsUrl(), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+            signal: controller.signal,
+          });
+          if (response.status === 503 || response.status === 404) {
+            this.practiceAiOff = true;
+            return;
+          }
+          // A rate limit is temporary: this round uses the emergency words.
+          if (response.status === 429) return;
+          if (!response.ok) throw new Error(`practice words ${response.status}`);
+          const words = (await response.json()) as { pip?: unknown; juno?: unknown; pipWhy?: unknown; junoWhy?: unknown };
+          if (typeof words.pip !== 'string' || typeof words.juno !== 'string') throw new Error('bad words');
+          this.practiceAiFailures = 0;
+          if (this.practice === practice) {
+            const why = (value: unknown): string => (typeof value === 'string' ? value.slice(0, 60) : '');
+            applyBotWords(practice, round, { pip: words.pip, juno: words.juno, pipWhy: why(words.pipWhy), junoWhy: why(words.junoWhy) }, Date.now());
+          }
+          return;
+        } catch (error) {
+          console.warn(`practice words: attempt ${attempt} failed`, error);
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }
+      this.practiceAiFailures += 1;
+      if (this.practiceAiFailures >= 3) this.practiceAiOff = true;
+    } finally {
+      releaseBotWords(practice, round, Date.now());
+    }
+  }
+
+  private sendPractice(input: string): void {
+    const practice = this.practice;
+    if (!practice) return;
+    const word = sendPracticeWord(practice, input);
+    if (!word) {
+      if (practice.phase === 'think' && !practice.current.words.has(PRACTICE_SELF)) {
+        this.showNotice('Write one word: letters or numbers, no spaces.');
+      }
+      return;
+    }
+    posthog.capture('practice_word_sent', { source: this.practiceSource, round: practice.round });
+    this.practiceSealedCount = practiceSealed(practice, this.now);
+    this.dirty = true;
+    this.render();
+  }
+
+  /**
+   * Leave practice. "Play with real people" hands over to automatic entry;
+   * the back button returns to the lobby without joining anything.
+   */
+  /**
+   * Keep a warm-up on the player's card: once when it finishes, or when the
+   * player leaves it early after sending at least one word.
+   */
+  private savePracticeLog(practice: PracticeState): void {
+    if (this.practiceStatsSaved) return;
+    if (!practice.rounds.some((round) => round.words.has(PRACTICE_SELF))) return;
+    this.practiceStatsSaved = true;
+    this.practiceGames = savePracticeGame(summarizePractice(practice, Date.now()));
+    this.practiceStats = practiceStatsOf(this.practiceGames);
+  }
+
+  private endPractice(reason: 'play-real' | 'left'): void {
+    const practice = this.practice;
+    if (!practice) return;
+    this.savePracticeLog(practice);
+    posthog.capture('practice_ended', {
+      source: this.practiceSource,
+      reason,
+      rounds: practice.rounds.length,
+      matched: practice.firstMatchRound > 0,
+    });
+    this.practice = null;
+    this.welcomeSeen = true;
+    rememberWelcomeSeen();
+    if (reason === 'play-real') {
+      this.autoEntered = false;
+      this.createDismissed = false;
+    } else {
+      this.autoEntered = true;
+    }
+    this.dirty = true;
+    this.graphDirty = true;
+    this.render();
+  }
+
+  /**
+   * Keep the game past the ad. In-app browsers (Facebook, Instagram) lose the
+   * page when they close, so Android hands it to Chrome; elsewhere the link is
+   * shared or copied. The link skips practice next time.
+   */
+  private async saveGame(): Promise<void> {
+    const link = new URL('/mmmm/', window.location.origin);
+    link.searchParams.set('ref', SAVED_LINK_REF);
+    const url = link.toString();
+    const agent = navigator.userAgent;
+    const inApp = /FBAN|FBAV|FB_IAB|FBIOS|Instagram/iu.test(agent);
+    if (inApp && /Android/iu.test(agent)) {
+      posthog.capture('save_game', { method: 'open-chrome', in_app: inApp });
+      window.location.href =
+        `intent://${link.host}${link.pathname}${link.search}` +
+        `#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+      return;
+    }
+    const text = `MMMM: write one word, match minds. Play again here:\n${url}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'MMMM', text });
+        posthog.capture('save_game', { method: 'share', in_app: inApp });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      posthog.capture('save_game', { method: 'copy', in_app: inApp });
+      this.showNotice(
+        inApp
+          ? 'Link copied. Tap ••• and “Open in browser” to keep playing there.'
+          : 'Link copied. Bookmark it or send it to yourself.',
+      );
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      posthog.capture('save_game', { method: 'shown', in_app: inApp });
+      this.showNotice(`Save this link to play again: ${url}`);
+    }
+  }
+
+  private updatePracticeClock(): void {
+    const practice = this.practice;
+    if (!practice) return;
+    const timer = this.root.querySelector<HTMLElement>('[data-practice-timer]');
+    if (timer && practice.phase === 'think') {
+      const seconds = Math.max(0, Math.ceil((practice.thinkEnd - this.now) / 1000));
+      timer.innerHTML = `${seconds}<small>s</small>`;
+      timer.dataset.digits = String(String(seconds).length);
+      timer.classList.toggle('is-urgent', seconds <= 5);
+    }
+    const next = this.root.querySelector<HTMLElement>('[data-practice-countdown]');
+    if (next && practice.phase === 'result') {
+      next.textContent = `${Math.max(0, Math.ceil((practice.resultUntil - this.now) / 1000))}s`;
+    }
+  }
+
+  private practiceName(player: string): string {
+    if (player === PRACTICE_SELF) return 'You';
+    return PRACTICE_BOTS.find((bot) => bot.id === player)?.name ?? player;
+  }
+
+  private warmupResult(log: PracticeGameLog): string {
+    return !log.finished ? 'left early' : log.winner ? `${this.practiceName(log.winner)} won` : 'draw';
+  }
+
+  /** A past warm-up in a list: opens its rounds, read-only. */
+  private renderWarmupRow(log: PracticeGameLog): string {
+    return `
+                        <button class="mmmm-record-row" type="button" data-action="open-warmup" data-id="${log.endedAt}">
+                          <span>Warm-up · ${new Date(log.endedAt).toLocaleDateString()}</span>
+                          <span>${escapeHtml(this.warmupResult(log))} · ${log.points} pts</span>
+                        </button>`;
+  }
+
+  /** You and one bot, like a connection with a player: the warm-ups and the words you met on. */
+  private renderBotConnectionDialog(botId: string): string {
+    const shared = this.practiceStats.bots.get(botId) ?? { games: 0, rounds: 0, points: 0 };
+    const words = sharedPracticeWords(this.practiceGames, botId);
+    const games = [...this.practiceGames].reverse();
+    const self = this.mask!.humanId;
+    const name = this.practiceName(botId);
+    const tile = (value: number, label: string): string =>
+      `<div class="mmmm-stat-tile"><strong>${value}</strong><span>${label}</span></div>`;
+    return `
+      <div class="mmmm-dialog-backdrop" data-action="close-dialog">
+        <section class="mmmm-dialog mmmm-being-dialog mmmm-connection-dialog mmmm-card-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-connection-title">
+          <button class="mmmm-card-close" type="button" data-action="close-dialog" aria-label="close">${icon('plus')}</button>
+          <header class="mmmm-card-hero">
+            <div class="mmmm-connection-ends">
+              <button class="mmmm-connection-end" type="button" data-action="open-being" data-id="${escapeAttr(self)}">${this.renderAvatar(self, 'is-large')}<span class="mmmm-sr-only">You</span></button>
+              <span class="mmmm-connection-link" aria-hidden="true">${icon('sparkles')}</span>
+              <span class="mmmm-connection-end">${this.renderPracticeAvatar(botId, 'is-large')}</span>
+            </div>
+            <h2 class="mmmm-connection-title" id="mmmm-connection-title">You &amp; ${escapeHtml(name)}</h2>
+            <p class="mmmm-card-status">Practice bot${games[0] ? ` · last warm-up ${new Date(games[0].endedAt).toLocaleDateString()}` : ''}</p>
+          </header>
+          <div class="mmmm-stat-tiles">
+            ${tile(shared.games, 'warm-ups')}${tile(shared.rounds, 'matched rounds')}${tile(shared.points, 'shared points')}
+          </div>
+          <section class="mmmm-card-section">
+            <h3 class="mmmm-card-label">shared words <span>${words.length}</span></h3>
+            ${
+              words.length === 0
+                ? '<p class="mmmm-empty-card">Words you both wrote in the same round will show up here.</p>'
+                : `<ul class="mmmm-shared-words">${words
+                    .slice(0, 12)
+                    .map(
+                      (entry) => `
+                        <li class="mmmm-shared-word">
+                          <bdi>${escapeHtml(entry.word)}</bdi>
+                          <span class="mmmm-shared-word-count">${entry.rounds} ${entry.rounds === 1 ? 'round' : 'rounds'}</span>
+                        </li>`,
+                    )
+                    .join('')}</ul>`
+            }
+          </section>
+          <section class="mmmm-card-section">
+            <h3 class="mmmm-card-label">warm-ups together <span>${games.length}</span></h3>
+            <div class="mmmm-record-list">${games.slice(0, this.listLimit('bot-records')).map((log) => this.renderWarmupRow(log)).join('')}</div>
+            ${this.renderShowMore('bot-records', games.length)}
+            <p class="mmmm-muted mmmm-practice-note">Warm-ups are kept on this device only.</p>
+            <button class="mmmm-button is-ghost mmmm-card-warmup" type="button" data-action="practice-start">${icon('play')}New warm-up</button>
+          </section>
+        </section>
+      </div>
+    `;
+  }
+
+  /** A past warm-up, round by round. Read-only: playing again always starts a new one. */
+  private renderWarmupDialog(endedAt: number): string {
+    const log = this.practiceGames.find((entry) => entry.endedAt === endedAt);
+    if (!log) return '';
+    const [pip, juno] = PRACTICE_BOTS as [PracticeBot, PracticeBot];
+    const cell = (who: string, word: string | null, met: boolean): string =>
+      `<span class="mmmm-warmup-word ${met ? 'is-match' : ''}"><small>${escapeHtml(who)}</small><bdi>${word ? escapeHtml(word) : '—'}</bdi></span>`;
+    return `
+      <div class="mmmm-dialog-backdrop" data-action="close-dialog">
+        <section class="mmmm-dialog mmmm-card-dialog mmmm-warmup-dialog" role="dialog" aria-modal="true" aria-labelledby="mmmm-warmup-title">
+          <button class="mmmm-card-close" type="button" data-action="close-dialog" aria-label="close">${icon('plus')}</button>
+          <header class="mmmm-warmup-head">
+            <p class="mmmm-eyebrow">warm-up · ${new Date(log.endedAt).toLocaleDateString()}</p>
+            <h2 id="mmmm-warmup-title">${escapeHtml(capitalize(this.warmupResult(log)))}</h2>
+            <p class="mmmm-muted">You scored ${log.points} ${log.points === 1 ? 'point' : 'points'} in ${log.rounds} ${log.rounds === 1 ? 'round' : 'rounds'}.</p>
+          </header>
+          ${
+            log.history.length === 0
+              ? '<p class="mmmm-empty-card">The words of this warm-up were not kept.</p>'
+              : `<ol class="mmmm-warmup-rounds">${log.history
+                  .map((round, index) => {
+                    const words = [round.you, round.pip, round.juno];
+                    const met = (word: string | null): boolean => Boolean(word) && words.filter((other) => other === word).length > 1;
+                    return `<li><span class="mmmm-warmup-index">${index + 1}</span>${cell('You', round.you, met(round.you))}${cell(pip.name, round.pip, met(round.pip))}${cell(juno.name, round.juno, met(round.juno))}</li>`;
+                  })
+                  .join('')}</ol>`
+          }
+          <button class="mmmm-button mmmm-card-warmup" type="button" data-action="practice-start">${icon('play')}New warm-up</button>
+        </section>
+      </div>
+    `;
+  }
+
+  private renderPracticeAvatar(player: string, size = ''): string {
+    if (player === PRACTICE_SELF) return this.renderAvatar(this.mask!.humanId, size);
+    const bot = PRACTICE_BOTS.find((entry) => entry.id === player);
+    return `<span class="mmmm-avatar ${size}" style="--hue: ${bot?.hue ?? 200}; --avatar-bg: ${avatarColor(player)}" aria-hidden="true"><span class="mmmm-avatar-glyph">${escapeHtml(bot?.emoji ?? '🤖')}</span></span>`;
+  }
+
+  private renderPractice(container: HTMLElement | null): void {
+    const practice = this.practice;
+    if (!container || !practice) return;
+    morphHtml(container, `
+      <div class="mmmm-room-head" data-practice>
+        <button class="mmmm-back" type="button" data-action="leave-practice" aria-label="leave practice">${icon('chevron-left')}</button>
+        <span class="mmmm-room-badge is-head" style="--avatar-bg: ${avatarColor('practice', 3)}" aria-hidden="true"><span class="mmmm-avatar-glyph">🤖</span></span>
+        <div class="mmmm-room-head-copy">
+          <h1>Warm-up</h1>
+          <p class="mmmm-room-sub"><span>${icon('users')}you + 2 bots</span><span>${icon('trophy')}then real people</span></p>
+        </div>
+        <button class="mmmm-button is-ghost mmmm-practice-save" type="button" data-action="save-game" aria-label="save game for later">${icon('share-2')}<span class="mmmm-practice-save-label">Save</span></button>
+      </div>
+      ${practice.phase === 'done' ? this.renderPracticeDone(practice) : this.renderPracticeRound(practice)}
+    `);
+  }
+
+  private renderPracticeRound(practice: PracticeState): string {
+    const players = practicePlayers();
+    const scores = `
+      <p class="mmmm-section-label">Points</p>
+      <ol class="mmmm-score-list">
+        ${players
+          .map((player) => ({ player, total: practice.totals.get(player) ?? 0 }))
+          .sort((left, right) => right.total - left.total)
+          .map(({ player, total }, index) => `<li class="${player === PRACTICE_SELF ? 'is-winner' : ''}"><span class="mmmm-rank">${index + 1}</span>${this.renderPracticeAvatar(player)}<span class="mmmm-score-name">${escapeHtml(this.practiceName(player))}${player === PRACTICE_SELF ? '' : '<small class="mmmm-bot-tag"> · bot</small>'}${this.renderPracticeStatus(practice, player)}</span><strong>${total}</strong></li>`)
+          .join('')}
+      </ol>`;
+    let body: string;
+    if (practice.phase === 'think') {
+      const seconds = Math.max(0, Math.ceil((practice.thinkEnd - this.now) / 1000));
+      const mine = practice.current.words.get(PRACTICE_SELF);
+      const slot = mine
+        ? `
+          <div class="mmmm-answer-slot mmmm-sealed">
+            <span class="mmmm-sealed-label">Your word</span>
+            <bdi class="mmmm-sealed-word ${mine.length > 10 ? 'is-long' : ''}">${escapeHtml(mine)}</bdi>
+            <strong>${icon('check')}Word sent</strong>
+          </div>`
+        : `
+          <form class="mmmm-answer-slot mmmm-seal-form" data-form="practice-word">
+            <label class="mmmm-sr-only" for="mmmm-practice-word">Write one word</label>
+            <div class="mmmm-seal-row">
+              <input id="mmmm-practice-word" name="word" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="send" placeholder="your word" />
+              <button class="mmmm-button" type="submit">${icon('send')}Send</button>
+            </div>
+          </form>`;
+      const sub =
+        practice.round === 1
+          ? 'Any word. Same word as someone? You both score.'
+          : 'A new word that links the last round. Where will minds meet?';
+      body = `
+        <div class="mmmm-round-head is-think">
+          <span class="mmmm-timer ${seconds <= 5 ? 'is-urgent' : ''}" data-practice-timer data-digits="${String(seconds).length}">${seconds}<small>s</small></span>
+          <div class="mmmm-round-copy">
+            <p class="mmmm-eyebrow">warm-up · round ${practice.round}</p>
+            <h2>Write one word</h2>
+            <p class="mmmm-round-sub">${escapeHtml(sub)}</p>
+          </div>
+        </div>
+        ${slot}
+        <div class="mmmm-round-status">
+          ${this.renderSealedCount(practiceSealed(practice, this.now), players.length)}
+          <span>Hidden until the reveal</span>
+        </div>
+        ${this.renderPracticeLastRound(practice)}
+      `;
+    } else {
+      const last = practice.rounds[practice.rounds.length - 1]!;
+      const result = last.result!;
+      const finished = practiceFinished(practice);
+      const left = Math.max(0, Math.ceil((practice.resultUntil - this.now) / 1000));
+      body = `
+        <div class="mmmm-round-head is-result">
+          <div class="mmmm-round-copy">
+            <p class="mmmm-eyebrow">warm-up · round ${last.round}</p>
+            <h2>The words are in</h2>
+          </div>
+        </div>
+        ${this.renderPracticeBanner(result)}
+        <div class="mmmm-reveal-grid">
+          ${players.map((player) => {
+            const word = last.words.get(player);
+            const points = result.scores.get(player)?.points ?? 0;
+            return `
+              <article class="mmmm-reveal ${word ? '' : 'is-missing'} ${points > 0 ? 'is-match' : ''}">
+                ${this.renderPracticeAvatar(player)}
+                <div class="mmmm-reveal-copy">
+                  <span class="mmmm-reveal-who">${escapeHtml(this.practiceName(player))}${player === PRACTICE_SELF ? '' : '<small class="mmmm-bot-tag"> · bot</small>'}</span>
+                  <strong>${word ? `<bdi>${escapeHtml(word)}</bdi>` : 'lost in thought'}</strong>
+                  ${this.practiceShowWhy && last.why?.get(player) ? `<small class="mmmm-bot-why">${escapeHtml(last.why.get(player)!)}</small>` : ''}
+                </div>
+                <span class="mmmm-reveal-points">
+                  ${points > 0 ? `<b>+${points}</b>` : ''}
+                </span>
+              </article>`;
+          }).join('')}
+        </div>
+        <p class="mmmm-practice-tip">${escapeHtml(practiceTip(practice))}</p>
+        <div class="mmmm-waiting-actions">
+          <button class="mmmm-button" type="button" data-action="practice-next">${icon(finished ? 'trophy' : 'arrow-right')}${finished ? 'See who won' : 'Next round'}${practice.idle || finished ? '' : ` <small class="mmmm-next-in" data-practice-countdown>${left}s</small>`}</button>
+        </div>
+      `;
+    }
+    return `
+      <div class="mmmm-room-layout is-${practice.phase === 'think' ? 'think' : 'result'}" data-practice-layout>
+        <div class="mmmm-room-stage">${body}${this.renderPracticeInvite()}</div>
+        <aside class="mmmm-room-aside"><div class="mmmm-game-meta">${scores}</div></aside>
+      </div>
+    `;
+  }
+
+  private renderPracticeBanner(result: RoundResult): string {
+    const groups = result.groups.filter((group) => group.players.length > 1);
+    if (groups.length === 0) {
+      return '';
+    }
+    const mine = groups.find((group) => group.players.includes(PRACTICE_SELF));
+    const group = mine ?? groups[0]!;
+    const others = group.players.filter((player) => player !== PRACTICE_SELF).map((player) => this.practiceName(player));
+    const who = mine
+      ? `You and ${listNames(others)} both wrote`
+      : `${listNames(group.players.map((player) => this.practiceName(player)))} matched on`;
+    const perLetter = group.players.length - 1;
+    return `
+      <div class="mmmm-match-banner ${mine ? 'is-mine' : ''}">
+        <p class="mmmm-match-kicker">${mine ? "It's a match!" : 'A match!'}</p>
+        <p class="mmmm-match-who">${escapeHtml(who)}</p>
+        ${this.renderLetterTiles(group.word, perLetter)}
+        <p class="mmmm-match-score"><b>+${group.pointsEach}</b><span>points each<small>${perLetter === 1 ? 'one point' : `${perLetter} points`} per letter</small></span></p>
+      </div>
+    `;
+  }
+
+  private renderPracticeLastRound(practice: PracticeState): string {
+    const last = practice.rounds[practice.rounds.length - 1];
+    if (!last) return '';
+    return `
+      <section class="mmmm-last-round" aria-label="last round">
+        <p class="mmmm-section-label">Last round</p>
+        <ul class="mmmm-last-list">
+          ${practicePlayers()
+            .filter((player) => last.words.has(player))
+            .map((player) => {
+              const points = last.result?.scores.get(player)?.points ?? 0;
+              return `
+              <li class="${points > 0 ? 'is-match' : ''}">
+                ${this.renderPracticeAvatar(player, 'is-small')}
+                <span class="mmmm-last-copy">
+                  <span class="mmmm-last-name">${escapeHtml(this.practiceName(player))}</span>
+                  <bdi class="mmmm-last-word">${escapeHtml(last.words.get(player)!)}</bdi>
+                </span>
+                ${points > 0 ? `<b class="mmmm-last-points">+${points}</b>` : ''}
+              </li>`;
+            })
+            .join('')}
+        </ul>
+        <p class="mmmm-last-hint">${icon('lightbulb')}<span>Everyone sees these words. Use them to guess what the others will write.</span></p>
+      </section>
+    `;
+  }
+
+  /**
+   * Share an invite link, then leave the warm-up for a real room that waits for
+   * the friend. The link names this player, so it finds whichever room they sit in.
+   */
+  private async inviteFromPractice(): Promise<void> {
+    posthog.capture('practice_invite', { source: this.practiceSource, round: this.practice?.round ?? 0 });
+    this.holdRoomForInvite = true;
+    this.endPractice('play-real');
+    await this.inviteFriend();
+  }
+
+  /** "typing…" until a bot has sent its word this round, then "sent". */
+  private renderPracticeStatus(practice: PracticeState, player: string): string {
+    if (practice.phase !== 'think' || player === PRACTICE_SELF) return '';
+    const plan = practice.planned.get(player);
+    const sent = Boolean(plan && !practice.awaitingWords && plan.at <= this.now);
+    return sent
+      ? `<small class="mmmm-bot-status is-sent">${icon('check')}sent</small>`
+      : '<small class="mmmm-bot-status is-typing">typing<span>.</span><span>.</span><span>.</span></small>';
+  }
+
+  /**
+   * The page's goal: the real game is with people. Invite a friend (the link
+   * brings them to this player's table), or join whoever is online now.
+   */
+  private renderPracticeInvite(final = false): string {
+    const online = this.onlineBeingCount() - 1;
+    const live = online > 0
+      ? `<p class="mmmm-practice-online"><span class="mmmm-live-dot" aria-hidden="true"></span>${online} ${online === 1 ? 'player' : 'players'} online now</p>`
+      : '';
+    if (!final) {
+      return `
+      <section class="mmmm-practice-invite is-compact" aria-label="play with people">
+        <p class="mmmm-practice-invite-title">Real games are with people${online > 0 ? ` <span class="mmmm-practice-online"><span class="mmmm-live-dot" aria-hidden="true"></span>${online} online</span>` : ''}</p>
+        <div class="mmmm-practice-invite-row">
+          <button class="mmmm-button is-ghost" type="button" data-action="practice-invite">${icon('user-plus')}Invite</button>
+          <button class="mmmm-button is-ghost" type="button" data-action="practice-play-real">${icon('users')}Find players</button>
+        </div>
+      </section>
+    `;
+    }
+    return `
+      <section class="mmmm-practice-invite is-final" aria-label="play with people">
+        <p class="mmmm-practice-invite-title">${final ? 'Now play it for real' : 'Real games are with people'}</p>
+        <p class="mmmm-practice-invite-copy">Invite a friend: your link brings them straight to your table. No sign-up for them either.</p>
+        ${live}
+        <div class="mmmm-waiting-actions">
+          <button class="mmmm-button" type="button" data-action="practice-invite">${icon('user-plus')}Invite a friend</button>
+          <button class="mmmm-button is-ghost" type="button" data-action="practice-play-real">${icon('users')}${online > 0 ? 'Join a live room' : 'Find a room'}</button>
+        </div>
+      </section>
+    `;
+  }
+
+  /** The end of a practice game: who won, the rules now that the player has felt them, and the way on. */
+  private renderPracticeDone(practice: PracticeState): string {
+    const winner = practiceWinner(practice);
+    const points = practice.totals.get(PRACTICE_SELF) ?? 0;
+    const won = winner === PRACTICE_SELF;
+    const title = won ? 'You win the warm-up!' : winner ? `${this.practiceName(winner)} wins the warm-up` : "It's a draw!";
+    const stats = this.practiceStats;
+    return `
+      <div class="mmmm-final mmmm-practice-done">
+        <div class="mmmm-winner">
+          <span class="mmmm-trophy">${icon('trophy')}</span>
+          ${winner ? this.renderPracticeAvatar(winner, 'is-hero') : ''}
+          <h2>${escapeHtml(title)}</h2>
+          <p>You scored ${points} in ${practice.rounds.length} rounds</p>
+        </div>
+        <p class="mmmm-section-label">Final scores</p>
+        <ol class="mmmm-score-list">
+          ${practicePlayers()
+            .map((player) => ({ player, total: practice.totals.get(player) ?? 0 }))
+            .sort((left, right) => right.total - left.total)
+            .map(({ player, total }, index) => `<li class="${player === winner ? 'is-winner' : ''}"><span class="mmmm-rank">${index + 1}</span>${this.renderPracticeAvatar(player)}<span class="mmmm-score-name">${escapeHtml(this.practiceName(player))}${player === PRACTICE_SELF ? '' : '<small class="mmmm-bot-tag"> · bot</small>'}</span><strong>${total}</strong></li>`)
+            .join('')}
+        </ol>
+        <p class="mmmm-muted">Your warm-ups: ${stats.games} · wins ${stats.wins} · best ${stats.best} points</p>
+        <ol class="mmmm-welcome-steps is-compact">
+          <li><span class="mmmm-step-badge is-sky">${icon('pencil')}</span><div><strong>One word, all at once</strong><span>No question. Words stay hidden until the reveal.</span></div></li>
+          <li><span class="mmmm-step-badge is-mint">${icon('eye')}</span><div><strong>A new word each round</strong><span>Look at the last round and write what links it.</span></div></li>
+          <li><span class="mmmm-step-badge is-gold">${icon('sparkles')}</span><div><strong>Match to score</strong><span>Same word as someone: a point per letter. First to ${PRACTICE_TARGET} wins.</span></div></li>
+        </ol>
+        ${this.renderPracticeInvite(true)}
+        <button class="mmmm-text-link" type="button" data-action="practice-start">${icon('refresh-cw')} Warm up again ›</button>
+      </div>
+    `;
+  }
+
   private openWelcome(): void {
-    this.welcomeStep = 0;
     this.modal = 'welcome';
     this.focusDialog = true;
     this.render();
@@ -3575,7 +4302,8 @@ export class MmmmApp {
     const landing = this.root.querySelector<HTMLElement>('[data-region="landing"]');
     const room = this.root.querySelector<HTMLElement>('[data-region="room"]');
     const drawerTab = this.root.querySelector<HTMLButtonElement>('[data-region="drawer-tab"]');
-    const playing = Boolean(this.active);
+    const practicing = Boolean(this.practice) && !this.active;
+    const playing = Boolean(this.active) || practicing;
     const minimized = playing && this.roomMinimized;
     app?.classList.toggle('is-playing', playing);
     main?.classList.toggle('is-playing', playing);
@@ -3590,7 +4318,7 @@ export class MmmmApp {
     app?.classList.toggle('is-room-history', playing && this.roomPage === 'history');
     if (room) room.hidden = !playing;
     if (drawerTab) {
-      drawerTab.hidden = !playing;
+      drawerTab.hidden = !playing || practicing;
       drawerTab.setAttribute('aria-expanded', String(playing && !this.roomMinimized));
       drawerTab.setAttribute(
         'aria-label',
@@ -3602,7 +4330,8 @@ export class MmmmApp {
     this.graph?.setVisible(this.mapVisible());
     const focus = captureFocus();
     const roomScroll = room?.scrollTop ?? 0;
-    if (playing) this.renderRoom(room);
+    if (practicing) this.renderPractice(room);
+    else if (playing) this.renderRoom(room);
     this.renderLanding();
     if (room) room.hidden = !playing || this.roomMinimized;
     if (playing && room) {
@@ -3659,7 +4388,7 @@ export class MmmmApp {
       <div class="mmmm-home-head">
         <div>
           <h2 class="mmmm-home-title">${greeting}</h2>
-          <p class="mmmm-online" role="status" aria-live="polite"><strong>${online}</strong> ${online === 1 ? 'person' : 'people'} online now</p>
+          <p class="mmmm-online" role="status" aria-live="polite">${online > 1 ? `<strong>${online - 1}</strong> ${online === 2 ? 'player' : 'players'} online now` : 'No one else online yet'}</p>
         </div>
         <button class="mmmm-home-avatar" type="button" data-action="open-being" data-id="${escapeAttr(this.mask!.humanId)}" aria-label="your card" title="Your card">${this.renderAvatar(this.mask!.humanId, 'is-medium')}</button>
       </div>
@@ -3832,6 +4561,7 @@ export class MmmmApp {
             <button class="mmmm-button" type="button" data-action="invite">${icon('share-2')}Invite a friend</button>
             <button class="mmmm-button is-ghost" type="button" data-action="toggle-room-drawer">${icon('search')}See other rooms</button>
           </div>
+          ${room.confirmed.length < 2 ? `<button class="mmmm-text-link" type="button" data-action="practice-start">🤖 Nobody here yet? Warm up with practice bots ›</button>` : ''}
         </div>
         ${audio}
         </div>
@@ -4575,84 +5305,36 @@ export class MmmmApp {
       .join('');
   }
 
+  /**
+   * The "?" sheet: one screen, no steps. Rules, a button straight into a
+   * warm-up, and the example clips folded away for whoever wants them.
+   */
   private renderWelcomeDialog(): string {
-    const self = this.mask!.humanId;
-    const words = idToWords(self);
-    const step = this.welcomeStep;
-    const progress = Array.from({ length: WELCOME_STEPS }, (_, index) =>
-      `<span class="${index <= step ? 'is-done' : ''}"></span>`,
-    ).join('');
-    const page = (index: number, body: string, cta: string, small: string): string => `
-      <div class="mmmm-welcome-step" ${step === index ? '' : 'hidden'}>
-        <div class="mmmm-welcome-body">${body}</div>
-        <div class="mmmm-welcome-bottom">
-          ${cta}
-          <p class="mmmm-welcome-small">${small}</p>
-        </div>
-      </div>
-    `;
-    const next = (label: string, name: IconName = 'arrow-right'): string =>
-      `<button class="mmmm-button mmmm-welcome-cta" type="button" data-action="welcome-next">${icon(name)}${label}</button>`;
     return `
       <div class="mmmm-dialog-backdrop mmmm-welcome-backdrop" data-action="dismiss-welcome">
-        <section class="mmmm-dialog mmmm-welcome" data-step="${step}" role="dialog" aria-modal="true" aria-labelledby="mmmm-welcome-title" aria-describedby="mmmm-welcome-lead">
+        <section class="mmmm-dialog mmmm-welcome is-sheet" role="dialog" aria-modal="true" aria-labelledby="mmmm-welcome-title" aria-describedby="mmmm-welcome-lead">
           <div class="mmmm-welcome-top">
-            <button class="mmmm-welcome-back" type="button" data-action="welcome-back" aria-label="back" ${step > 0 ? '' : 'hidden'}>${icon('chevron-left')}</button>
-            <div class="mmmm-welcome-progress" aria-label="step ${step + 1} of ${WELCOME_STEPS}">${progress}</div>
-            <button class="mmmm-welcome-skip" type="button" data-action="dismiss-welcome" aria-label="close welcome">Skip</button>
+            <h2 class="mmmm-welcome-sheet-title" id="mmmm-welcome-title">How to play</h2>
+            <button class="mmmm-welcome-skip" type="button" data-action="dismiss-welcome" aria-label="close">Close</button>
           </div>
-
-          ${page(0, `
-            <div class="mmmm-welcome-hero" aria-hidden="true">
-              <div class="mmmm-hero-line is-left">
-                <span class="mmmm-avatar is-medium" style="--hue: 14">🦊</span>
-                <span class="mmmm-hero-bubble">TEA</span>
-              </div>
-              <div class="mmmm-hero-line is-right">
-                <span class="mmmm-hero-bubble">TEA</span>
-                <span class="mmmm-avatar is-medium" style="--hue: 205">🐼</span>
-              </div>
-              <span class="mmmm-hero-match">${icon('sparkles')}Match! +3 points each</span>
-            </div>
-            <header class="mmmm-welcome-head">
-              <p class="mmmm-welcome-badge">${icon('users')}Play with friends</p>
-              <h2 class="mmmm-welcome-name" id="mmmm-welcome-title">Great minds think alike?</h2>
-              <p class="mmmm-welcome-lead" id="mmmm-welcome-lead">
-                Everyone writes one word at the same time. Match someone and you both score.
-                That's it.
-              </p>
-            </header>
-          `, `<button class="mmmm-button mmmm-welcome-cta" type="button" data-action="welcome-next">${icon('play')}Get started</button>`, 'No sign-up. No passwords.')}
-
-          ${page(1, `
-            <section class="mmmm-welcome-how" aria-labelledby="mmmm-how-title">
-              <h3 id="mmmm-how-title">How to play</h3>
-              <ol class="mmmm-welcome-steps">
-                <li><span class="mmmm-step-badge is-sky">${icon('pencil')}</span><div><strong>Write one word</strong><span>Whatever comes to mind. You get at least 20 seconds.</span></div></li>
-                <li><span class="mmmm-step-badge is-gold">${icon('eye')}</span><div><strong>Reveal together</strong><span>Everyone's word appears at the same moment.</span></div></li>
-                <li><span class="mmmm-step-badge is-accent">${icon('sparkles')}</span><div><strong>Match to score</strong><span>Same word as someone? One point per letter for each match.</span></div></li>
-              </ol>
-            </section>
-          `, next('Got it'), 'Tap ? anytime to see this again.')}
-
-          ${page(2, `
-            <section class="mmmm-welcome-watch" aria-labelledby="mmmm-watch-title">
-              <h3 id="mmmm-watch-title">See it in action</h3>
-              <p class="mmmm-welcome-lead">Two short clips of people playing. Watch one, or skip ahead.</p>
+          <div class="mmmm-welcome-body">
+            <p class="mmmm-welcome-lead" id="mmmm-welcome-lead">Everyone writes one word at the same time. Match someone and you both score.</p>
+            <ol class="mmmm-welcome-steps">
+              <li><span class="mmmm-step-badge is-sky">${icon('pencil')}</span><div><strong>Write one word</strong><span>Anything. 20 seconds.</span></div></li>
+              <li><span class="mmmm-step-badge is-gold">${icon('eye')}</span><div><strong>Reveal, then link</strong><span>All words appear. Next, write what links them.</span></div></li>
+              <li><span class="mmmm-step-badge is-accent">${icon('sparkles')}</span><div><strong>Match to score</strong><span>A point per letter for each match.</span></div></li>
+            </ol>
+            <details class="mmmm-welcome-clips">
+              <summary>${icon('play')}Watch people play <small>2 short clips</small></summary>
               <div class="mmmm-video-grid">
                 ${WELCOME_SHORTS.map((short, index) => this.renderWelcomeShort(short, index)).join('')}
               </div>
-            </section>
-          `, next('Next'), 'Watching is optional.')}
-
-          ${page(3, `
-            <h3 class="mmmm-welcome-you-title" id="mmmm-you-title">This is you</h3>
-            <p class="mmmm-welcome-lead">No account needed. Your browser picked a name for you. It's how other players will know you.</p>
-            <section class="mmmm-welcome-you" aria-labelledby="mmmm-you-title">
-              ${this.renderAvatar(self, 'is-large')}
-              <strong class="mmmm-welcome-you-name">${escapeHtml(this.shortName(self))}</strong>
-            </section>
-          `, `<button class="mmmm-button mmmm-welcome-cta" type="button" data-action="dismiss-welcome">${icon('play')}Let's play</button>`, 'Your name stays on this device.')}
+            </details>
+          </div>
+          <div class="mmmm-welcome-bottom">
+            <button class="mmmm-button mmmm-welcome-cta" type="button" data-action="welcome-practice">${icon('play')}Try it now</button>
+            <p class="mmmm-welcome-small">A warm-up with 2 bots. No sign-up.</p>
+          </div>
         </section>
       </div>
     `;
@@ -4699,7 +5381,7 @@ export class MmmmApp {
       this.modal === 'room' && this.selectedRoomId
         ? this.records.find((record) => record.roomId === this.selectedRoomId)
         : undefined;
-    const key = !this.modal
+    const baseKey = !this.modal
       ? ''
       : this.modal === 'welcome'
         ? 'welcome'
@@ -4709,11 +5391,18 @@ export class MmmmApp {
             ? `being:${this.selectedBeingId ?? ''}:${this.worldOnline.has(this.selectedBeingId ?? '') ? 1 : 0}:${this.worldHistory.beings.get(this.selectedBeingId ?? '')?.games ?? 0}:${this.isBanned(this.selectedBeingId ?? '') ? 1 : 0}:${[...this.bans.keys()].join(',')}`
             : this.modal === 'connection' && this.selectedPair
               ? `connection:${this.selectedPair.a}|${this.selectedPair.b}:${pairStats?.games ?? 0}:${pairStats?.points ?? 0}:${pairStats?.rounds ?? 0}:${pairStats?.words.size ?? 0}`
+              : this.modal === 'bot-connection'
+                ? `bot-connection:${this.selectedBot ?? ''}:${this.practiceGames.length}`
+              : this.modal === 'warmup'
+                ? `warmup:${this.selectedWarmup ?? ''}`
               : this.modal === 'ban'
                 ? `ban:${this.selectedBeingId ?? ''}`
                 : this.modal === 'room'
                   ? `room:${this.selectedRoomId ?? ''}:${this.knownDeadRoom(this.selectedRoomId ?? '') ? 1 : 0}:${this.claims.get(this.selectedRoomId ?? '')?.size ?? 0}:${selectedRoomRecord?.digest ?? ''}:${selectedRoomRecord?.signatures.length ?? 0}`
                   : 'create';
+    // "Show more" grows a list without changing anything else, so the limits are part of the key.
+    const limits = [...this.listLimits].map(([list, shown]) => `${list}=${shown}`).join(',');
+    const key = baseKey && limits ? `${baseKey}|${limits}` : baseKey;
     if (key === this.dialogKey && (key !== '' || container.innerHTML === '')) return;
     this.dialogKey = key;
     if (!this.modal) {
@@ -4784,6 +5473,10 @@ export class MmmmApp {
       container.innerHTML = this.renderBeingDialog(this.selectedBeingId);
     } else if (this.modal === 'connection' && this.selectedPair) {
       container.innerHTML = this.renderConnectionDialog(this.selectedPair);
+    } else if (this.modal === 'bot-connection' && this.selectedBot) {
+      container.innerHTML = this.renderBotConnectionDialog(this.selectedBot);
+    } else if (this.modal === 'warmup' && this.selectedWarmup !== null) {
+      container.innerHTML = this.renderWarmupDialog(this.selectedWarmup);
     } else if (this.modal === 'ban' && this.selectedBeingId) {
       const beingId = this.selectedBeingId;
       container.innerHTML = `
@@ -4942,9 +5635,49 @@ export class MmmmApp {
           right.pair.lastPlayed - left.pair.lastPlayed,
       );
     const verification = this.verifications.get(beingId);
-    const games = stats?.games ?? 0;
-    const points = stats?.points ?? 0;
+    // Your own card counts warm-ups with the bots too; they live only in this browser.
+    const warmups = isSelf ? this.practiceStats : null;
+    const games = (stats?.games ?? 0) + (warmups?.games ?? 0);
+    const points = (stats?.points ?? 0) + (warmups?.points ?? 0);
     const rooms = stats?.rooms.size ?? 0;
+    const connectionRows = [
+      ...connections.map(({ other, pair }) => ({
+        points: pair.points,
+        last: pair.lastPlayed,
+        html: `
+                           <button class="mmmm-connection-row" type="button" data-action="open-connection" data-id="${escapeAttr(`${beingId}|${other}`)}">
+                             ${this.renderAvatar(other, 'is-small')}
+                             <span class="mmmm-connection-row-name">${escapeHtml(this.shortName(other))}</span>
+                             <span class="mmmm-connection-row-meta">${pair.points} pts · ${pair.rounds} ${pair.rounds === 1 ? 'round' : 'rounds'}</span>
+                           </button>`,
+      })),
+      ...[...(warmups?.bots ?? new Map<string, { games: number; rounds: number; points: number }>())]
+        .filter(([, shared]) => shared.points > 0)
+        .map(([bot, shared]) => ({
+          points: shared.points,
+          last: 0,
+          html: `
+                           <button class="mmmm-connection-row" type="button" data-action="open-bot-connection" data-id="${escapeAttr(bot)}">
+                             ${this.renderPracticeAvatar(bot, 'is-small')}
+                             <span class="mmmm-connection-row-name">${escapeHtml(this.practiceName(bot))}<small class="mmmm-bot-tag"> · bot</small></span>
+                             <span class="mmmm-connection-row-meta">${shared.points} pts · ${shared.rounds} ${shared.rounds === 1 ? 'round' : 'rounds'}</span>
+                           </button>`,
+        })),
+    ].sort((left, right) => right.points - left.points || right.last - left.last);
+    const gameRows = [
+      ...records.map((record) => ({
+        at: record.endedAt,
+        html: `
+                        <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
+                          <span>${escapeHtml(roomName(record.roomId))} · ${new Date(record.endedAt).toLocaleDateString()}</span>
+                          <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(record.winner === self ? 'You' : this.shortName(record.winner))} won` : 'draw'}</span>
+                        </button>`,
+      })),
+      ...(isSelf ? this.practiceGames : []).map((log) => ({
+        at: log.endedAt,
+        html: this.renderWarmupRow(log),
+      })),
+    ].sort((left, right) => right.at - left.at);
     const name = this.shortName(beingId);
     const status = isSelf ? "That's you" : online ? 'Online now' : 'Offline';
     const canBan =
@@ -4980,42 +5713,30 @@ export class MmmmApp {
             }
           </div>
           ${
-            connections.length === 0
+            connectionRows.length === 0
               ? ''
               : `<section class="mmmm-card-section">
-                   <h3 class="mmmm-card-label">connections <span>${connections.length}</span></h3>
+                   <h3 class="mmmm-card-label">connections <span>${connectionRows.length}</span></h3>
                    <div class="mmmm-connection-list">
-                     ${connections
+                     ${connectionRows
                        .slice(0, this.listLimit('connections'))
-                       .map(
-                         ({ other, pair }) => `
-                           <button class="mmmm-connection-row" type="button" data-action="open-connection" data-id="${escapeAttr(`${beingId}|${other}`)}">
-                             ${this.renderAvatar(other, 'is-small')}
-                             <span class="mmmm-connection-row-name">${escapeHtml(this.shortName(other))}</span>
-                             <span class="mmmm-connection-row-meta">${pair.points} pts · ${pair.rounds} ${pair.rounds === 1 ? 'round' : 'rounds'}</span>
-                           </button>`,
-                       )
+                       .map((row) => row.html)
                        .join('')}
                    </div>
-                   ${this.renderShowMore('connections', connections.length)}
+                   ${this.renderShowMore('connections', connectionRows.length)}
                  </section>`
           }
           <section class="mmmm-card-section">
-            <h3 class="mmmm-card-label">${isSelf ? 'your games' : 'games together'} <span>${records.length}</span></h3>
+            <h3 class="mmmm-card-label">${isSelf ? 'your games' : 'games together'} <span>${gameRows.length}</span></h3>
             ${
-              records.length === 0
+              gameRows.length === 0
                 ? `<p class="mmmm-empty-card">${isSelf ? 'Your finished games will show up here.' : "You haven't finished a game together yet."}</p>`
-                : `<div class="mmmm-record-list">${records
+                : `<div class="mmmm-record-list">${gameRows
                     .slice(0, this.listLimit('being-records'))
-                    .map(
-                      (record) => `
-                        <button class="mmmm-record-row" type="button" data-action="open-record" data-id="${escapeAttr(record.digest)}">
-                          <span>${escapeHtml(roomName(record.roomId))} · ${new Date(record.endedAt).toLocaleDateString()}</span>
-                          <span>${record.reason === 'abandoned' ? 'abandoned' : record.winner ? `${escapeHtml(record.winner === self ? 'You' : this.shortName(record.winner))} won` : 'draw'}</span>
-                        </button>`,
-                    )
-                    .join('')}</div>${this.renderShowMore('being-records', records.length)}`
+                    .map((row) => row.html)
+                    .join('')}</div>${this.renderShowMore('being-records', gameRows.length)}`
             }
+            ${isSelf ? `<button class="mmmm-button is-ghost mmmm-card-warmup" type="button" data-action="practice-start">${icon('play')}Warm up with bots</button>` : ''}
           </section>
           ${beingId === this.mesh?.seedBeingId ? '' : this.renderTechDetails(beingId, isSelf, room?.id)}
           ${isSelf ? this.renderMutedList() : ''}
@@ -5417,6 +6138,83 @@ function readWelcomeSeen(): boolean {
     // Private modes may deny storage. Showing the welcome for this load is safe.
     return false;
   }
+}
+
+const PRACTICE_GAMES_KEY = 'mmmm-practice-games-v1';
+const PRACTICE_GAMES_KEPT = 200;
+
+/** This browser's warm-ups, summed up. Kept apart from signed game records. */
+interface PracticeStats {
+  games: number;
+  wins: number;
+  best: number;
+  points: number;
+  /** Bot id → warm-ups together, matched rounds and shared points. */
+  bots: Map<string, { games: number; rounds: number; points: number }>;
+}
+
+function practiceStatsOf(logs: readonly PracticeGameLog[]): PracticeStats {
+  const stats: PracticeStats = { games: 0, wins: 0, best: 0, points: 0, bots: new Map() };
+  for (const log of logs) {
+    stats.games += 1;
+    if (log.winner === PRACTICE_SELF) stats.wins += 1;
+    stats.best = Math.max(stats.best, log.points);
+    stats.points += log.points;
+    for (const [bot, shared] of Object.entries(log.bots)) {
+      const entry = stats.bots.get(bot) ?? { games: 0, rounds: 0, points: 0 };
+      entry.games += 1;
+      entry.rounds += shared.rounds;
+      entry.points += shared.points;
+      stats.bots.set(bot, entry);
+    }
+  }
+  return stats;
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function readPracticeGames(): PracticeGameLog[] {
+  const count = (value: unknown): number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  try {
+    const value = JSON.parse(window.localStorage.getItem(PRACTICE_GAMES_KEY) ?? '[]') as unknown;
+    if (!Array.isArray(value)) return [];
+    const bots = new Set(PRACTICE_BOTS.map((bot) => bot.id));
+    return value.flatMap((entry): PracticeGameLog[] => {
+      if (typeof entry !== 'object' || entry === null) return [];
+      const log = entry as Record<string, unknown>;
+      const winner = typeof log.winner === 'string' && (log.winner === PRACTICE_SELF || bots.has(log.winner)) ? log.winner : null;
+      const shared: PracticeGameLog['bots'] = {};
+      for (const bot of bots) {
+        const raw = (log.bots as Record<string, Record<string, unknown>> | undefined)?.[bot];
+        shared[bot] = { rounds: count(raw?.rounds), points: count(raw?.points) };
+      }
+      const finished = log.finished !== false;
+      const word = (value: unknown): string => (typeof value === 'string' ? value.slice(0, 32) : '');
+      const history = Array.isArray(log.history)
+        ? log.history.slice(0, 30).flatMap((round: unknown) => {
+            if (typeof round !== 'object' || round === null) return [];
+            const entry = round as Record<string, unknown>;
+            return [{ you: word(entry.you) || null, pip: word(entry.pip), juno: word(entry.juno) }];
+          })
+        : [];
+      return [{ endedAt: count(log.endedAt), rounds: count(log.rounds), points: count(log.points), winner: finished ? winner : null, finished, bots: shared, history }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function savePracticeGame(log: PracticeGameLog): PracticeGameLog[] {
+  const logs = [...readPracticeGames(), log].slice(-PRACTICE_GAMES_KEPT);
+  try {
+    window.localStorage.setItem(PRACTICE_GAMES_KEY, JSON.stringify(logs));
+  } catch {
+    // A denied write only loses this warm-up from the card.
+  }
+  return logs;
 }
 
 function rememberWelcomeSeen(): void {

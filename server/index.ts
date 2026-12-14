@@ -28,6 +28,8 @@ import { MAX_RELAY_HOPS } from '../src/internet/relay-receipt-constants';
 import { RelayCounter, type SeedRelayStats } from '../src/internet/relay-stats';
 import { clientAddressKey } from './client-address';
 import { loadSeedEvents, type SeedEvent } from './events';
+import { PracticeWordService, parsePracticeRequest } from './practice-words';
+import { practiceWordsOrigin } from '../src/mmmm/practice-endpoint';
 import {
   hasOnlyKeys,
   isMeshNonce,
@@ -54,6 +56,13 @@ const EVENTS_FILE =
 const SEED_EVENTS: SeedEvent[] = await loadSeedEvents(EVENTS_FILE);
 const EVENTS_GENERATED_AT = Date.now();
 const TRUST_PROXY = process.env.RENDEZVOUS_TRUST_PROXY?.trim() === '1';
+/** Practice bots ask a small model for words when the seed has an Anthropic key. */
+const practiceWords = new PracticeWordService(process.env.ANTHROPIC_API_KEY?.trim() || undefined, {
+  perClient: Number(process.env.PRACTICE_AI_PER_CLIENT ?? 20),
+  windowMs: 10 * 60_000,
+  perDay: Number(process.env.PRACTICE_AI_PER_DAY ?? 3_000),
+});
+const MAX_PRACTICE_BODY = 8_192;
 const MAX_SESSIONS = positiveInteger(process.env.RENDEZVOUS_MAX_SESSIONS, 512);
 const MAX_SESSIONS_PER_IPV4 = positiveInteger(process.env.RENDEZVOUS_MAX_PER_IPV4, 32);
 const MAX_SESSIONS_PER_IPV6_PREFIX = positiveInteger(
@@ -834,7 +843,7 @@ const SECURITY_HEADERS = {
     // The welcome splash embeds two YouTube Shorts and loads their posters.
     "img-src 'self' blob: data: https://i.ytimg.com https://z.instanthero.ca",
     "media-src 'self' blob:",
-    "connect-src 'self' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com https://z.instanthero.ca",
+    `connect-src 'self' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com https://z.instanthero.ca${practiceWordsOrigin() ? ` ${practiceWordsOrigin()}` : ''}`,
     "font-src 'self'",
     "frame-src https://www.youtube-nocookie.com https://www.youtube.com",
     "object-src 'none'",
@@ -998,6 +1007,61 @@ async function serveStatic(
   }
 }
 
+function sendJson(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, {
+    ...SECURITY_HEADERS,
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+  });
+  response.end(JSON.stringify(body));
+}
+
+/** POST { rounds } → { pip, juno }: the practice bots' next words. */
+async function handlePracticeWords(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  if (request.method !== 'POST') {
+    sendJson(response, 405, { error: 'method' });
+    return;
+  }
+  if (!practiceWords.enabled) {
+    request.resume();
+    sendJson(response, 503, { error: 'disabled' });
+    return;
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of request) {
+      size += (chunk as Buffer).length;
+      if (size > MAX_PRACTICE_BODY) {
+        sendJson(response, 413, { error: 'too-large' });
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk as Buffer);
+    }
+  } catch {
+    return;
+  }
+  let practice;
+  try {
+    practice = parsePracticeRequest(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+  } catch {
+    practice = null;
+  }
+  if (!practice) {
+    sendJson(response, 400, { error: 'invalid' });
+    return;
+  }
+  const client = clientAddressKey(
+    request.socket.remoteAddress,
+    request.headers['x-forwarded-for'],
+    TRUST_PROXY,
+  );
+  const result = await practiceWords.words(practice, client?.key ?? 'unknown');
+  if (result.ok) sendJson(response, 200, result.words);
+  else sendJson(response, result.status, { error: result.reason });
+}
+
 /** A malformed request target or Host header must not take down the seed. */
 function parseRequestUrl(request: IncomingMessage): URL | null {
   try {
@@ -1038,6 +1102,10 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
   }
   if (url.pathname === '/signal') {
     response.writeHead(426).end('Upgrade required');
+    return;
+  }
+  if (url.pathname === '/api/practice-words') {
+    void handlePracticeWords(request, response);
     return;
   }
   if (url.pathname === '/') {

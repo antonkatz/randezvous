@@ -1,10 +1,31 @@
+/* Rubik (OFL): round and heavy for headings, timers, buttons and the words players write. */
 @font-face {
-  font-family: 'Unbounded';
-  src: url('/fonts/unbounded.woff2') format('woff2');
-  font-weight: 200 900;
+  font-family: 'Rubik';
+  src: url('/fonts/rubik-latin.woff2') format('woff2');
+  font-weight: 500 900;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
+
+@font-face {
+  font-family: 'Rubik';
+  src: url('/fonts/rubik-latin-ext.woff2') format('woff2');
+  font-weight: 500 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Rubik';
+  src: url('/fonts/rubik-cyrillic.woff2') format('woff2');
+  font-weight: 500 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
 
 @font-face {
   font-family: 'Manrope';
@@ -126,7 +147,7 @@ button {
 
 .mmmm-meta {
   color: var(--ink-faint);
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 0.86rem;
   letter-spacing: 0.01em;
 }
@@ -207,7 +228,7 @@ button {
 .mmmm-graph-head h1,
 .mmmm-room-head h1 {
   margin: 0;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2.3rem, 5vw, 4.4rem);
   font-weight: 400;
   line-height: 0.92;
@@ -423,7 +444,7 @@ button {
 
 .mmmm-online strong {
   color: var(--ink);
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.5rem;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -448,7 +469,7 @@ button {
 
 .mmmm-side-head h2 {
   margin: 0;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.6rem;
   font-weight: 400;
   line-height: 1;
@@ -489,7 +510,7 @@ button {
 
 .mmmm-target > strong {
   color: var(--accent);
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 2.6rem;
   font-variant-numeric: tabular-nums;
   font-weight: 400;
@@ -755,7 +776,7 @@ button {
 
 .mmmm-score-box-value {
   color: var(--accent);
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2.5rem, 4.6vw, 3.4rem);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
@@ -807,7 +828,7 @@ button {
 
 .mmmm-phase {
   margin: 0;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 2rem;
   line-height: 1;
   white-space: nowrap;
@@ -871,7 +892,7 @@ button {
 }
 
 .mmmm-audio-copy strong {
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.35rem;
   font-weight: 400;
   line-height: 1;
@@ -936,7 +957,7 @@ button {
 .mmmm-sealed strong {
   display: block;
   margin-bottom: 0.25rem;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.8rem;
   font-weight: 400;
 }
@@ -1008,7 +1029,7 @@ button {
 }
 
 .mmmm-reveal strong {
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.7rem;
   font-weight: 400;
   line-height: 1;
@@ -1031,7 +1052,7 @@ button {
 }
 
 .mmmm-group-word {
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.8rem;
   line-height: 1;
   overflow-wrap: anywhere;
@@ -1151,7 +1172,7 @@ button {
 
 .mmmm-history-head h3 {
   margin: 0;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.05rem;
   font-weight: 400;
 }
@@ -1197,7 +1218,7 @@ button {
 }
 
 .mmmm-history-word-value bdi {
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.05rem;
   overflow-wrap: anywhere;
 }
@@ -1227,7 +1248,7 @@ button {
 
 .mmmm-history-calc-line > bdi {
   color: var(--ink-quiet);
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 0.8rem;
   overflow-wrap: anywhere;
 }
@@ -1247,7 +1268,7 @@ button {
 
 .mmmm-final h2 {
   margin: 0 0 0.5rem;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2rem, 5vw, 3.5rem);
   font-weight: 400;
   line-height: 0.95;
@@ -1452,7 +1473,7 @@ button {
 }
 
 .mmmm-being-stats strong {
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.5rem;
   font-variant-numeric: tabular-nums;
   font-weight: 400;
@@ -1473,7 +1494,7 @@ button {
 
 .mmmm-being-dialog .mmmm-side-head h3 {
   margin: 0;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.35rem;
   font-weight: 400;
 }
@@ -1525,7 +1546,7 @@ button {
 }
 
 .mmmm-connection-name {
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.15rem;
   line-height: 1.1;
 }
@@ -1699,7 +1720,7 @@ button {
 
 .mmmm-dialog h2 {
   margin: 0;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2rem, 5vw, 3rem);
   font-weight: 400;
   line-height: 0.95;
@@ -1774,7 +1795,7 @@ button {
 .mmmm-welcome .mmmm-welcome-name {
   margin: -0.15rem 0 0;
   color: var(--ink);
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2.6rem, 6vw, 4.8rem);
   font-style: normal;
   font-weight: 400;
@@ -1792,7 +1813,7 @@ button {
 
 .mmmm-welcome h3 {
   margin: 0;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: clamp(1.6rem, 3vw, 2.15rem);
   font-weight: 400;
   line-height: 1;
@@ -1949,7 +1970,7 @@ button {
   left: 0;
   color: var(--accent);
   content: counter(mmmm-step, decimal-leading-zero);
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.25rem;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -2019,7 +2040,7 @@ button {
 
 .mmmm-record-dialog .mmmm-side-head h3 {
   margin: 0;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: 1.35rem;
   font-weight: 400;
 }
@@ -2060,7 +2081,7 @@ button {
 
 .mmmm-fatal h1 {
   margin: 0 0 1rem;
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   font-size: clamp(2.5rem, 8vw, 5rem);
   font-weight: 400;
   line-height: 0.95;
@@ -2200,7 +2221,7 @@ button {
 h1,
 h2,
 h3 {
-  font-family: 'Unbounded', 'Manrope', system-ui, sans-serif;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
   letter-spacing: -0.01em;
 }
 
@@ -2358,7 +2379,7 @@ h3 {
 
 .mmmm-welcome-tiles strong {
   color: var(--ink);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.05rem;
 }
 
@@ -2450,7 +2471,7 @@ h3 {
   border: 0.35rem solid var(--accent);
   border-radius: 50%;
   color: var(--ink);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.4rem;
   font-weight: 800;
 }
@@ -2461,7 +2482,7 @@ h3 {
 }
 
 .mmmm-seal-form label {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.4rem;
   font-weight: 800;
   letter-spacing: 0;
@@ -2483,7 +2504,7 @@ h3 {
   padding: 0.8rem 1.1rem;
   border: 2px solid var(--line-strong);
   border-radius: 1rem;
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.4rem;
 }
 
@@ -2533,7 +2554,7 @@ h3 {
 
 .mmmm-match-banner.is-empty strong {
   color: var(--ink);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.2rem;
 }
 
@@ -2569,7 +2590,7 @@ h3 {
   background: var(--paper);
   box-shadow: 0 4px 0 rgb(13 13 18 / 35%);
   color: var(--ink);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.5rem;
   font-weight: 800;
 }
@@ -2593,7 +2614,7 @@ h3 {
 }
 
 .mmmm-match-score b {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 2.8rem;
   line-height: 1;
 }
@@ -2638,7 +2659,7 @@ h3 {
 }
 
 .mmmm-reveal strong {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.25rem;
   text-transform: uppercase;
 }
@@ -2661,7 +2682,7 @@ h3 {
   border-radius: 999px;
   background: var(--good);
   color: var(--paper);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1rem;
 }
 
@@ -2706,7 +2727,7 @@ h3 {
 
 .mmmm-player-score {
   color: var(--gold);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
 }
 
 /* ------------------------------------------------------------------
@@ -2742,7 +2763,7 @@ h3 {
 }
 
 .mmmm-wordmark {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1rem;
   font-weight: 800;
   letter-spacing: 0.08em;
@@ -2949,7 +2970,7 @@ h3 {
 }
 
 .mmmm-event-date b {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1rem;
 }
 
@@ -3220,7 +3241,7 @@ h3 {
 
 .mmmm-last-words b {
   color: hsl(var(--hue, 20) 85% 66%);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1rem;
   text-transform: uppercase;
 }
@@ -3265,7 +3286,7 @@ h3 {
 }
 
 .mmmm-sealed strong {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.2rem;
 }
 
@@ -3490,7 +3511,7 @@ h3 {
 .mmmm-rank {
   width: 1.2rem;
   color: var(--ink-faint);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-weight: 800;
 }
 
@@ -3506,7 +3527,7 @@ h3 {
 }
 
 .mmmm-score-list strong {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.2rem;
 }
 
@@ -3774,7 +3795,7 @@ h3 {
 .mmmm-welcome-hero span {
   padding: 0.6rem 1.6rem;
   border-radius: 999px;
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.5rem;
   font-weight: 800;
 }
@@ -3816,7 +3837,7 @@ h3 {
 }
 
 .mmmm-welcome-you-name {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.6rem;
 }
 
@@ -3903,7 +3924,7 @@ h3 {
 .mmmm-timer {
   border-width: 0.35rem;
   background: var(--paper-high);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.45rem;
 }
 
@@ -3921,7 +3942,7 @@ h3 {
 .mmmm-player-score,
 .mmmm-score-list strong,
 .mmmm-reveal-points b {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   color: var(--gold);
 }
 
@@ -4010,7 +4031,7 @@ h3 {
 .mmmm-app .mmmm-player-score,
 .mmmm-app .mmmm-score-list strong,
 .mmmm-app .mmmm-history-word-value strong {
-  font-family: 'Unbounded', 'Manrope', sans-serif !important;
+  font-family: 'Rubik', 'Manrope', sans-serif !important;
 }
 
 .mmmm-app .mmmm-reveal-points b {
@@ -4125,7 +4146,7 @@ h3 {
 .mmmm-welcome-how h3,
 .mmmm-welcome-you-title {
   margin: 0 0 0.4rem;
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.9rem;
   font-weight: 800;
   letter-spacing: -0.02em;
@@ -4451,7 +4472,7 @@ h3 {
   border-radius: 1.3rem 1.3rem 1.3rem 0.35rem;
   background: var(--ink);
   color: var(--paper);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.5rem;
   font-weight: 800;
   box-shadow: 0 0.6rem 1.4rem rgb(0 0 0 / 35%);
@@ -4485,7 +4506,7 @@ h3 {
 .mmmm-welcome-watch h3 {
   margin: 0;
   color: var(--ink);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.9rem;
   font-weight: 800;
   letter-spacing: -0.02em;
@@ -4590,7 +4611,7 @@ h3 {
 
 .mmmm-create-head h2 {
   margin: 0;
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.6rem;
   font-weight: 800;
 }
@@ -4676,7 +4697,7 @@ h3 {
   border: 0;
   background: transparent;
   color: var(--ink);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.35rem;
   font-weight: 800;
   text-align: center;
@@ -4969,7 +4990,7 @@ label.mmmm-create-field.mmmm-create-toggle {
   flex: 1;
   min-width: 0;
   color: var(--ink);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 0.95rem;
   font-weight: 800;
   text-align: right;
@@ -4983,7 +5004,7 @@ label.mmmm-create-field.mmmm-create-toggle {
   border-radius: 999px;
   background: var(--good);
   color: var(--paper);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 0.8rem;
 }
 
@@ -5001,7 +5022,7 @@ label.mmmm-create-field.mmmm-create-toggle {
 
 .mmmm-tab-notice h1 {
   margin: 0;
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.7rem;
   font-weight: 800;
   line-height: 1.15;
@@ -5222,7 +5243,7 @@ body {
   max-width: 100%;
   overflow: hidden;
   color: var(--ink);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.6rem;
   font-weight: 800;
   text-overflow: ellipsis;
@@ -5333,7 +5354,7 @@ body {
 
 .mmmm-card-hero h2 {
   margin: 0.4rem 0 0;
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.5rem;
   font-weight: 800;
   line-height: 1.15;
@@ -5412,7 +5433,7 @@ body {
 
 .mmmm-stat-tile strong {
   color: var(--gold);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.35rem;
   font-weight: 800;
 }
@@ -5554,7 +5575,7 @@ body {
 }
 
 .mmmm-card-dialog .mmmm-shared-word bdi {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 0.85rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -5659,7 +5680,7 @@ body {
 }
 
 .mmmm-record-outcome strong {
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.1rem;
   font-weight: 800;
 }
@@ -5745,7 +5766,7 @@ body {
 .mmmm-record-word bdi {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 0.8rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -6040,7 +6061,7 @@ body {
 
 .mmmm-app .mmmm-room-head h1 {
   margin: 0;
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 1.05rem;
   font-weight: 800;
   line-height: 1.2;
@@ -6161,7 +6182,7 @@ body {
   right: 1.2rem;
   color: var(--ink-faint);
   content: '0' counter(how-step);
-  font-family: 'Unbounded', sans-serif;
+  font-family: 'Rubik', sans-serif;
   font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.08em;
@@ -6504,4 +6525,483 @@ body {
   min-height: 2.2rem;
   padding: 0.3rem 0.9rem;
   font-size: 0.85rem;
+}
+
+/* Warm-up (practice with bots): the invite card is the page's goal. */
+.mmmm-bot-tag {
+  color: var(--ink-faint);
+  font-size: inherit;
+  font-weight: 500;
+}
+
+.mmmm-bot-status {
+  display: block;
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.mmmm-bot-status.is-sent {
+  color: var(--good);
+}
+
+.mmmm-bot-status .mmmm-icon {
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.2rem;
+  vertical-align: -0.05em;
+}
+
+.mmmm-bot-status.is-typing span {
+  animation: mmmm-typing 1.2s infinite;
+}
+
+.mmmm-bot-status.is-typing span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.mmmm-bot-status.is-typing span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes mmmm-typing {
+  0%, 60%, 100% { opacity: 0.2; }
+  30% { opacity: 1; }
+}
+
+.mmmm-practice-invite {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 1.5rem;
+  padding: 1.1rem 1.2rem;
+  border: 1px solid var(--accent-soft);
+  border-radius: 1rem;
+  background: linear-gradient(135deg, var(--accent-soft), var(--paper-raised) 70%);
+  text-align: left;
+}
+
+.mmmm-practice-invite.is-final {
+  margin-top: 0.5rem;
+}
+
+.mmmm-practice-invite-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.mmmm-practice-invite-copy {
+  margin: 0;
+  color: var(--ink-quiet);
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.mmmm-practice-online {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  margin: 0;
+  color: var(--good);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.mmmm-live-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--good);
+  box-shadow: 0 0 0 0 var(--good-soft);
+  animation: mmmm-live-pulse 1.6s infinite;
+}
+
+@keyframes mmmm-live-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(61 220 151 / 45%); }
+  70% { box-shadow: 0 0 0 0.5rem rgb(61 220 151 / 0%); }
+  100% { box-shadow: 0 0 0 0 rgb(61 220 151 / 0%); }
+}
+
+.mmmm-practice-invite .mmmm-waiting-actions {
+  justify-content: flex-start;
+  margin: 0.2rem 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mmmm-bot-status.is-typing span,
+  .mmmm-live-dot {
+    animation: none;
+  }
+}
+
+.mmmm-room-head[data-practice] h1 {
+  white-space: nowrap;
+}
+
+.mmmm-room-head[data-practice] .mmmm-practice-save {
+  flex: none;
+  margin-left: auto;
+}
+
+@media (max-width: 600px) {
+  .mmmm-room-head[data-practice] .mmmm-practice-save {
+    width: 2.75rem;
+    min-width: 0;
+    height: 2.75rem;
+    padding: 0;
+  }
+
+  .mmmm-room-head[data-practice] .mmmm-practice-save-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* In-app browsers (Facebook, Instagram): no font boosting, no pull-to-refresh
+   or overscroll bounce that drags the page, no double-tap zoom delay, and a
+   visible press on everything tappable. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior-y: none;
+}
+
+body {
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+label,
+[data-action] {
+  touch-action: manipulation;
+}
+
+.mmmm-button:active,
+.mmmm-back:active,
+button[data-action]:active {
+  transform: scale(0.97);
+  filter: brightness(0.92);
+}
+
+.mmmm-room-head[data-practice] .mmmm-room-head-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.mmmm-practice-nomatch {
+  margin: 0.6rem 0 0.9rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  background: var(--paper-raised);
+  color: var(--ink-quiet);
+  font-size: 0.9rem;
+}
+
+.mmmm-next-in {
+  margin-left: 0.35rem;
+  opacity: 0.6;
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 600px) {
+  /* The words carry each total, so the points table waits for the next round. */
+  [data-practice-layout].is-result .mmmm-room-aside {
+    display: none;
+  }
+
+  [data-practice-layout].is-result .mmmm-reveal-grid {
+    gap: 0.4rem;
+  }
+
+  [data-practice-layout].is-result .mmmm-reveal {
+    padding-block: 0.55rem;
+  }
+
+  [data-practice-layout].is-result .mmmm-match-banner {
+    padding-block: 0.8rem;
+  }
+
+  [data-practice-layout] .mmmm-waiting-actions {
+    margin-top: 0.8rem;
+  }
+}
+
+@media (max-width: 600px) {
+  /* Words, verdict and the next button fit one phone screen without scrolling. */
+  [data-practice-layout].is-result .mmmm-room-stage {
+    gap: 0.6rem;
+  }
+
+  [data-practice-layout].is-result .mmmm-room-stage > * {
+    margin-block: 0;
+  }
+
+  [data-practice-layout].is-result .mmmm-round-head h2 {
+    display: none;
+  }
+
+  [data-practice-layout].is-result .mmmm-reveal .mmmm-avatar,
+  [data-practice-layout].is-result .mmmm-reveal > :first-child {
+    width: 2.4rem;
+    height: 2.4rem;
+  }
+
+  [data-practice-layout].is-result .mmmm-reveal strong {
+    font-size: 1.2rem;
+  }
+}
+
+/* During the warm-up the way to people is one quiet strip, not a card. */
+.mmmm-practice-invite.is-compact {
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  padding: 0.8rem 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+}
+
+.mmmm-practice-invite.is-compact .mmmm-practice-invite-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  color: var(--ink-quiet);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.mmmm-practice-invite-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.mmmm-practice-invite-row .mmmm-button {
+  white-space: nowrap;
+  min-height: 2.9rem;
+  margin: 0;
+  padding: 0.5rem 0.6rem;
+  font-size: 0.88rem;
+}
+
+.mmmm-practice-tip {
+  margin: 0;
+  color: var(--ink-quiet);
+  font-size: 0.92rem;
+  text-align: center;
+}
+
+.mmmm-reveal-points:empty {
+  display: none;
+}
+
+/* The "?" sheet: one screen, the button always in reach. */
+.mmmm-welcome.is-sheet .mmmm-welcome-top {
+  justify-content: space-between;
+}
+
+.mmmm-welcome-sheet-title {
+  margin: 0;
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.mmmm-welcome.is-sheet .mmmm-welcome-body {
+  gap: 1.1rem;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mmmm-welcome.is-sheet .mmmm-welcome-lead {
+  margin: 0;
+}
+
+.mmmm-welcome-clips summary {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--ink-quiet);
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+
+.mmmm-welcome-clips summary::-webkit-details-marker {
+  display: none;
+}
+
+.mmmm-welcome-clips summary small {
+  color: var(--ink-faint);
+  font-weight: 500;
+}
+
+.mmmm-welcome-clips[open] summary {
+  margin-bottom: 0.6rem;
+}
+
+.mmmm-welcome.is-sheet h2.mmmm-welcome-sheet-title {
+  font-size: 1.4rem;
+  line-height: 1.2;
+}
+
+.mmmm-welcome.is-sheet .mmmm-welcome-steps {
+  gap: 0.4rem;
+}
+
+.mmmm-welcome.is-sheet .mmmm-welcome-steps > li {
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.4rem 0;
+  border: 0;
+  background: none;
+}
+
+.mmmm-welcome.is-sheet .mmmm-step-badge {
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 0.7rem;
+}
+
+.mmmm-welcome.is-sheet .mmmm-welcome-steps strong {
+  font-size: 1rem;
+}
+
+.mmmm-welcome.is-sheet .mmmm-welcome-steps span:not(.mmmm-step-badge) {
+  font-size: 0.9rem;
+}
+
+/* The words players write are the game: they get the display face too. */
+.mmmm-reveal strong,
+.mmmm-sealed-word,
+.mmmm-last-word,
+.mmmm-seal-row input,
+.mmmm-hero-bubble,
+.mmmm-letter-tiles {
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
+}
+
+.mmmm-bot-why {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+/* Rules as a light list, not cards (warm-up end). */
+.mmmm-welcome-steps.is-compact {
+  gap: 0.4rem;
+}
+
+.mmmm-welcome-steps.is-compact > li {
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.4rem 0;
+  border: 0;
+  background: none;
+}
+
+.mmmm-welcome-steps.is-compact .mmmm-step-badge {
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 0.7rem;
+}
+
+.mmmm-welcome-steps.is-compact strong {
+  font-size: 1rem;
+}
+
+.mmmm-welcome-steps.is-compact span:not(.mmmm-step-badge) {
+  font-size: 0.9rem;
+}
+
+.mmmm-connection-row.is-bot,
+.mmmm-record-row.is-bot {
+  cursor: default;
+}
+
+.mmmm-card-warmup {
+  margin-top: 0.7rem;
+}
+
+/* A past warm-up, round by round. */
+.mmmm-warmup-head {
+  display: grid;
+  gap: 0.3rem;
+  padding-right: 3rem;
+}
+
+.mmmm-warmup-head h2 {
+  margin: 0;
+}
+
+.mmmm-warmup-head .mmmm-eyebrow,
+.mmmm-warmup-head .mmmm-muted {
+  margin: 0;
+}
+
+.mmmm-warmup-rounds {
+  display: grid;
+  gap: 0.4rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mmmm-warmup-rounds li {
+  display: grid;
+  grid-template-columns: 1.4rem repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.8rem;
+  background: var(--paper-high);
+}
+
+.mmmm-warmup-index {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.mmmm-warmup-word {
+  display: grid;
+  min-width: 0;
+}
+
+.mmmm-warmup-word small {
+  color: var(--ink-faint);
+  font-size: 0.72rem;
+}
+
+.mmmm-warmup-word bdi {
+  font-family: 'Rubik', 'Manrope', system-ui, sans-serif;
+  font-size: 0.9rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.mmmm-warmup-word.is-match bdi {
+  color: var(--good);
+}
+
+.mmmm-practice-note {
+  margin: 0.6rem 0 0;
+  font-size: 0.8rem;
 }

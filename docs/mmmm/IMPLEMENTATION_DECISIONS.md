@@ -704,7 +704,7 @@ not rewrite history without a reason.
 ## 2026-12-10 — Game Night redesign
 
 100. **The UI follows the Game Night mockups without protocol changes.** The game moves to a
-     dark theme with Unbounded and Manrope (OFL) and Lucide icons (ISC, inlined in
+     dark theme with Rubik and Manrope (OFL; Rubik replaced Unbounded, see 115) and Lucide icons (ISC, inlined in
      `src/mmmm/icons.ts`). The welcome is four full-page steps with a fixed bottom button.
      The player map, round history, and past games open as separate pages instead of
      sharing the lobby. Ban moves from the score row into the player card. No wire format,
@@ -771,3 +771,130 @@ not rewrite history without a reason.
      list or a link) shows a small card with "Muted since…" and Unmute instead of a notice.
      The mute confirmation states what muting does in four plain lines. Notices now sit
      above dialogs, so a message about the open card is visible.
+
+## 2026-12-13 — A first visit plays with bots
+
+109. **A first visit starts a practice game against two bots instead of the welcome.** Ad
+     traffic showed 95% of first visitors leaving the four-step welcome without a tap, and
+     the few who reached a room were alone, so no round could start. Practice is local: no
+     room is announced, nothing is signed, recorded, or witnessed, and the mesh is
+     untouched; automatic entry, rejoin, and invites wait while it runs. It shows only to a
+     visitor who has not seen the welcome and did not arrive through an invite link;
+     `?practice` forces it. The page is framed as a warm-up ("Warm-up · you + 2 practice bots · then
+     real people"); each bot carries a "bot" tag and shows "typing…" until it sends.
+     Its goal is real play: a card under every round says real games are with people,
+     shows how many players are online when there are others, and offers "Invite a
+     friend" (shares the `?with=` link, leaves the warm-up, and holds the next room for
+     the friend) and "Join a live room" (automatic entry). They cannot see
+     the sealed word. The model chooses their words every round (item 112); the only
+     built-in words are an emergency plan for when it never answers: two different
+     common words in the browser's language that no bot has written yet. Rounds last up to 20 s and reveal as soon as all three have
+     sent; a round the player sits out waits for a tap. A practice game is a full game:
+     first to 15 points wins (30 rounds at most), so a match does not end it. The end shows the
+     winner, final scores, the three rules, the same invite card, and "Warm up again";
+     "Save" stays in the header. Practice games stay out of signed records, round receipts, and the
+     world map, which hold games between real beings; this browser keeps only a count of
+     its AI games, wins, and best score (`mmmm-practice-stats-v1` in local storage), and
+     `practice_finished` reports the result to PostHog. Ending practice counts as having
+     seen the welcome, which stays behind the ? button. A lone waiting room offers
+     practice too. This does not change the protocol or scoring rules; the spec's
+     "no prompt" still holds.
+110. **"Save game" keeps the game past the in-app browser.** Facebook and Instagram open ads
+     in a browser that forgets the page. On Android inside those apps it hands
+     `/mmmm/?ref=save` to Chrome through an `intent:` URL (falling back to the same URL);
+     elsewhere it opens the share sheet or copies the link, with a hint to use "Open in
+     browser". `?ref=save` skips practice and is removed from the address on load.
+111. **Practice reports to PostHog.** Events: `practice_started`, `practice_word_sent`,
+     `practice_round`, `practice_first_match`, `practice_finished`, `practice_ended`,
+     `save_game`, and `mmmm_saved_link_opened`, each with the practice source (first
+     visit, waiting room, or replay) where it applies.
+112. **Practice bots can ask a small model for their words.** Every round, the first included,
+     the client posts the revealed rounds and the browser language (`{ rounds: [{ you,
+     pip, juno }], language }`, at most 30 rounds, each a single word) to the
+     practice-words endpoint. On an empty board the model lists common opening words in
+     that language, and Pip opens with one of the top three. The seed asks Claude Haiku 5.5 at low
+     effort, with a JSON schema for `{ guesses }`, for the human's five most likely next words,
+     most likely first, in the human's language. Asked for a single most likely word, the
+     model nearly always named the human's own last word, so the bots only echoed the
+     player; the prompt now says the human moves on, and the seed also drops that word.
+     The bots also fed on their own words (the model guessed the player would
+     copy a bot, so the bots wrote that word again every round), so the request lists every
+     word the bots have written as off limits and the seed drops those too. Pip takes the
+     top of six guesses and Juno a random one of the rest. A 429 skips one round instead of
+     turning the model off. The earlier rule-based strategy (echo the player, copy the
+     board, mirror from round 6) is gone: the model plays. The model never sees the word the
+     player is typing now: like a real player, it reads only the board. The rule-based
+     words are planned first. While the model is asked, the bots hold their words (the
+     player has 20 s, the requests up to 10 s, each model call up to 7 s); a bot that was due
+     sends 0.5–2 s after the answer. The request is retried once within 10 s; only when no answer arrives do the
+     bots use the emergency words. The model's words replace the rule
+     entirely, with no forced echo of the player's word, so matches come from meaning. The key stays on the seed (`ANTHROPIC_API_KEY`); without
+     it the endpoint answers 503 and the client stops asking. Requests are limited per
+     client address (20 per 10 minutes) and per UTC day (3000 model calls), both set by
+     environment. `practice_round` reports `ai` so match rates can be compared.
+113. **The practice-words endpoint can run as a Cloudflare Worker.** The game's host is
+     managed elsewhere, so `workers/practice-words` serves the same request and answer from
+     a Cloudflare account the game's operator controls, with the key as a Worker secret.
+     It answers only origins listed in `ALLOWED_ORIGINS` (403 otherwise, before any model
+     call), limits each address with Cloudflare's rate-limit binding (30 a minute), and
+     keeps a soft per-instance daily cap; the Console workspace spend limit is the hard
+     cap. `PRACTICE_WORDS_URL` in `src/mmmm/practice-endpoint.ts` points the client at it,
+     and the seed adds that origin to its `connect-src`. Empty keeps the seed's own route.
+
+114. **Phones in ad in-app browsers get one screen at a time.** Recordings of Facebook
+     in-app visitors showed taps that never reached the old four-step welcome and exits
+     within seconds. So the "?" button opens one sheet (three short rules, "Try it now"
+     into a warm-up, the example clips folded behind "Watch people play"), not a stepper.
+     A warm-up result fits one phone screen: the words, one line of advice, and "Next
+     round" with its countdown; the points table hides there on phones, a no-match round
+     shows no banner, and the way to real people is a quiet strip ("Invite", "Find
+     players") until the final screen's full card. Each new round or result opens at the
+     top of the page. Pages also turn off text boosting, overscroll and double-tap zoom.
+
+115. **Rubik is the display face.** Rubik (OFL, Latin and Cyrillic, served as three woff2
+     subsets by `unicode-range`) replaces Unbounded for headings, timers and buttons, and
+     also sets the words players write (input, sealed word, reveal, last round, match
+     tiles), since those words are the game. Unbounded was too wide for phone headings
+     ("Write one word" wrapped). Manrope stays for small text.
+115a. **The online count leaves this player out.** The lobby says "N players online now"
+     for other players only, or "No one else online yet" when nobody else is there.
+
+116. **The bots write a new linking word every round.** That is how the game is played:
+     after a reveal, each player looks at the last round's words and writes a new word
+     that links them (or follows one of them), hoping to land on the same meaning as the
+     others; nobody copies an old word. The model gets the board, with each round's
+     match marked, and for each bot returns three new candidates and a short why. Pip
+     takes the most obvious link of the whole board, Juno a different likely one, often
+     the plain association of the human's last word. The server takes each bot's first
+     candidate that was never written in the game and is not the other bot's word. The
+     why is kept for tuning only: `?why` shows it under the bots' words; by default it
+     stays hidden, so it never steers the player. Round results advise "write a new word
+     that links these", not copying.
+
+117. **Warm-ups count on your own card, next to real games.** Each finished warm-up is
+     kept in this browser (`localStorage`, `mmmm-practice-games-v1`, the last 200): when it
+     ended, rounds, your points, the winner, and the rounds and points you shared with each
+     bot (a matched round is worth the word's letters, the per-pair score of a real game).
+     Your own card adds them to its games and points, lists Pip and Juno under connections
+     (marked "bot"), and lists each warm-up under "your games". Nothing of a warm-up enters
+     signed records, other players' cards or the world map: those are built from games
+     every player signed and are shared over the network, and a bot never signs.
+     A warm-up the player leaves early (back button, "Find players", closing or reloading
+     the tab) is kept too once they sent at least one word, marked "left early" with no
+     winner.
+     Each warm-up also keeps its words, round by round, so Pip and Juno behave like any
+     connection: their row opens a card with warm-ups together, matched rounds, shared
+     points and the shared words; a warm-up row opens its rounds, read-only. Playing again
+     ("New warm-up") always starts a fresh game; an old warm-up is never resumed.
+
+118. **The bots are Maple 🍁 and Moose 🦌.** Canadian names with a face people know,
+     instead of Pip and Juno. Only the names and emoji changed: the ids stay `bot-pip` and
+     `bot-juno` (the model's answer keys `pip` and `juno` too), so warm-ups and connections
+     stored before the rename keep counting.
+
+119. **Round 1 draws from a built-in list; later rounds follow the player's language.**
+     The model gave the same two openers almost every game, so round 1 no longer asks
+     it: each bot draws a different word at random from 60 common first words in the
+     browser's language (English or Russian). From round 2 the model writes in the
+     language of the player's latest word, whatever the browser says, and the
+     emergency words switch lists the same way (Cyrillic → Russian, Latin → English).
