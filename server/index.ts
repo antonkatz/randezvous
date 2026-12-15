@@ -838,14 +838,15 @@ const SECURITY_HEADERS = {
   'content-security-policy': [
     "default-src 'self'",
     // PostHog loads optional extensions (such as surveys) from its API host.
-    "script-src 'self' https://z.instanthero.ca",
+    // TikTok Pixel loads its SDK and sends events to TikTok analytics hosts.
+    "script-src 'self' https://z.instanthero.ca https://analytics.tiktok.com https://analytics-ipv6.tiktokw.us https://ads.tiktok.com",
     "style-src 'self' 'unsafe-inline'",
     // The welcome splash embeds two YouTube Shorts and loads their posters.
-    "img-src 'self' blob: data: https://i.ytimg.com https://z.instanthero.ca",
+    "img-src 'self' blob: data: https://i.ytimg.com https://z.instanthero.ca https://analytics.tiktok.com https://analytics-ipv6.tiktokw.us https://ads.tiktok.com",
     "media-src 'self' blob:",
-    `connect-src 'self' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com https://z.instanthero.ca${practiceWordsOrigin() ? ` ${practiceWordsOrigin()}` : ''}`,
+    `connect-src 'self' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com https://z.instanthero.ca https://analytics.tiktok.com https://analytics-ipv6.tiktokw.us https://ads.tiktok.com${practiceWordsOrigin() ? ` ${practiceWordsOrigin()}` : ''}`,
     "font-src 'self'",
-    "frame-src https://www.youtube-nocookie.com https://www.youtube.com",
+    "frame-src https://www.youtube-nocookie.com https://www.youtube.com bytedance: sslocal:",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",

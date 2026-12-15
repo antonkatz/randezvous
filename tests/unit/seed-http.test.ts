@@ -181,13 +181,17 @@ describe('seed HTTP request parsing', () => {
     expect(csp).toContain("object-src 'none'");
     // The welcome splash embeds the two YouTube Shorts and loads their posters.
     expect(csp).toContain(
-      'frame-src https://www.youtube-nocookie.com https://www.youtube.com',
+      'frame-src https://www.youtube-nocookie.com https://www.youtube.com bytedance: sslocal:',
     );
-    expect(csp).toContain("img-src 'self' blob: data: https://i.ytimg.com");
-    // PostHog analytics uses the custom API host for capture and extensions.
-    expect(csp).toContain("script-src 'self' https://z.instanthero.ca");
+    // PostHog and TikTok Pixel load from their own hosts and send events there.
     expect(csp).toContain(
-      'connect-src \'self\' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com https://z.instanthero.ca',
+      "img-src 'self' blob: data: https://i.ytimg.com https://z.instanthero.ca https://analytics.tiktok.com https://analytics-ipv6.tiktokw.us https://ads.tiktok.com",
+    );
+    expect(csp).toContain(
+      "script-src 'self' https://z.instanthero.ca https://analytics.tiktok.com https://analytics-ipv6.tiktokw.us https://ads.tiktok.com",
+    );
+    expect(csp).toContain(
+      'connect-src \'self\' ws: wss: https://ipv4.icanhazip.com https://ipv6.icanhazip.com https://z.instanthero.ca https://analytics.tiktok.com https://analytics-ipv6.tiktokw.us https://ads.tiktok.com',
     );
   });
 
